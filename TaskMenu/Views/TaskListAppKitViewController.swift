@@ -26,7 +26,12 @@ final class TaskListAppKitViewController: NSViewController {
     private let quickAddView = TaskQuickAddView()
     private let contentView = TaskListContentView()
 
-    private var detailController: TaskDetailAppKitViewController?
+    /// Internal (read-only) so tests can drive the editor push and pop.
+    private(set) var detailController: TaskDetailAppKitViewController?
+    /// A subtask's editor opened from `detailController`'s subtask section.
+    /// It sits over the task editor, which stays alive (hidden) underneath so
+    /// its unsaved edits survive the round trip.
+    private(set) var subtaskDetailController: TaskDetailAppKitViewController?
     private var detailPageView: NSView?
     private var listLeadingConstraint: NSLayoutConstraint?
     private var detailLeadingConstraint: NSLayoutConstraint?
@@ -210,7 +215,7 @@ final class TaskListAppKitViewController: NSViewController {
     /// Pushes the edit screen over the list with a navigation slide; the list
     /// page parallax-slides behind it. Skips motion when the user prefers
     /// reduced motion.
-    private func presentTaskDetail(for task: TaskItem) {
+    func presentTaskDetail(for task: TaskItem) {
         guard detailController == nil, !isTransitioningDetail else { return }
 
         // The detail screen has its own add-subtask field; leaving the list's

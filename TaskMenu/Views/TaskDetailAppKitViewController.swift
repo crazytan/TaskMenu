@@ -22,6 +22,11 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private var task: TaskItem
     private var dueDateState: TaskDetailDueDateState
     private let onDismiss: () -> Void
+    /// Back button label; defaults to the list title. A subtask editor pushed
+    /// from its parent's editor names the parent instead.
+    private let backTitle: String?
+    /// Set by the host to push a subtask's editor when a subtask row is clicked.
+    var onOpenSubtask: ((TaskItem) -> Void)?
 
     private let rootStack = NSStackView()
     /// Internal so tests can type into it before a save or move.
@@ -47,15 +52,24 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private(set) weak var dueDateClearButton: NSButton?
     private weak var dueDateCalendarButton: NSButton?
     private var dueDateCalendarOverlay: NSView?
+    private(set) weak var backButton: NSButton?
     private let appStateObserver = TaskMenuAppStateObserver()
 
+    var taskID: String { task.id }
     var isDueDateCalendarOpen: Bool { dueDateCalendarOverlay != nil }
 
-    init(appState: AppState, pane: TaskListPane? = nil, task: TaskItem, onDismiss: @escaping () -> Void) {
+    init(
+        appState: AppState,
+        pane: TaskListPane? = nil,
+        task: TaskItem,
+        backTitle: String? = nil,
+        onDismiss: @escaping () -> Void
+    ) {
         self.appState = appState
         self.pane = pane ?? appState.primaryPane
         self.task = task
         self.dueDateState = TaskDetailDueDateState(task: task)
+        self.backTitle = backTitle
         self.onDismiss = onDismiss
         super.init(nibName: nil, bundle: nil)
     }
@@ -136,6 +150,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         backButton.cell?.lineBreakMode = .byTruncatingTail
         backButton.widthAnchor.constraint(lessThanOrEqualToConstant: 110).isActive = true
         stack.addArrangedSubview(backButton)
+        self.backButton = backButton
 
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
 
@@ -485,9 +500,12 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
                 guard let self else { return }
                 await self.appState.toggleTask(child, in: self.pane)
             }
-        }
+        } onOpen: {}
         return row
     }
+
+    /// Stub: opening a subtask's editor is not wired up yet.
+    func openSubtask(_ child: TaskItem) {}
 
     private func currentAddSubtaskRow() -> NSView {
         if let addSubtaskRowView {
@@ -767,7 +785,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         return dueDateState.applying(to: task)
     }
 
-    @objc private func saveTask() {
+    /// Internal so tests can save without clicking Done.
+    @objc func saveTask() {
         let updatedTask = editedTaskFromFields()
         Task { [appState, pane, onDismiss] in
             await appState.updateTask(updatedTask, in: pane)
@@ -811,9 +830,18 @@ final class TaskDetailCalendarScrimView: NSView {
     }
 }
 
+/// One subtask in the editor. The circle toggles completion; a click
+/// anywhere else on the row opens the subtask's own editor (#15).
 @MainActor
-private final class TaskDetailSubtaskRow: NSView {
-    init(task: TaskItem, onToggle: @escaping () -> Void) {
+final class TaskDetailSubtaskRow: NSView {
+    let taskID: String
+    let title: String
+    private let onOpen: () -> Void
+
+    init(task: TaskItem, onToggle: @escaping () -> Void, onOpen: @escaping () -> Void) {
+        self.taskID = task.id
+        self.title = task.title
+        self.onOpen = onOpen
         super.init(frame: .zero)
         setup(task: task, onToggle: onToggle)
     }
@@ -821,6 +849,10 @@ private final class TaskDetailSubtaskRow: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    func performOpen() {
+        onOpen()
     }
 
     private func setup(task: TaskItem, onToggle: @escaping () -> Void) {
