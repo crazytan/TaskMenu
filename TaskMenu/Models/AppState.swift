@@ -227,6 +227,15 @@ final class AppState {
 
     var pendingEditCount: Int { pendingEdits.count }
 
+    /// What "Sync and Sign Out" (or "Sync and Disconnect") is waiting to do
+    /// once the queue has reached Google. Nil when no sign-out is pending.
+    enum PendingSignOut: Equatable, Sendable {
+        case signOut
+        case disconnect
+    }
+
+    private(set) var pendingSignOut: PendingSignOut?
+
     /// Queued edits plus unresolved conflicts: what a sign-out would lose.
     var unsyncedChangeCount: Int { pendingEdits.count + pendingEditConflicts.count }
 
@@ -2362,6 +2371,21 @@ final class AppState {
             return false
         }
     }
+
+    // MARK: - Sign-out with unsynced changes
+
+    /// "Sync and Sign Out": sends the queue first and signs out (or
+    /// disconnects) once it is empty, waiting for the connection if needed.
+    /// Signs out at once when nothing is unsynced. Stops instead of signing
+    /// out when conflicts remain, so they can be reviewed.
+    func signOutAfterSync(disconnecting: Bool = false) async {}
+
+    /// Abandons a pending "Sync and Sign Out"; the sync itself carries on.
+    func cancelPendingSignOut() {}
+
+    /// Marks the session signed in after a successful sign-in and loads it.
+    /// Restores a queue kept by a forced sign-out only for the same account.
+    func completeSignIn(profile: GoogleAccountProfile?) async {}
 
     // MARK: - Offline edit replay
 

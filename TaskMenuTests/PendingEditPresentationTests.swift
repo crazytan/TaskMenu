@@ -126,22 +126,35 @@ final class PendingEditPresentationTests: XCTestCase {
 
     // MARK: Sign-out confirmation
 
-    func testSignOutConfirmationCountsTheChangesItWouldDiscard() {
-        let one = PendingEditPresentation.signOutConfirmation(unsyncedChangeCount: 1, action: "Sign Out")
+    func testSignOutConfirmationOffersToSyncFirst() {
+        let one = PendingEditPresentation.signOutConfirmation(queuedCount: 1, conflictCount: 0, action: "Sign Out")
         XCTAssertEqual(one.messageText, "Sign out and discard 1 unsynced change?")
         XCTAssertEqual(
             one.informativeText,
-            "It hasn't reached Google Tasks yet. Signing out deletes it from this Mac."
+            "It hasn't reached Google Tasks yet. Sync and Sign Out sends it first; Sign Out Anyway deletes it from this Mac."
         )
-        XCTAssertEqual(one.confirmTitle, "Sign Out")
+        XCTAssertEqual(one.syncFirstTitle, "Sync and Sign Out")
+        XCTAssertEqual(one.discardTitle, "Sign Out Anyway")
         XCTAssertEqual(one.cancelTitle, "Cancel")
 
-        let three = PendingEditPresentation.signOutConfirmation(unsyncedChangeCount: 3, action: "Disconnect")
+        let three = PendingEditPresentation.signOutConfirmation(queuedCount: 2, conflictCount: 1, action: "Disconnect")
         XCTAssertEqual(three.messageText, "Disconnect and discard 3 unsynced changes?")
         XCTAssertEqual(
             three.informativeText,
-            "They haven't reached Google Tasks yet. Disconnecting deletes them from this Mac."
+            "They haven't reached Google Tasks yet. Sync and Disconnect sends them first; Disconnect Anyway deletes them from this Mac."
         )
-        XCTAssertEqual(three.confirmTitle, "Disconnect")
+        XCTAssertEqual(three.syncFirstTitle, "Sync and Disconnect")
+        XCTAssertEqual(three.discardTitle, "Disconnect Anyway")
+    }
+
+    func testWithOnlyConflictsThereIsNothingToSyncFirst() {
+        let conflictsOnly = PendingEditPresentation.signOutConfirmation(queuedCount: 0, conflictCount: 2, action: "Sign Out")
+        XCTAssertEqual(conflictsOnly.messageText, "Sign out and discard 2 unsynced changes?")
+        XCTAssertEqual(
+            conflictsOnly.informativeText,
+            "They conflict with edits made elsewhere. Review them first, or Sign Out Anyway to delete them from this Mac."
+        )
+        XCTAssertNil(conflictsOnly.syncFirstTitle)
+        XCTAssertEqual(conflictsOnly.discardTitle, "Sign Out Anyway")
     }
 }

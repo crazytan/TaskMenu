@@ -170,7 +170,7 @@ final class TaskListAppKitViewController: NSViewController {
             alert.alertStyle = .warning
             alert.messageText = content.messageText
             alert.informativeText = content.informativeText
-            alert.addButton(withTitle: content.confirmTitle)
+            alert.addButton(withTitle: content.discardTitle)
             alert.addButton(withTitle: content.cancelTitle)
             NSApp.activate(ignoringOtherApps: true)
             if alert.runModal() == .alertFirstButtonReturn {
