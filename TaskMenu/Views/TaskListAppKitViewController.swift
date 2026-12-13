@@ -157,7 +157,25 @@ final class TaskListAppKitViewController: NSViewController {
         }
         headerView.isDemoMode = appState.isDemoMode
         headerView.onSignOut = { [appState] in
-            appState.signOut()
+            guard appState.requiresSignOutConfirmation else {
+                appState.signOut()
+                return
+            }
+            // Unsynced edits would be lost: ask first.
+            let content = PendingEditPresentation.signOutConfirmation(
+                unsyncedChangeCount: appState.unsyncedChangeCount,
+                action: "Sign Out"
+            )
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = content.messageText
+            alert.informativeText = content.informativeText
+            alert.addButton(withTitle: content.confirmTitle)
+            alert.addButton(withTitle: content.cancelTitle)
+            NSApp.activate(ignoringOtherApps: true)
+            if alert.runModal() == .alertFirstButtonReturn {
+                appState.signOut()
+            }
         }
         headerView.onToggleSideBySide = { [appState] in
             appState.sideBySideListsEnabled.toggle()
