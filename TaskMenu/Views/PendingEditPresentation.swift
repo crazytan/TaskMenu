@@ -21,7 +21,10 @@ enum PendingEditPresentation {
         queuedCount: Int,
         conflictCount: Int
     ) -> StripStyle? {
-        nil
+        if let progress { return .syncing(fractionCompleted: progress.fractionCompleted) }
+        if queuedCount > 0 { return .offline }
+        if conflictCount > 0 { return .conflicts }
+        return nil
     }
 
     struct ConflictAlert: Equatable {
@@ -35,7 +38,41 @@ enum PendingEditPresentation {
     }
 
     static func conflictAlert(for conflict: PendingEditConflict) -> ConflictAlert {
-        ConflictAlert(messageText: "", informativeText: "", keepMineTitle: nil, keepGooglesTitle: "", laterTitle: "")
+        let change = "Your change: \(conflict.changeDescription)."
+        switch conflict.reason {
+        case .changedElsewhere:
+            var informative = change
+            if let serverTask = conflict.serverTask {
+                informative += "\nGoogle Tasks now has: “\(serverTask.title)”."
+            }
+            return ConflictAlert(
+                messageText: "“\(conflict.title)” was changed on another device",
+                informativeText: informative,
+                keepMineTitle: "Keep Mine",
+                keepGooglesTitle: "Keep Google's",
+                laterTitle: "Later"
+            )
+        case .deletedElsewhere:
+            let canRecreate: Bool
+            if case .update = conflict.edit.kind { canRecreate = true } else { canRecreate = false }
+            return ConflictAlert(
+                messageText: "“\(conflict.title)” was deleted on another device",
+                informativeText: change + (canRecreate
+                    ? "\nKeep Mine adds the task back with your change."
+                    : "\nThe task no longer exists, so this change can't be saved."),
+                keepMineTitle: canRecreate ? "Keep Mine" : nil,
+                keepGooglesTitle: canRecreate ? "Keep Google's" : "Discard",
+                laterTitle: "Later"
+            )
+        case let .failed(message):
+            return ConflictAlert(
+                messageText: "“\(conflict.title)” could not be saved",
+                informativeText: change + "\nGoogle Tasks said: \(message)",
+                keepMineTitle: "Try Again",
+                keepGooglesTitle: "Discard",
+                laterTitle: "Later"
+            )
+        }
     }
 
     struct SignOutConfirmation: Equatable {
@@ -47,6 +84,17 @@ enum PendingEditPresentation {
 
     /// `action` is the confirming button's title: "Sign Out" or "Disconnect".
     static func signOutConfirmation(unsyncedChangeCount: Int, action: String) -> SignOutConfirmation {
-        SignOutConfirmation(messageText: "", informativeText: "", confirmTitle: "", cancelTitle: "")
+        let isOne = unsyncedChangeCount == 1
+        let changes = isOne ? "1 unsynced change" : "\(unsyncedChangeCount) unsynced changes"
+        let verb = action == "Disconnect" ? "Disconnecting" : "Signing out"
+        let phrase = action == "Disconnect" ? "Disconnect" : "Sign out"
+        return SignOutConfirmation(
+            messageText: "\(phrase) and discard \(changes)?",
+            informativeText: isOne
+                ? "It hasn't reached Google Tasks yet. \(verb) deletes it from this Mac."
+                : "They haven't reached Google Tasks yet. \(verb) deletes them from this Mac.",
+            confirmTitle: action,
+            cancelTitle: "Cancel"
+        )
     }
 }

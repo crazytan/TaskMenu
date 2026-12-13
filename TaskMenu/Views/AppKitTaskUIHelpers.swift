@@ -13,6 +13,7 @@ enum TaskMenuMetrics {
     static let signedOutPopoverHeight: CGFloat = 324
     static let loadingPopoverHeight: CGFloat = 180
     static let errorStripHeight: CGFloat = 34
+    static let syncStripHeight: CGFloat = 36
     static let demoBannerHeight: CGFloat = 34
     static let taskIndentWidth: CGFloat = 20
 }
