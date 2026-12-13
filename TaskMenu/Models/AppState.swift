@@ -175,6 +175,10 @@ final class AppState {
 
     var taskLists: [TaskList] = []
     var hasCompletedInitialTaskLoad = false
+    /// When the lists and tasks on screen came from the saved task cache
+    /// (`TaskCacheStoring`) at launch: the time that snapshot was saved.
+    /// Not implemented yet; always nil.
+    private(set) var savedTasksDate: Date?
 
     /// The pane the popover always shows. Every single-pane accessor and
     /// mutation on `AppState` (`selectedListId`, `tasks`, `addTask(title:)`,
@@ -554,6 +558,10 @@ final class AppState {
     /// data never reaches a production publisher. See
     /// `TaskMenu/WidgetSupport/TaskWidgetSnapshotPublisher.swift`.
     private let widgetSnapshotPublisher: any TaskWidgetSnapshotPublishing
+    /// Saved task cache, its save debounce, and its clock. Not used yet.
+    private let taskCacheStore: any TaskCacheStoring
+    private let taskCacheSaveDelay: Duration
+    private let currentDate: @Sendable () -> Date
     /// Read by the app delegate's automatic-check loop to pace re-checks.
     let updateCheckInterval: TimeInterval = 24 * 60 * 60
 
@@ -601,6 +609,9 @@ final class AppState {
         dueDateNotificationService: any DueDateNotificationServicing = DueDateNotificationService(),
         updateChecker: any UpdateChecking = defaultUpdateChecker(),
         widgetSnapshotPublisher: any TaskWidgetSnapshotPublishing = TaskWidgetSnapshotPublisher(),
+        taskCacheStore: any TaskCacheStoring = NoOpTaskCacheStore(),
+        taskCacheSaveDelay: Duration = .seconds(1),
+        currentDate: @escaping @Sendable () -> Date = { Date() },
         menuBarCountRefreshInterval: Duration = .seconds(5 * 60),
         currentAppVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0",
         currentBuildCommit: String? = Bundle.main.infoDictionary?["GITCommitHash"] as? String
@@ -613,6 +624,9 @@ final class AppState {
         self.dueDateNotificationService = dueDateNotificationService
         self.updateChecker = updateChecker
         self.widgetSnapshotPublisher = widgetSnapshotPublisher
+        self.taskCacheStore = taskCacheStore
+        self.taskCacheSaveDelay = taskCacheSaveDelay
+        self.currentDate = currentDate
         self.menuBarCountRefreshInterval = menuBarCountRefreshInterval
         self.currentAppVersion = currentAppVersion
         let trimmedBuildCommit = currentBuildCommit?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1662,6 +1676,14 @@ final class AppState {
     private func applyLoadedTasks(_ loadedTasks: [TaskItem], for token: TaskLoadToken) {
         guard isCurrentTaskLoad(token) else { return }
         token.pane.tasks = loadedTasks
+    }
+
+    // MARK: - Saved task cache
+
+    /// The error strip text for a failed request while saved tasks are shown.
+    /// Not implemented yet.
+    static func offlineMessage(savedAt: Date, now: Date, calendar: Calendar = .current) -> String {
+        ""
     }
 
     // MARK: - Widget snapshot publishing
