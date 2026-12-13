@@ -215,6 +215,11 @@ final class AppState {
     var isOffline: Bool { !isNetworkPathSatisfied || lastRequestFailedOffline }
     /// What the network monitor last reported; true without a monitor.
     private var isNetworkPathSatisfied = true
+
+    #if DEBUG
+    /// Debug builds' "Force Offline" switch. Not saved: off at each launch.
+    var forcesOffline = false
+    #endif
     /// Set by a request that failed with a network error, cleared by the
     /// next replay that gets through and by a path change.
     private var lastRequestFailedOffline = false

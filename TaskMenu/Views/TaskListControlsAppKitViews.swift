@@ -36,6 +36,12 @@ final class TaskListHeaderView: NSView {
     }
     /// The two-column layout button was pressed.
     var onToggleSideBySide: (() -> Void)?
+    #if DEBUG
+    /// Checkmark of the debug-only "Force Offline" item.
+    var isForcingOffline = false
+    /// "Force Offline" was chosen from the "…" menu.
+    var onToggleForceOffline: (() -> Void)?
+    #endif
     /// Current sort, reflected as the checkmark in the sort button's menu.
     private var sortOrder: TaskSortOrder = .myOrder
     /// Current reverse flag, reflected as the "Reverse order" checkmark.
