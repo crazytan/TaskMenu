@@ -478,7 +478,9 @@ final class TaskPopoverViewController: NSViewController {
         stack.addArrangedSubview(label)
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
 
+        var isSyncing = false
         if case let .syncing(fraction) = style {
+            isSyncing = true
             let bar = NSProgressIndicator()
             bar.style = .bar
             bar.isIndeterminate = false
@@ -490,7 +492,15 @@ final class TaskPopoverViewController: NSViewController {
             bar.widthAnchor.constraint(equalToConstant: 64).isActive = true
             bar.setAccessibilityLabel("Sync progress")
             stack.addArrangedSubview(bar)
-        } else if !appState.pendingEditConflicts.isEmpty {
+        }
+        if appState.pendingSignOut != nil {
+            // "Sync and Sign Out" is waiting on this queue.
+            let cancel = NSButton(title: "Cancel Sign Out", target: self, action: #selector(cancelPendingSignOut))
+            cancel.bezelStyle = .rounded
+            cancel.controlSize = .small
+            cancel.setContentCompressionResistancePriority(.required, for: .horizontal)
+            stack.addArrangedSubview(cancel)
+        } else if !isSyncing, !appState.pendingEditConflicts.isEmpty {
             let review = NSButton(title: "Review", target: self, action: #selector(reviewConflicts))
             review.bezelStyle = .rounded
             review.controlSize = .small
@@ -500,6 +510,10 @@ final class TaskPopoverViewController: NSViewController {
 
         rootStack.addArrangedSubview(strip)
         syncStrip = strip
+    }
+
+    @objc private func cancelPendingSignOut() {
+        appState.cancelPendingSignOut()
     }
 
     /// Shows the conflicts one alert at a time, oldest first, until the user
@@ -588,6 +602,7 @@ final class TaskPopoverViewController: NSViewController {
             _ = appState.pendingEditStatusMessage
             _ = appState.pendingEditSyncProgress
             _ = appState.pendingEditConflicts.count
+            _ = appState.pendingSignOut
         } onChange: { [weak self] in
             self?.renderIfNeeded()
         }

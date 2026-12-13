@@ -442,19 +442,15 @@ private final class SettingsViewController: NSViewController {
     #endif
 
     private func confirmDisconnect() {
+        if appState.requiresSignOutConfirmation {
+            // Unsynced edits would be lost: offer to sync them first.
+            UnsyncedSignOutPrompt.run(appState: appState, disconnecting: true)
+            return
+        }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Disconnect Google Account?"
         alert.informativeText = "TaskMenu will clear its stored Google credentials and remove local task data from this Mac."
-        if appState.requiresSignOutConfirmation {
-            // Unsynced offline edits are part of that local data: say so.
-            let content = PendingEditPresentation.signOutConfirmation(
-                unsyncedChangeCount: appState.unsyncedChangeCount,
-                action: "Disconnect"
-            )
-            alert.messageText = content.messageText
-            alert.informativeText = content.informativeText + " " + alert.informativeText
-        }
         alert.addButton(withTitle: "Disconnect")
         alert.addButton(withTitle: "Cancel")
 

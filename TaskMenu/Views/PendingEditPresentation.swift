@@ -86,22 +86,28 @@ enum PendingEditPresentation {
     }
 
     static func signOutConfirmation(queuedCount: Int, conflictCount: Int, action: String) -> SignOutConfirmation {
-        SignOutConfirmation(messageText: "", informativeText: "", syncFirstTitle: nil, discardTitle: "", cancelTitle: "")
-    }
-
-    /// Kept until the views move to the three-button alert.
-    static func signOutConfirmation(unsyncedChangeCount: Int, action: String) -> SignOutConfirmation {
-        let isOne = unsyncedChangeCount == 1
-        let changes = isOne ? "1 unsynced change" : "\(unsyncedChangeCount) unsynced changes"
-        let verb = action == "Disconnect" ? "Disconnecting" : "Signing out"
+        let total = queuedCount + conflictCount
+        let isOne = total == 1
         let phrase = action == "Disconnect" ? "Disconnect" : "Sign out"
+        let changes = isOne ? "1 unsynced change" : "\(total) unsynced changes"
+        let them = isOne ? "it" : "them"
+        let anyway = "\(action) Anyway"
+        let informative: String
+        let syncFirstTitle: String?
+        if queuedCount > 0 {
+            syncFirstTitle = "Sync and \(action)"
+            informative = (isOne ? "It hasn't" : "They haven't")
+                + " reached Google Tasks yet. \(syncFirstTitle ?? "") sends \(them) first; \(anyway) deletes \(them) from this Mac."
+        } else {
+            syncFirstTitle = nil
+            informative = (isOne ? "It conflicts" : "They conflict")
+                + " with edits made elsewhere. Review \(them) first, or \(anyway) to delete \(them) from this Mac."
+        }
         return SignOutConfirmation(
             messageText: "\(phrase) and discard \(changes)?",
-            informativeText: isOne
-                ? "It hasn't reached Google Tasks yet. \(verb) deletes it from this Mac."
-                : "They haven't reached Google Tasks yet. \(verb) deletes them from this Mac.",
-            syncFirstTitle: nil,
-            discardTitle: action,
+            informativeText: informative,
+            syncFirstTitle: syncFirstTitle,
+            discardTitle: anyway,
             cancelTitle: "Cancel"
         )
     }
