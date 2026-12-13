@@ -216,10 +216,30 @@ final class AppState {
     /// What the network monitor last reported; true without a monitor.
     private var isNetworkPathSatisfied = true
 
+    /// What the system network monitor last reported, before the Debug
+    /// switch below is applied.
+    private var isSystemPathSatisfied = true
+
     #if DEBUG
-    /// Debug builds' "Force Offline" switch. Not saved: off at each launch.
-    var forcesOffline = false
+    /// Debug builds' "Force Offline" switch: the network path counts as down
+    /// while the Mac stays online, so offline mode can be tried on a real
+    /// account. Turning it off acts like the path returning. Not saved: off
+    /// at each launch.
+    var forcesOffline = false {
+        didSet {
+            guard forcesOffline != oldValue else { return }
+            networkPathChanged(isSatisfied: isSystemPathSatisfied)
+        }
+    }
     #endif
+
+    private var isPathForcedDown: Bool {
+        #if DEBUG
+        forcesOffline
+        #else
+        false
+        #endif
+    }
     /// Set by a request that failed with a network error, cleared by the
     /// next replay that gets through and by a path change.
     private var lastRequestFailedOffline = false
@@ -2331,8 +2351,9 @@ final class AppState {
     }
 
     private func networkPathChanged(isSatisfied: Bool) {
-        isNetworkPathSatisfied = isSatisfied
-        guard isSatisfied else { return }
+        isSystemPathSatisfied = isSatisfied
+        isNetworkPathSatisfied = isSatisfied && !isPathForcedDown
+        guard isNetworkPathSatisfied else { return }
         // A new path is worth a try even if the last request failed.
         lastRequestFailedOffline = false
         startPendingEditSync()
@@ -2496,6 +2517,9 @@ final class AppState {
     /// the edits in order.
     private func startPendingEditSync() {
         guard pendingEditSyncTask == nil, isSignedIn, !isDemoMode, !pendingEdits.isEmpty else { return }
+        // Debug "Force Offline": nothing may reach Google until it is turned
+        // off, which starts the sync.
+        guard !isPathForcedDown else { return }
         pendingEditSyncTaskID += 1
         let taskID = pendingEditSyncTaskID
         let generation = sessionGeneration

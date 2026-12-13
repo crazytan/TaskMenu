@@ -587,6 +587,15 @@ final class TaskListHeaderView: NSView {
         menu.addItem(ClosureMenuItem(title: isDemoMode ? "Exit demo" : "Sign out") { [weak self] in
             self?.onSignOut?()
         })
+        #if DEBUG
+        if !isDemoMode {
+            let forceOffline = ClosureMenuItem(title: "Force Offline") { [weak self] in
+                self?.onToggleForceOffline?()
+            }
+            forceOffline.state = isForcingOffline ? .on : .off
+            menu.addItem(forceOffline)
+        }
+        #endif
         menu.addItem(ClosureMenuItem(title: "Quit") {
             NSApplication.shared.terminate(nil)
         })
