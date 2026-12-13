@@ -132,7 +132,8 @@ final class TaskListHeaderView: NSView {
         newListNote: String? = nil,
         canRenameList: Bool = true,
         canDeleteList: Bool = false,
-        isDefaultList: Bool = false
+        isDefaultList: Bool = false,
+        pendingListIDs: Set<String> = []
     ) {
         self.sortOrder = sortOrder
         self.isSortReversed = isSortReversed
