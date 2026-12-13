@@ -115,6 +115,13 @@ final class TaskPopoverViewController: NSViewController {
         signedInContentHeightConstraint = nil
         signInButton = nil
         signInErrorLabel = nil
+        // The stack is emptied below; forget its strips so `updateErrorStrip`
+        // does not ask the stack to remove them a second time, which
+        // NSStackView raises on.
+        errorStrip = nil
+        errorSeparator = nil
+        syncStrip = nil
+        syncSeparator = nil
         children.forEach { child in
             child.view.removeFromSuperview()
             child.removeFromParent()
