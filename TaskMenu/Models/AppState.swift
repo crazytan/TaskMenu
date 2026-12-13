@@ -848,9 +848,7 @@ final class AppState {
             do {
                 try await authService.signIn()
                 guard self.signInGeneration == generation else { return }
-                self.isSignedIn = true
-                self.googleAccountProfile = authService.accountProfile
-                await self.loadTaskLists()
+                await self.completeSignIn(profile: authService.accountProfile)
             } catch {
                 guard self.signInGeneration == generation else { return }
                 self.errorMessage = "Sign in failed: \(error.localizedDescription)"
@@ -898,6 +896,17 @@ final class AppState {
         clearSignedInState()
     }
 
+    /// Sign-out the user did not ask for (expired or revoked session):
+    /// unsynced edits stay on disk for the same account's next sign-in.
+    private func forceSignOut() {
+        guard !isDemoMode else {
+            exitDemoMode()
+            return
+        }
+        authService.signOut()
+        clearSignedInState(keepingUnsyncedEdits: true)
+    }
+
     func disconnectGoogleAccount() async {
         guard !isDemoMode else {
             exitDemoMode()
@@ -933,7 +942,11 @@ final class AppState {
         userDefaults.set(release.version, forKey: Constants.UserDefaults.lastAlertedUpdateVersionKey)
     }
 
-    private func clearSignedInState() {
+    private func clearSignedInState(keepingUnsyncedEdits: Bool = false) {
+        if keepingUnsyncedEdits {
+            // Written while the account email is still known.
+            savePendingEdits()
+        }
         discardPendingMoves()
         stopMenuBarCountRefresh()
         isSignedIn = false
@@ -970,8 +983,11 @@ final class AppState {
         pendingEdits = PendingEditQueue()
         pendingEditConflicts = []
         pendingEditSyncProgress = nil
+        pendingSignOut = nil
         lastRequestFailedOffline = false
-        pendingEditStore.clear()
+        if !keepingUnsyncedEdits {
+            pendingEditStore.clear()
+        }
         // Unconditional: sign-out, disconnect, and demo exit all funnel
         // through this method, and `isDemoMode` is always false by the time
         // this body runs (`exitDemoMode()` clears it before calling this),
@@ -2354,9 +2370,9 @@ final class AppState {
             switch apiError {
             case .unauthorized:
                 errorMessage = "Session expired. Please sign in again."
-                signOut()
+                forceSignOut()
             case .insufficientScope:
-                signOut()
+                forceSignOut()
                 errorMessage = GoogleAuthError.missingTasksPermission.localizedDescription
             case .networkError(let underlying):
                 // Later edits queue at once instead of waiting on a request
@@ -2867,14 +2883,80 @@ final class AppState {
     /// disconnects) once it is empty, waiting for the connection if needed.
     /// Signs out at once when nothing is unsynced. Stops instead of signing
     /// out when conflicts remain, so they can be reviewed.
-    func signOutAfterSync(disconnecting: Bool = false) async {}
+    func signOutAfterSync(disconnecting: Bool = false) async {
+        let kind: PendingSignOut = disconnecting ? .disconnect : .signOut
+        guard isSignedIn, !isDemoMode, !pendingEdits.isEmpty else {
+            if !pendingEditConflicts.isEmpty, !isDemoMode {
+                stopPendingSignOutForConflicts()
+                return
+            }
+            await performSignOut(kind)
+            return
+        }
+        pendingSignOut = kind
+        // Try now even if the path looked unusable: the replay stops on a
+        // network error and the sign-out waits for the next attempt.
+        startPendingEditSync()
+    }
 
     /// Abandons a pending "Sync and Sign Out"; the sync itself carries on.
-    func cancelPendingSignOut() {}
+    func cancelPendingSignOut() {
+        pendingSignOut = nil
+    }
+
+    /// Called by the replay once the queue is empty: signs out as asked, or
+    /// stops when conflicts still need a decision.
+    private func finishPendingSignOut() async {
+        guard let kind = pendingSignOut else { return }
+        pendingSignOut = nil
+        guard pendingEditConflicts.isEmpty else {
+            stopPendingSignOutForConflicts()
+            return
+        }
+        await performSignOut(kind)
+    }
+
+    private func stopPendingSignOutForConflicts() {
+        pendingSignOut = nil
+        let count = pendingEditConflicts.count
+        errorMessage = count == 1
+            ? "Not signed out: 1 change conflicts with an edit made elsewhere. Review it first."
+            : "Not signed out: \(count) changes conflict with edits made elsewhere. Review them first."
+    }
+
+    private func performSignOut(_ kind: PendingSignOut) async {
+        switch kind {
+        case .signOut:
+            signOut()
+        case .disconnect:
+            await disconnectGoogleAccount()
+        }
+    }
 
     /// Marks the session signed in after a successful sign-in and loads it.
     /// Restores a queue kept by a forced sign-out only for the same account.
-    func completeSignIn(profile: GoogleAccountProfile?) async {}
+    func completeSignIn(profile: GoogleAccountProfile?) async {
+        isSignedIn = true
+        googleAccountProfile = profile
+        restoreKeptPendingEdits()
+        await loadTaskLists()
+    }
+
+    /// A queue on disk at sign-in was kept by a forced sign-out (a user's
+    /// own sign-out deletes it). It is replayed only for the account that
+    /// made it; for any other account, or an unknown one, it is deleted.
+    private func restoreKeptPendingEdits() {
+        guard !isDemoMode, let snapshot = pendingEditStore.load() else { return }
+        guard let savedEmail = snapshot.accountEmail,
+              let currentEmail = googleAccountProfile?.email,
+              savedEmail.caseInsensitiveCompare(currentEmail) == .orderedSame
+        else {
+            pendingEditStore.clear()
+            return
+        }
+        pendingEdits = snapshot.queue
+        pendingEditConflicts = snapshot.conflicts
+    }
 
     // MARK: - Offline edit replay
 
@@ -3022,6 +3104,10 @@ final class AppState {
         if errorMessage == Self.syncDelayedMessage { errorMessage = nil }
         pendingEditSyncProgress = nil
         replayServerTasks = [:]
+        if pendingSignOut != nil {
+            await finishPendingSignOut()
+            return true
+        }
         // Google's copy now includes every edit; show it as Google has it.
         await loadTaskLists()
         return true
