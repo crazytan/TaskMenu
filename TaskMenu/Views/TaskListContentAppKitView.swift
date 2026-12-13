@@ -600,7 +600,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                 kind: .task(TaskListTaskEntry(
                     task: task,
                     indentLevel: task.parent == nil ? 0 : 1,
-                    section: .completed
+                    section: .completed,
+                    isPending: appState.isPending(taskID: task.id)
                 )),
                 parentKey: nil
             )
@@ -638,7 +639,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         let entry = TaskListTaskEntry(
             task: task,
             indentLevel: level,
-            section: task.isCompleted ? .completed : .active
+            section: task.isCompleted ? .completed : .active,
+            isPending: appState.isPending(taskID: task.id)
         )
         let nodeKey = TaskOutlineNode.key(forTaskID: task.id)
         // While searching, matching completed subtasks render inline instead of
@@ -679,7 +681,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                         kind: .task(TaskListTaskEntry(
                             task: child,
                             indentLevel: level + 1,
-                            section: .completed
+                            section: .completed,
+                            isPending: appState.isPending(taskID: child.id)
                         )),
                         parentKey: nodeKey
                     )
@@ -1201,7 +1204,7 @@ private final class TaskOutlineNode: NSObject {
             // shows them with their line breaks, so an edit that only moves
             // line breaks still has to reload the row.
             let notes = entry.task.notes ?? ""
-            return "task|\(entry.task.title)|\(notes)|\(entry.task.isCompleted)|\(due)|\(entry.indentLevel)|\(entry.section)|\(children.isEmpty)|\(isCollapsed)"
+            return "task|\(entry.task.title)|\(notes)|\(entry.task.isCompleted)|\(due)|\(entry.indentLevel)|\(entry.section)|\(children.isEmpty)|\(isCollapsed)|\(entry.isPending)"
         }
     }
 
@@ -1558,6 +1561,18 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
                 font: .systemFont(ofSize: 11),
                 color: dueDateColor(dueDate)
             ))
+        }
+
+        if entry.isPending {
+            // A queued edit of this task has not reached Google yet.
+            let marker = NSImageView(
+                image: TaskMenuAppKit.symbol(PendingEditPresentation.pendingMarkerSymbol, pointSize: 11) ?? NSImage()
+            )
+            marker.contentTintColor = .tertiaryLabelColor
+            marker.setAccessibilityLabel(PendingEditPresentation.pendingMarkerLabel)
+            marker.toolTip = PendingEditPresentation.pendingMarkerLabel
+            marker.setContentCompressionResistancePriority(.required, for: .horizontal)
+            stack.addArrangedSubview(marker)
         }
 
         if let preview {
