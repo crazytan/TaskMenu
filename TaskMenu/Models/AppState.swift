@@ -1711,8 +1711,10 @@ final class AppState {
     /// Shows the saved lists and tasks at launch, before any network call.
     /// Skips a snapshot saved for a different account; restores nothing when
     /// the store is empty. Leaves `savedTasksDate` set so the launch bootstrap
-    /// and the next popover presentation still load from Google.
-    private func restoreSavedTasks() {
+    /// and the next popover presentation still load from Google. Called by
+    /// `init`, and by `--testing-window --offline` after it marks its session
+    /// signed in.
+    func restoreSavedTasks() {
         guard !isDemoMode, let snapshot = taskCacheStore.load() else { return }
         if let savedEmail = snapshot.accountEmail,
            let currentEmail = googleAccountProfile?.email,
