@@ -67,10 +67,36 @@ struct FileTaskCacheStore: TaskCacheStoring {
         return caches.appendingPathComponent(bundleID, isDirectory: true)
     }
 
-    // Not implemented yet: the behavior lands in the next commit.
-    func load() -> TaskCacheSnapshot? { nil }
+    func load() -> TaskCacheSnapshot? {
+        guard let data = try? Data(contentsOf: fileURL) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let snapshot = try? decoder.decode(TaskCacheSnapshot.self, from: data),
+              snapshot.schemaVersion == TaskCacheSnapshot.currentSchemaVersion
+        else {
+            clear()
+            return nil
+        }
+        return snapshot
+    }
 
-    func save(_ snapshot: TaskCacheSnapshot) {}
+    func save(_ snapshot: TaskCacheSnapshot) {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(snapshot) else { return }
+        do {
+            try FileManager.default.createDirectory(
+                at: fileURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try data.write(to: fileURL, options: [.atomic])
+        } catch {
+            // A failed save only means the next offline launch shows older
+            // (or no) saved tasks; never surface it as an error.
+        }
+    }
 
-    func clear() {}
+    func clear() {
+        try? FileManager.default.removeItem(at: fileURL)
+    }
 }
