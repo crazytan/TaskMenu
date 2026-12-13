@@ -230,6 +230,9 @@ final class TaskListAppKitViewController: NSViewController {
         let detail = TaskDetailAppKitViewController(appState: appState, pane: pane, task: task) { [weak self] in
             self?.dismissTaskDetail()
         }
+        detail.onOpenSubtask = { [weak self] child in
+            self?.presentSubtaskDetail(for: child)
+        }
         addChild(detail)
         detailController = detail
 
@@ -310,7 +313,67 @@ final class TaskListAppKitViewController: NSViewController {
         })
     }
 
+    /// Shows a subtask's editor in place of its parent's editor (#15). Back
+    /// or Done on it returns to the parent's editor, not the list.
+    private func presentSubtaskDetail(for child: TaskItem) {
+        guard let parentDetail = detailController,
+              let pageView = detailPageView,
+              subtaskDetailController == nil,
+              !isTransitioningDetail
+        else {
+            return
+        }
+
+        let subtaskDetail = TaskDetailAppKitViewController(
+            appState: appState,
+            pane: pane,
+            task: child,
+            backTitle: parentDetail.titleField.stringValue.isEmpty
+                ? nil
+                : parentDetail.titleField.stringValue
+        ) { [weak self] in
+            self?.dismissSubtaskDetail()
+        }
+        addChild(subtaskDetail)
+        subtaskDetailController = subtaskDetail
+
+        let subtaskView = subtaskDetail.view
+        subtaskView.translatesAutoresizingMaskIntoConstraints = false
+        pageView.addSubview(subtaskView)
+        TaskMenuAppKit.pin(subtaskView, to: pageView)
+        let hadFocus = Self.firstResponder(in: parentDetail.view)
+        parentDetail.view.isHidden = true
+        if hadFocus {
+            view.window?.makeFirstResponder(subtaskDetail.titleField)
+        }
+    }
+
+    private func dismissSubtaskDetail() {
+        guard let subtaskDetail = subtaskDetailController else { return }
+        let hadFocus = Self.firstResponder(in: subtaskDetail.view)
+        subtaskDetail.view.removeFromSuperview()
+        subtaskDetail.removeFromParent()
+        subtaskDetailController = nil
+        guard let parentDetail = detailController else { return }
+        parentDetail.view.isHidden = false
+        if hadFocus {
+            view.window?.makeFirstResponder(parentDetail.titleField)
+        }
+    }
+
+    /// Whether keyboard focus is inside `container`, so Escape keeps reaching
+    /// whichever editor is on screen after a subtask push or pop.
+    private static func firstResponder(in container: NSView) -> Bool {
+        guard let responder = container.window?.firstResponder else { return false }
+        if let textView = responder as? NSTextView, textView.isFieldEditor,
+           let field = textView.delegate as? NSView {
+            return field.isDescendant(of: container)
+        }
+        return (responder as? NSView)?.isDescendant(of: container) ?? false
+    }
+
     private func removeDetail(_ detail: TaskDetailAppKitViewController) {
+        dismissSubtaskDetail()
         detail.view.removeFromSuperview()
         detail.removeFromParent()
         detailPageView?.removeFromSuperview()

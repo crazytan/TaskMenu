@@ -19,6 +19,7 @@
 ### Fixed
 - Settings keeps its scroll position when you change a setting instead of jumping back to the top.
 - Links in task titles no longer block dragging a row by its link text, and double-clicking a link no longer opens the task editor.
+- Subtasks shown in a task's edit screen can now be edited: clicking one opens its own editor, and Back returns to the parent task (#15).
 
 ## v1.7.0 (2026-10-19)
 

@@ -141,7 +141,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             insets: NSEdgeInsets(top: 9, left: 10, bottom: 8, right: 10)
         )
 
-        let backButton = TaskMenuActionButton(title: appState.selectedList(in: pane)?.title ?? "Tasks", symbolName: "chevron.left", pointSize: 12, weight: .medium, accessibilityDescription: "Back") { [weak self] in
+        let backButton = TaskMenuActionButton(title: backTitle ?? appState.selectedList(in: pane)?.title ?? "Tasks", symbolName: "chevron.left", pointSize: 12, weight: .medium, accessibilityDescription: "Back") { [weak self] in
             self?.onDismiss()
         }
         backButton.imagePosition = .imageLeading
@@ -500,12 +500,19 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
                 guard let self else { return }
                 await self.appState.toggleTask(child, in: self.pane)
             }
-        } onOpen: {}
+        } onOpen: { [weak self] in
+            self?.openSubtask(child)
+        }
         return row
     }
 
-    /// Stub: opening a subtask's editor is not wired up yet.
-    func openSubtask(_ child: TaskItem) {}
+    /// Opens a subtask's own editor, as clicking it in the task list does.
+    /// This editor stays alive underneath, so unsaved edits here survive the
+    /// round trip.
+    func openSubtask(_ child: TaskItem) {
+        closeDueDateCalendar()
+        onOpenSubtask?(child)
+    }
 
     private func currentAddSubtaskRow() -> NSView {
         if let addSubtaskRowView {
@@ -837,6 +844,7 @@ final class TaskDetailSubtaskRow: NSView {
     let taskID: String
     let title: String
     private let onOpen: () -> Void
+    private weak var toggle: NSButton?
 
     init(task: TaskItem, onToggle: @escaping () -> Void, onOpen: @escaping () -> Void) {
         self.taskID = task.id
@@ -855,8 +863,45 @@ final class TaskDetailSubtaskRow: NSView {
         onOpen()
     }
 
+    /// Clicks on the title or the empty space land on the row itself rather
+    /// than the label, so the whole row reads as one target. The toggle keeps
+    /// its own clicks.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        if let toggle, hit === toggle || hit.isDescendant(of: toggle) {
+            return hit
+        }
+        return self
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        // Handled on mouse up so a press dragged off the row cancels.
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let location = convert(event.locationInWindow, from: nil)
+        guard bounds.contains(location) else { return }
+        performOpen()
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
     private func setup(task: TaskItem, onToggle: @escaping () -> Void) {
         translatesAutoresizingMaskIntoConstraints = false
+        toolTip = "Edit subtask"
+        // A group, so VoiceOver still reaches the toggle; opening the editor
+        // is offered as a custom action on the row.
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel(task.title)
+        setAccessibilityCustomActions([
+            NSAccessibilityCustomAction(name: "Edit subtask") { [weak self] in
+                self?.performOpen()
+                return self != nil
+            }
+        ])
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: TaskDetailViewMetrics.contentWidth),
             heightAnchor.constraint(equalToConstant: TaskDetailViewMetrics.subtaskRowHeight)
@@ -879,6 +924,7 @@ final class TaskDetailSubtaskRow: NSView {
             accessibilityDescription: task.isCompleted ? "Mark incomplete" : "Mark complete",
             onPress: onToggle
         )
+        self.toggle = toggle
         toggle.contentTintColor = task.isCompleted ? .controlAccentColor : .secondaryLabelColor
         toggle.usesPointingHandCursor = true
         NSLayoutConstraint.activate([
@@ -908,6 +954,13 @@ final class TaskDetailSubtaskRow: NSView {
         }
         stack.addArrangedSubview(label)
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
+
+        let chevron = NSImageView()
+        chevron.image = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+        chevron.contentTintColor = .tertiaryLabelColor
+        chevron.setAccessibilityElement(false)
+        stack.addArrangedSubview(chevron)
     }
 }
 
