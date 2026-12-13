@@ -151,11 +151,14 @@ final class TaskListManagementViewTests: XCTestCase {
 
         let menu = header.overflowMenu()
 
-        XCTAssertEqual(
-            menu.items.map(\.title),
-            ["Settings…", "", "Rename List “Groceries”…", "Delete List “Groceries”…", "", "Sign out", "Quit"]
-        )
-        guard menu.items.count == 7 else { return }
+        #if DEBUG
+        // Debug builds add the Force Offline switch; Release and AppStore do not.
+        let expected = ["Settings…", "", "Rename List “Groceries”…", "Delete List “Groceries”…", "", "Sign out", "Force Offline", "Quit"]
+        #else
+        let expected = ["Settings…", "", "Rename List “Groceries”…", "Delete List “Groceries”…", "", "Sign out", "Quit"]
+        #endif
+        XCTAssertEqual(menu.items.map(\.title), expected)
+        guard menu.items.count == expected.count else { return }
         XCTAssertTrue(menu.items[1].isSeparatorItem)
         XCTAssertTrue(menu.items[4].isSeparatorItem)
         XCTAssertTrue(menu.items[2].isEnabled)
@@ -185,7 +188,12 @@ final class TaskListManagementViewTests: XCTestCase {
         let header = makeHostedHeader()
         render(header, selected: nil)
 
-        XCTAssertEqual(header.overflowMenu().items.map(\.title), ["Settings…", "Sign out", "Quit"])
+        #if DEBUG
+        let expected = ["Settings…", "Sign out", "Force Offline", "Quit"]
+        #else
+        let expected = ["Settings…", "Sign out", "Quit"]
+        #endif
+        XCTAssertEqual(header.overflowMenu().items.map(\.title), expected)
     }
 
     // MARK: - Rename field
