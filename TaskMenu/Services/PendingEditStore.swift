@@ -49,10 +49,37 @@ struct FilePendingEditStore: PendingEditStoring {
     }
 
     static func defaultDirectoryURL() -> URL {
-        FileManager.default.temporaryDirectory
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let bundleID = Bundle.main.bundleIdentifier ?? "dev.crazytan.TaskMenu"
+        return support.appendingPathComponent(bundleID, isDirectory: true)
     }
 
-    func load() -> PendingEditSnapshot? { nil }
-    func save(_ snapshot: PendingEditSnapshot) {}
-    func clear() {}
+    func load() -> PendingEditSnapshot? {
+        guard let data = try? Data(contentsOf: fileURL) else { return nil }
+        guard let snapshot = try? JSONDecoder().decode(PendingEditSnapshot.self, from: data),
+              snapshot.schemaVersion == PendingEditSnapshot.currentSchemaVersion
+        else {
+            clear()
+            return nil
+        }
+        return snapshot
+    }
+
+    func save(_ snapshot: PendingEditSnapshot) {
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        do {
+            try FileManager.default.createDirectory(
+                at: fileURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try data.write(to: fileURL, options: [.atomic])
+        } catch {
+            // The queue stays in memory; the next save tries again.
+        }
+    }
+
+    func clear() {
+        try? FileManager.default.removeItem(at: fileURL)
+    }
 }
