@@ -819,7 +819,8 @@ final class TaskListAppKitViewController: NSViewController {
             canRenameList: selectedListID.map(appState.canManageTaskList) ?? false,
             canDeleteList: selectedListID.map(appState.canDeleteTaskList) ?? false,
             isDefaultList: selectedListID != nil && selectedListID == appState.defaultTaskListID,
-            deleteConfirmation: deleteConfirmation
+            deleteConfirmation: deleteConfirmation,
+            pendingListIDs: Set(appState.taskLists.map(\.id).filter { appState.isPending(listID: $0) })
         )
         let canEdit = appState.canEditTasks(in: pane)
         quickAddView.render(
@@ -875,6 +876,8 @@ final class TaskListAppKitViewController: NSViewController {
             _ = pane.isSortReversed
             _ = appState.sideBySideListsEnabled
             _ = appState.notesPreviewEnabled
+            // Row markers clear as Google confirms each queued edit.
+            _ = appState.pendingEdits
         } onChange: { [weak self] in
             self?.renderListScreen()
         }

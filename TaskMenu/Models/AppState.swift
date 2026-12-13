@@ -2339,10 +2339,27 @@ final class AppState {
     /// Whether a queued edit still has to reach Google for this task: the
     /// row shows "Waiting to sync" until Google confirms it. Follows the
     /// temporary-to-real id swap, since it reads the queue.
-    func isPending(taskID: String) -> Bool { false }
+    func isPending(taskID: String) -> Bool {
+        guard !isDemoMode else { return false }
+        return pendingEdits.edits.contains { edit in
+            switch edit.kind {
+            case let .createTask(_, task): task.id == taskID
+            case let .update(_, _, after): after.id == taskID
+            case let .move(_, task, _, _, _): task.id == taskID
+            // A deleted task has no row; a list creation has no task.
+            case .delete, .createList: false
+            }
+        }
+    }
 
     /// Whether this list was created offline and Google has not created it yet.
-    func isPending(listID: String) -> Bool { false }
+    func isPending(listID: String) -> Bool {
+        guard !isDemoMode else { return false }
+        return pendingEdits.edits.contains { edit in
+            if case let .createList(pendingListID, _) = edit.kind { return pendingListID == listID }
+            return false
+        }
+    }
 
     // MARK: - Offline edit replay
 

@@ -143,7 +143,7 @@ final class TaskListHeaderView: NSView {
         self.newListNote = newListNote
         self.canDeleteList = canDeleteList
         self.isDefaultList = isDefaultList
-        rebuildListMenu(taskLists: taskLists, selectedListID: selectedListID)
+        rebuildListMenu(taskLists: taskLists, selectedListID: selectedListID, pendingListIDs: pendingListIDs)
         listPopup.attributedTitle = headerTitle(listTitle: listTitle)
         // The menu always ends with "New List…", so the picker stays usable
         // with one list, or none.
@@ -424,7 +424,8 @@ final class TaskListHeaderView: NSView {
 
     private func rebuildListMenu(
         taskLists: [TaskList],
-        selectedListID: String?
+        selectedListID: String?,
+        pendingListIDs: Set<String>
     ) {
         representedListIDs = [:]
         let menu = NSMenu()
@@ -436,6 +437,14 @@ final class TaskListHeaderView: NSView {
             item.action = #selector(listMenuItemSelected(_:))
             item.state = list.id == selectedListID ? .on : .off
             item.representedObject = list.id
+            if pendingListIDs.contains(list.id) {
+                // Created offline; Google has not created it yet.
+                item.image = NSImage(
+                    systemSymbolName: PendingEditPresentation.pendingMarkerSymbol,
+                    accessibilityDescription: PendingEditPresentation.pendingMarkerLabel
+                )
+                item.toolTip = PendingEditPresentation.pendingMarkerLabel
+            }
             menu.addItem(item)
         }
 
