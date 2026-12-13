@@ -78,11 +78,18 @@ enum PendingEditPresentation {
     struct SignOutConfirmation: Equatable {
         var messageText: String
         var informativeText: String
-        var confirmTitle: String
+        /// "Sync and Sign Out"; nil when nothing is queued (only conflicts).
+        var syncFirstTitle: String?
+        /// "Sign Out Anyway": discards the unsynced changes.
+        var discardTitle: String
         var cancelTitle: String
     }
 
-    /// `action` is the confirming button's title: "Sign Out" or "Disconnect".
+    static func signOutConfirmation(queuedCount: Int, conflictCount: Int, action: String) -> SignOutConfirmation {
+        SignOutConfirmation(messageText: "", informativeText: "", syncFirstTitle: nil, discardTitle: "", cancelTitle: "")
+    }
+
+    /// Kept until the views move to the three-button alert.
     static func signOutConfirmation(unsyncedChangeCount: Int, action: String) -> SignOutConfirmation {
         let isOne = unsyncedChangeCount == 1
         let changes = isOne ? "1 unsynced change" : "\(unsyncedChangeCount) unsynced changes"
@@ -93,7 +100,8 @@ enum PendingEditPresentation {
             informativeText: isOne
                 ? "It hasn't reached Google Tasks yet. \(verb) deletes it from this Mac."
                 : "They haven't reached Google Tasks yet. \(verb) deletes them from this Mac.",
-            confirmTitle: action,
+            syncFirstTitle: nil,
+            discardTitle: action,
             cancelTitle: "Cancel"
         )
     }
