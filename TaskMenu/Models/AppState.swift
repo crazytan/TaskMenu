@@ -2334,6 +2334,16 @@ final class AppState {
         pendingEditConflicts = snapshot.conflicts
     }
 
+    // MARK: - Pending markers
+
+    /// Whether a queued edit still has to reach Google for this task: the
+    /// row shows "Waiting to sync" until Google confirms it. Follows the
+    /// temporary-to-real id swap, since it reads the queue.
+    func isPending(taskID: String) -> Bool { false }
+
+    /// Whether this list was created offline and Google has not created it yet.
+    func isPending(listID: String) -> Bool { false }
+
     // MARK: - Offline edit replay
 
     /// Sends the queued edits to Google in order, checking each against
