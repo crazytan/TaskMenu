@@ -506,6 +506,7 @@ final class TaskListAppKitViewController: NSViewController {
             _ = pane.searchText
             _ = pane.sortOrder
             _ = appState.sideBySideListsEnabled
+            _ = appState.notesPreviewEnabled
         } onChange: { [weak self] in
             self?.renderListScreen()
         }

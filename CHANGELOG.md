@@ -7,6 +7,9 @@
 
 ## Unreleased
 
+### Added
+- Task rows show a one-line preview of the task's notes under the title, with a Settings switch to turn it off.
+
 ## v1.7.0 (2026-10-19)
 
 ### Added

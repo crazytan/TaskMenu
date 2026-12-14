@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 enum TaskRowSection {
     case active
@@ -44,14 +45,38 @@ func searchResultCountText(_ count: Int) -> String {
     count == 1 ? "1 result" : "\(count) results"
 }
 
+/// The task's notes as one run of text for the list row's preview: line
+/// breaks and runs of whitespace collapse into single spaces, so a short
+/// first line does not leave the rest of the preview empty.
 func taskNotesPreview(for task: TaskItem) -> String? {
-    guard let notes = task.notes?.trimmingCharacters(in: .whitespacesAndNewlines),
-          !notes.isEmpty
-    else {
-        return nil
+    guard let notes = task.notes else { return nil }
+    let words = notes.split(whereSeparator: { $0.isWhitespace || $0.isNewline })
+    guard !words.isEmpty else { return nil }
+    return words.joined(separator: " ")
+}
+
+/// Sizes of the notes preview under a task row's title.
+enum TaskRowNotesPreviewLayout {
+    /// A row without a preview, unchanged from before previews existed.
+    static let baseRowHeight: CGFloat = 34
+    /// One line of the 11.5 pt preview text.
+    static let lineHeight: CGFloat = 14
+    /// The preview tucks this far up under the title's line box so the two
+    /// read as one block.
+    static let titleOverlap: CGFloat = 3
+    static let fontSize: CGFloat = 11.5
+
+    /// Preview lines the row shows: none without notes, otherwise `maxLines`
+    /// (0 when previews are off). Completed tasks keep theirs, dimmed.
+    static func lineCount(for task: TaskItem, maxLines: Int) -> Int {
+        guard maxLines > 0, taskNotesPreview(for: task) != nil else { return 0 }
+        return maxLines
     }
 
-    return notes
+    static func rowHeight(previewLines: Int) -> CGFloat {
+        guard previewLines > 0 else { return baseRowHeight }
+        return baseRowHeight - titleOverlap + CGFloat(previewLines) * lineHeight
+    }
 }
 
 struct TaskDetailDueDateState {
