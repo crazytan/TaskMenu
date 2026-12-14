@@ -94,15 +94,22 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         onDismiss()
     }
 
-    /// Stub: clickable note links land in the next commit.
-    var onOpenLink: (URL) -> Void = { _ in }
-
-    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
-        false
+    /// Opens a link clicked in the notes. Tests replace it to record URLs.
+    var onOpenLink: (URL) -> Void = { url in
+        NSWorkspace.shared.open(url)
     }
 
     func textDidChange(_ notification: Notification) {
         notesPlaceholderLabel.isHidden = !notesTextView.string.isEmpty
+        TaskLinkText.applyLinks(to: notesTextView)
+    }
+
+    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+        guard textView === notesTextView else { return false }
+        let url = (link as? URL) ?? (link as? String).flatMap { URL(string: $0) }
+        guard let url else { return false }
+        onOpenLink(url)
+        return true
     }
 
     private func header() -> NSView {
@@ -220,6 +227,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         notesTextView.textContainerInset = NSSize(width: 6, height: 5)
         notesTextView.backgroundColor = .textBackgroundColor
         notesTextView.setAccessibilityLabel("Notes")
+        TaskLinkText.applyLinks(to: notesTextView)
         scrollView.documentView = notesTextView
 
         notesPlaceholderLabel.isHidden = !notesTextView.string.isEmpty
