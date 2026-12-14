@@ -69,23 +69,27 @@ struct TaskListEntityQuery: EntityQuery {
 enum TaskWidgetSortOrderOption: String, AppEnum {
     case myOrder
     case dueDate
+    case lastModified
 
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Sort Order"
     static let caseDisplayRepresentations: [TaskWidgetSortOrderOption: DisplayRepresentation] = [
         .myOrder: "My order",
         .dueDate: "Due date",
+        .lastModified: "Last modified",
     ]
 
     var sortOrder: TaskSortOrder {
         switch self {
         case .myOrder: .myOrder
         case .dueDate: .dueDate
+        case .lastModified: .lastModified
         }
     }
 }
 
-/// Per-widget configuration: a list plus a sort order, defaulting to
-/// `TaskListEntityQuery.defaultResult()` and `.myOrder` respectively.
+/// Per-widget configuration: a list plus a sort order and whether it runs
+/// backwards, defaulting to `TaskListEntityQuery.defaultResult()`, `.myOrder`
+/// and not reversed respectively.
 ///
 /// `list` is `Optional` at the Swift type level — required by AppIntents for
 /// every dynamic-entity `WidgetConfigurationIntent` parameter (the framework
@@ -105,10 +109,14 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
     @Parameter(title: "Sort Order", default: .myOrder)
     var sortOrder: TaskWidgetSortOrderOption
 
+    @Parameter(title: "Reverse Order", default: false)
+    var sortReversed: Bool
+
     init() {}
 
-    init(list: TaskListEntity?, sortOrder: TaskWidgetSortOrderOption = .myOrder) {
+    init(list: TaskListEntity?, sortOrder: TaskWidgetSortOrderOption = .myOrder, sortReversed: Bool = false) {
         self.list = list
         self.sortOrder = sortOrder
+        self.sortReversed = sortReversed
     }
 }

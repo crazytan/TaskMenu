@@ -17,7 +17,7 @@ security boundary and invariants agents must preserve.
   atomic-replace reads/writes of the snapshot file, including the
   stale-write-protected `replaceList(_:requestStartedAt:)`.
 - `TaskWidgetProjection.swift` - open-task filtering, root ordering (reusing
-  `tasksSorted(_:by:calendar:)`), direct-subtask flattening/indentation, row
+  `tasksSorted(_:by:reversed:calendar:)`), direct-subtask flattening/indentation, row
   budgets, and `+N more` remainder counting.
 - `TaskWidgetDeepLink.swift` - strict `taskmenu://widget/list?id=...`
   construction and parsing only. It has no side effects and does not touch

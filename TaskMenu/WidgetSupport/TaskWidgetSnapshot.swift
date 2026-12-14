@@ -98,6 +98,9 @@ struct TaskWidgetTaskSnapshot: Codable, Sendable, Equatable, Identifiable {
     var due: String?
     var parent: String?
     var position: String?
+    /// Google's `updated` timestamp (RFC 3339), read only by the Last modified
+    /// sort. Optional so snapshots written before it existed still decode.
+    var updated: String?
 
     init(
         id: String,
@@ -105,7 +108,8 @@ struct TaskWidgetTaskSnapshot: Codable, Sendable, Equatable, Identifiable {
         status: TaskItem.TaskStatus = .needsAction,
         due: String? = nil,
         parent: String? = nil,
-        position: String? = nil
+        position: String? = nil,
+        updated: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -113,5 +117,6 @@ struct TaskWidgetTaskSnapshot: Codable, Sendable, Equatable, Identifiable {
         self.due = due
         self.parent = parent
         self.position = position
+        self.updated = updated
     }
 }

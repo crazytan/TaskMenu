@@ -139,8 +139,10 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
     /// Adding `--signed-out` starts on the sign-in screen instead, which is
     /// how the demo-mode entry point gets exercised without credentials.
     /// Adding `--demo` skips straight into demo mode.
-    /// Adding `--sort-due-date` starts with the list sorted by due date, and
-    /// `--list <id>` opens on that seeded list instead of the first one.
+    /// Adding `--sort-due-date` (or `--sort-last-modified`) starts with the
+    /// list sorted by due date (or last modified), `--sort-reversed` starts
+    /// with the sort reversed, and `--list <id>` opens on that seeded list
+    /// instead of the first one.
     /// Adding `--side-by-side` starts with the two-pane layout on (the second
     /// pane picks the list after the first pane's once the lists load), and
     /// `--secondary-list <id>` puts that seeded list in the second pane
@@ -180,6 +182,12 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         )
         if CommandLine.arguments.contains("--sort-due-date") {
             state.taskSortOrder = .dueDate
+        }
+        if CommandLine.arguments.contains("--sort-last-modified") {
+            state.taskSortOrder = .lastModified
+        }
+        if CommandLine.arguments.contains("--sort-reversed") {
+            state.isTaskSortReversed = true
         }
         // Not signed in yet, so this only records the preference; the signed-in
         // bootstrap (or demo entry) below picks the second pane's list.
@@ -513,7 +521,8 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
             status: TaskItem.TaskStatus = .needsAction,
             dueInDays: Int? = nil,
             parent: String? = nil,
-            position: Int
+            position: Int,
+            updatedHoursAgo: Int? = nil
         ) -> TaskItem {
             TaskItem(
                 id: id,
@@ -524,7 +533,9 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
                 selfLink: nil,
                 parent: parent,
                 position: String(format: "%020d", position),
-                updated: nil
+                updated: updatedHoursAgo.map { hours in
+                    DateFormatting.formatRFC3339Timestamp(Date().addingTimeInterval(-Double(hours) * 3600))
+                }
             )
         }
 
@@ -548,15 +559,15 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
                 task("completed-child", "Completed subtask aligned left", status: .completed, parent: "active-parent", position: 1)
             ],
             "seeded-due-dates": [
-                task("due-parent", "Parent due tomorrow with dated subtasks", dueInDays: 1, position: 0),
+                task("due-parent", "Parent due tomorrow with dated subtasks", dueInDays: 1, position: 0, updatedHoursAgo: 30),
                 task("due-child-today", "Subtask due today", dueInDays: 0, parent: "due-parent", position: 0),
                 task("due-child-overdue", "Subtask overdue by two days", dueInDays: -2, parent: "due-parent", position: 1),
                 task("due-child-completed", "Completed subtask due yesterday", status: .completed, dueInDays: -1, parent: "due-parent", position: 2),
-                task("due-overdue", "Standalone overdue by a week", dueInDays: -7, position: 1),
-                task("due-future", "Standalone due in two weeks", dueInDays: 14, position: 2),
-                task("due-today", "Standalone due today", dueInDays: 0, position: 3),
-                task("due-none", "Standalone without a due date", position: 4),
-                task("due-completed-root", "Completed root due last week", status: .completed, dueInDays: -7, position: 5)
+                task("due-overdue", "Standalone overdue by a week", dueInDays: -7, position: 1, updatedHoursAgo: 200),
+                task("due-future", "Standalone due in two weeks", dueInDays: 14, position: 2, updatedHoursAgo: 2),
+                task("due-today", "Standalone due today", dueInDays: 0, position: 3, updatedHoursAgo: 72),
+                task("due-none", "Standalone without a due date", position: 4, updatedHoursAgo: 9),
+                task("due-completed-root", "Completed root due last week", status: .completed, dueInDays: -7, position: 5, updatedHoursAgo: 400)
             ],
             "seeded-long-subtasks": [
                 task("long-parent", "Parent with 12 subtasks", position: 0)
@@ -591,7 +602,7 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
             selfLink: nil,
             parent: parentId,
             position: nil,
-            updated: nil
+            updated: DateFormatting.formatRFC3339Timestamp(Date())
         )
         // Mirror the Tasks API: a task inserted without `previous` becomes the
         // first sibling and the group is renumbered, so the position handed
@@ -603,10 +614,23 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
     }
 
     func updateTask(listId: String, taskId: String, task: TaskItem) async throws -> TaskItem {
+        // Mirror the Tasks API, which stamps `updated` on every change, so the
+        // Last modified sort moves an edited task to the top.
+        let updated = TaskItem(
+            id: task.id,
+            title: task.title,
+            notes: task.notes,
+            status: task.status,
+            due: task.due,
+            selfLink: task.selfLink,
+            parent: task.parent,
+            position: task.position,
+            updated: DateFormatting.formatRFC3339Timestamp(Date())
+        )
         if let index = tasksByListID[listId]?.firstIndex(where: { $0.id == taskId }) {
-            tasksByListID[listId]?[index] = task
+            tasksByListID[listId]?[index] = updated
         }
-        return task
+        return updated
     }
 
     func deleteTask(listId: String, taskId: String) async throws {

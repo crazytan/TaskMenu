@@ -62,10 +62,10 @@ enum TaskWidgetProjection {
     ///   missing from this snapshot is promoted to a root rather than
     ///   silently dropped, since Google Tasks is only one parent level deep
     ///   and there is no ancestor to reattach it to.
-    /// - Roots are ordered by `sortOrder`, reusing `tasksSorted(_:by:calendar:)`
-    ///   (the same function `AppState`/`TaskSortOrder` use) so "My order"
-    ///   and "Due date" match the app exactly, including the Google-position
-    ///   tie-break.
+    /// - Roots are ordered by `sortOrder` (backwards when `sortReversed`),
+    ///   reusing `tasksSorted(_:by:reversed:calendar:)` (the same function
+    ///   `AppState`/`TaskSortOrder` use) so every sort matches the app
+    ///   exactly, including the Google-position tie-break.
     /// - Each visible root is immediately followed by its open direct
     ///   subtasks in Google sibling order (`tasksSortedByGooglePosition`),
     ///   each consuming its own row slot.
@@ -75,6 +75,7 @@ enum TaskWidgetProjection {
     static func project(
         tasks: [TaskWidgetTaskSnapshot],
         sortOrder: TaskSortOrder,
+        sortReversed: Bool = false,
         rowBudget: Int,
         now: Date = Date(),
         calendar: Calendar = .current
@@ -88,7 +89,7 @@ enum TaskWidgetProjection {
         }
 
         let roots = openTasks.filter(isRoot)
-        let sortedRoots = orderPreservingTaskItemSort(roots) { tasksSorted($0, by: sortOrder, calendar: calendar) }
+        let sortedRoots = orderPreservingTaskItemSort(roots) { tasksSorted($0, by: sortOrder, reversed: sortReversed, calendar: calendar) }
 
         var subtasksByParent: [String: [TaskWidgetTaskSnapshot]] = [:]
         for task in openTasks where !isRoot(task) {
@@ -150,7 +151,7 @@ enum TaskWidgetProjection {
     }
 
     /// Adapts the widget's minimized task snapshots into `TaskItem`
-    /// instances (using only the fields the sorters read: `position`/`due`)
+    /// instances (using only the fields the sorters read: `position`/`due`/`updated`)
     /// so root ordering can call the exact same sorters `AppState` uses,
     /// then maps the sorted order back onto the original snapshots by id.
     /// This keeps ordering semantics as a single source of truth instead of
@@ -171,7 +172,7 @@ enum TaskWidgetProjection {
                 selfLink: nil,
                 parent: snapshot.parent,
                 position: snapshot.position,
-                updated: nil
+                updated: snapshot.updated
             )
         }
         return sort(items).compactMap { byID[$0.id] }

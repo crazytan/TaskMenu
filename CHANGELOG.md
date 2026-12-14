@@ -7,6 +7,13 @@
 
 ## Unreleased
 
+### Added
+- Sort by last modified, newest change first.
+- Reverse order option in the Sort menu, for every sort and per side-by-side pane; the widget's sort settings gain both.
+
+### Changed
+- The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
+
 ## v1.7.0 (2026-10-19)
 
 ### Added

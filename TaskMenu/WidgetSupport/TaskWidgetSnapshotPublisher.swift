@@ -144,7 +144,8 @@ struct TaskWidgetSnapshotPublisher: TaskWidgetSnapshotPublishing {
                     status: $0.status,
                     due: $0.due,
                     parent: $0.parent,
-                    position: $0.position
+                    position: $0.position,
+                    updated: $0.updated
                 )
             }
         )

@@ -40,6 +40,12 @@ enum DateFormatting: Sendable {
         dateOnlyFormatter.string(from: date)
     }
 
+    /// Full RFC 3339 timestamp with fractional seconds, the shape Google uses
+    /// for `updated` (e.g. `2026-03-14T09:30:00.000Z`).
+    static func formatRFC3339Timestamp(_ date: Date) -> String {
+        rfc3339Formatter.string(from: date)
+    }
+
     // The wire format's year/month/day are Gregorian, so extraction and
     // reconstruction both use a fixed Gregorian calendar; `calendar` supplies
     // only the user's time zone and day boundaries. Interpreting the raw

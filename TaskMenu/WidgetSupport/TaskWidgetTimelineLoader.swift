@@ -16,6 +16,7 @@ enum TaskWidgetTimelineLoader {
         listID: String,
         listTitle: String?,
         sortOrder: TaskSortOrder,
+        sortReversed: Bool = false,
         rowBudget: Int,
         snapshot: TaskWidgetSnapshot,
         now: Date = Date(),
@@ -28,7 +29,8 @@ enum TaskWidgetTimelineLoader {
             return TaskWidgetEntryContent(status: .noCache, listID: listID, listTitle: listTitle, sortOrder: sortOrder, projection: nil)
         }
         let projection = TaskWidgetProjection.project(
-            tasks: cachedList.tasks, sortOrder: sortOrder, rowBudget: rowBudget, now: now, calendar: calendar
+            tasks: cachedList.tasks, sortOrder: sortOrder, sortReversed: sortReversed, rowBudget: rowBudget,
+            now: now, calendar: calendar
         )
         return TaskWidgetEntryContent(
             status: .stale(lastUpdated: cachedList.refreshedAt),
@@ -56,6 +58,7 @@ enum TaskWidgetTimelineLoader {
         listID: String,
         listTitle: String?,
         sortOrder: TaskSortOrder,
+        sortReversed: Bool = false,
         rowBudget: Int,
         store: TaskWidgetSnapshotStore,
         keychain: any KeychainServiceProtocol,
@@ -67,7 +70,7 @@ enum TaskWidgetTimelineLoader {
 
         guard snapshot.authentication == .signedIn else {
             return cachedContent(
-                listID: listID, listTitle: listTitle, sortOrder: sortOrder, rowBudget: rowBudget,
+                listID: listID, listTitle: listTitle, sortOrder: sortOrder, sortReversed: sortReversed, rowBudget: rowBudget,
                 snapshot: snapshot, now: now, calendar: calendar
             )
         }
@@ -89,7 +92,8 @@ enum TaskWidgetTimelineLoader {
             _ = try? store.replaceList(listSnapshot, requestStartedAt: requestStartedAt)
 
             let projection = TaskWidgetProjection.project(
-                tasks: minimized, sortOrder: sortOrder, rowBudget: rowBudget, now: now, calendar: calendar
+                tasks: minimized, sortOrder: sortOrder, sortReversed: sortReversed, rowBudget: rowBudget,
+                now: now, calendar: calendar
             )
             return TaskWidgetEntryContent(status: .live, listID: listID, listTitle: resolvedTitle, sortOrder: sortOrder, projection: projection)
         } catch APIError.unauthorized {
@@ -109,7 +113,7 @@ enum TaskWidgetTimelineLoader {
             // `GoogleTasksAPI` as `URLError.cancelled`) — is transient: keep
             // showing the cache, never persist the error itself.
             return cachedContent(
-                listID: listID, listTitle: listTitle, sortOrder: sortOrder, rowBudget: rowBudget,
+                listID: listID, listTitle: listTitle, sortOrder: sortOrder, sortReversed: sortReversed, rowBudget: rowBudget,
                 snapshot: snapshot, now: now, calendar: calendar
             )
         }
@@ -122,7 +126,10 @@ enum TaskWidgetTimelineLoader {
     /// with `TaskWidgetCompletionCoordinator`'s post-completion refetch.
     static func minimize(_ tasks: [TaskItem]) -> [TaskWidgetTaskSnapshot] {
         tasks.filter { $0.status == .needsAction }.map {
-            TaskWidgetTaskSnapshot(id: $0.id, title: $0.title, status: $0.status, due: $0.due, parent: $0.parent, position: $0.position)
+            TaskWidgetTaskSnapshot(
+                id: $0.id, title: $0.title, status: $0.status, due: $0.due, parent: $0.parent, position: $0.position,
+                updated: $0.updated
+            )
         }
     }
 }

@@ -261,22 +261,44 @@ final class AppState {
         userDefaults.set(order.rawValue, forKey: Self.sortOrderKey(for: pane.id))
     }
 
+    /// Whether the primary pane's sort runs backwards (`TaskListPane.isSortReversed`).
+    /// Persisted per pane and kept across sign-out, like `taskSortOrder`.
+    var isTaskSortReversed: Bool {
+        get { primaryPane.isSortReversed }
+        set { setSortReversed(newValue, in: primaryPane) }
+    }
+
+    /// Sets whether `pane`'s (the primary when nil) sort runs backwards and
+    /// persists it under that pane's own key.
+    func setSortReversed(_ reversed: Bool, in pane: TaskListPane? = nil) {
+        let pane = pane ?? primaryPane
+        pane.isSortReversed = reversed
+        userDefaults.set(reversed, forKey: Self.sortReversedKey(for: pane.id))
+    }
+
     /// Drag-and-drop reordering only makes sense while the list shows Google's
     /// own order; under any other sort the drop index would not map to a position.
     var canReorderTasks: Bool {
         canReorderTasks(in: primaryPane)
     }
 
-    /// Whether `pane` currently shows Google's own order, so its rows can be
-    /// dragged into new positions.
+    /// Whether `pane` currently shows Google's own order, top to bottom, so
+    /// its rows can be dragged into new positions.
     func canReorderTasks(in pane: TaskListPane) -> Bool {
-        pane.sortOrder == .myOrder
+        pane.sortOrder == .myOrder && !pane.isSortReversed
     }
 
     private static func sortOrderKey(for paneID: TaskListPaneID) -> String {
         switch paneID {
         case .primary: Constants.UserDefaults.taskSortOrderKey
         case .secondary: Constants.UserDefaults.secondaryTaskSortOrderKey
+        }
+    }
+
+    private static func sortReversedKey(for paneID: TaskListPaneID) -> String {
+        switch paneID {
+        case .primary: Constants.UserDefaults.taskSortReversedKey
+        case .secondary: Constants.UserDefaults.secondaryTaskSortReversedKey
         }
     }
 
@@ -403,7 +425,7 @@ final class AppState {
 
     /// Root-level tasks of `pane` in the user's chosen sort order.
     func rootTasks(in pane: TaskListPane) -> [TaskItem] {
-        tasksSorted(pane.tasks.filter { $0.parent == nil }, by: pane.sortOrder)
+        tasksSorted(pane.tasks.filter { $0.parent == nil }, by: pane.sortOrder, reversed: pane.isSortReversed)
     }
 
     /// Children of a given task, always ordered by Google's sibling position
@@ -468,7 +490,11 @@ final class AppState {
     }
 
     func searchFilteredRootTasks(in pane: TaskListPane) -> [TaskItem] {
-        tasksSorted(searchFilteredTasks(in: pane).filter { $0.parent == nil }, by: pane.sortOrder)
+        tasksSorted(
+            searchFilteredTasks(in: pane).filter { $0.parent == nil },
+            by: pane.sortOrder,
+            reversed: pane.isSortReversed
+        )
     }
 
     /// Subtasks of a given task from the search-filtered set, in Google order.
@@ -598,6 +624,7 @@ final class AppState {
         for pane in [primaryPane, secondaryPane] {
             pane.sortOrder = userDefaults.string(forKey: Self.sortOrderKey(for: pane.id))
                 .flatMap(TaskSortOrder.init(rawValue:)) ?? .myOrder
+            pane.isSortReversed = userDefaults.bool(forKey: Self.sortReversedKey(for: pane.id))
             // Restored, not selected: `loadTaskLists` drops the id if the list
             // is gone by the time the account's lists come back.
             pane.selectedListId = userDefaults.string(forKey: Self.selectedListIdKey(for: pane.id))
