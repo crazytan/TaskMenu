@@ -123,3 +123,15 @@ enum TaskListPresentation {
             : appState.subtasks(of: taskID, in: pane)
     }
 }
+
+/// A web or mail link found in a task's title or notes. `range` is in UTF-16
+/// units, ready for `NSAttributedString`.
+struct TaskTextLink: Equatable, Sendable {
+    let range: NSRange
+    let url: URL
+}
+
+/// Stub: link detection lands in the next commit.
+func taskTextLinks(in text: String) -> [TaskTextLink] {
+    []
+}

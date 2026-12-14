@@ -94,6 +94,13 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         onDismiss()
     }
 
+    /// Stub: clickable note links land in the next commit.
+    var onOpenLink: (URL) -> Void = { _ in }
+
+    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+        false
+    }
+
     func textDidChange(_ notification: Notification) {
         notesPlaceholderLabel.isHidden = !notesTextView.string.isEmpty
     }
