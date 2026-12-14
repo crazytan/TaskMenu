@@ -35,6 +35,7 @@ Unit tests cover model behavior, app state, services, pure view helpers, and app
 - `TaskMenuMainMenuTests.swift` - main-menu structure and ordering, first-responder selectors and nil targets, key-equivalent resolution for every shortcut, autoenabling, responder-chain resolution of ⌘N/⌘F from a focused text field, and the unconditional launch install. Never performs a real `copy:` — that would clobber the developer's clipboard.
 - `SettingsLaunchAtLoginTests.swift` - the pure launch-at-login status decision (`requiresApproval` notice) behind the Settings toggle.
 - `SettingsVersionRowTests.swift` - the rendered Settings version row, covering the `Version <version> (<commit>)` text and the `dev` fallback for unstamped builds.
+- `TaskNotesPreviewTests.swift` - the grey notes preview under task titles: whitespace collapsing, lines per row (completed tasks included), row heights, the "Show notes in the task list" setting and its Settings switch, and rendered rows, including a notes edit on the animated render path.
 - `SettingsSideBySideRowTests.swift` - the "Show two lists side by side" switch in Settings › General: present, mirrors `AppState.sideBySideListsEnabled`, and writes it back.
 
 ## Test Doubles
