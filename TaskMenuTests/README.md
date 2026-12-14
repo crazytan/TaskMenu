@@ -36,6 +36,7 @@ Unit tests cover model behavior, app state, services, pure view helpers, and app
 - `SettingsLaunchAtLoginTests.swift` - the pure launch-at-login status decision (`requiresApproval` notice) behind the Settings toggle.
 - `SettingsVersionRowTests.swift` - the rendered Settings version row, covering the `Version <version> (<commit>)` text and the `dev` fallback for unstamped builds.
 - `SettingsSideBySideRowTests.swift` - the "Show two lists side by side" switch in Settings › General: present, mirrors `AppState.sideBySideListsEnabled`, and writes it back.
+- `SettingsScrollPositionTests.swift` - the Settings page keeps its scroll position when a change re-renders it, and starts at the top when reopened.
 
 ## Test Doubles
 

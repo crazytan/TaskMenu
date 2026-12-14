@@ -7,6 +7,9 @@
 
 ## Unreleased
 
+### Fixed
+- Settings keeps its scroll position when you change a setting instead of jumping back to the top.
+
 ## v1.7.0 (2026-10-19)
 
 ### Added
