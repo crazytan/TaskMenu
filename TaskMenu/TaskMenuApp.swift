@@ -201,7 +201,10 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(
                 store: TaskWidgetSnapshotStore(directoryURL: widgetSnapshotDirectory)
             ),
-            taskCacheStore: taskCacheStore
+            taskCacheStore: taskCacheStore,
+            // The queue lives in memory: nothing about the testing window is
+            // written to disk unless `--offline` asks for a saved cache.
+            pendingEditStore: NoOpPendingEditStore()
         )
         if arguments.contains("--sort-due-date") {
             state.taskSortOrder = .dueDate

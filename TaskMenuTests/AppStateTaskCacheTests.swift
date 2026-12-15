@@ -396,7 +396,7 @@ final class AppStateTaskCacheTests: XCTestCase {
         XCTAssertEqual(listsCreatedAfterSync, 1)
     }
 
-    /// Renaming and deleting a list are refused while it is read-only,
+    /// Renaming and deleting a list are refused while it is the saved copy,
     /// without a request: not even the task fetch that `deletionSummary`
     /// makes before asking.
     func testRenamingAndDeletingAListAreBlockedWhileReadOnly() async {

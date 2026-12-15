@@ -186,43 +186,17 @@ final class AppState {
     private(set) var savedTasksDate: Date?
 
     /// Restored lists whose tasks have not been fetched from Google since the
-    /// launch restored them. Their tasks may be days old, so they stay
-    /// read-only until a fetch of that list's own tasks succeeds, even after
-    /// `loadTaskLists()` has fetched the lists themselves: a change sent from
-    /// the saved copy (a toggle PATCHes the whole task) would overwrite newer
-    /// edits made elsewhere.
+    /// launch restored them. Their tasks may be days old, so a change to them
+    /// is never sent straight to Google, even after `loadTaskLists()` has
+    /// fetched the lists themselves: a change sent from the saved copy (a
+    /// toggle PATCHes the whole task) would overwrite newer edits made
+    /// elsewhere. It goes through the offline edit queue instead, whose
+    /// replay checks Google's copy first (`shouldQueueEdit(to:)`). Renaming
+    /// and deleting such a list wait for its fetch (`canManageTaskList(_:)`).
     private(set) var savedOnlyListIDs: Set<String> = []
-
-    /// Whether a list can be created: not while the lists are the saved copy
-    /// (`savedTasksDate`) and Google hasn't answered since they were restored.
-    /// A successful fetch of any list's tasks (Refresh, say) counts, so New
-    /// List… comes back with the rest of the page instead of waiting for the
-    /// lists to be fetched on the next popover presentation.
-    var canCreateTaskList: Bool { savedTasksDate == nil || hasReachedGoogleSinceRestore }
-    /// Set by any successful fetch, cleared when saved tasks are restored.
-    private var hasReachedGoogleSinceRestore = false
-
-    /// Whether tasks in the primary pane's list can be changed; see
-    /// `canEditTasks(in:)`.
-    var canEditTasks: Bool { canEditTasks(in: primaryPane) }
-
-    /// Whether tasks in `pane`'s list can be changed: not while it shows the
-    /// saved copy of that list (`savedOnlyListIDs`), since every change would
-    /// fail offline or overwrite newer data, and nothing yet queues it.
-    /// Comes back once that list's tasks are fetched.
-    func canEditTasks(in pane: TaskListPane) -> Bool {
-        guard let listId = pane.selectedListId else { return savedTasksDate == nil }
-        return !savedOnlyListIDs.contains(listId)
-    }
-    /// Set when a request failed for want of a connection while the saved
-    /// copy is shown, so the quick-add field can say why it's disabled.
-    private(set) var isOfflineWithSavedTasks = false
     /// When each list's tasks were last fetched from Google, saved with them
     /// so a list that isn't fetched again keeps its own time.
     private var taskSavedAtByListID: [String: Date] = [:]
-    /// Shown in place of the quick-add prompt while saved tasks are shown
-    /// offline.
-    static let offlineEditingHint = "Offline, changes are unavailable"
     /// The "Offline. Showing tasks saved at …" text last put in
     /// `errorMessage`, so a later successful fetch clears that message and
     /// no other.
@@ -259,6 +233,13 @@ final class AppState {
     /// or earlier edits still waiting, so they reach Google in order.
     private var shouldQueueEdits: Bool {
         isSignedIn && !isDemoMode && (isOffline || !pendingEdits.isEmpty || pendingEditSyncTask != nil)
+    }
+
+    /// Whether an edit to `listID` goes to the queue: as `shouldQueueEdits`,
+    /// or the list still shows its saved copy (`savedOnlyListIDs`), so the
+    /// replay checks Google's copy before anything is written over it.
+    private func shouldQueueEdit(to listID: String) -> Bool {
+        shouldQueueEdits || (isSignedIn && !isDemoMode && savedOnlyListIDs.contains(listID))
     }
 
     /// Whether a failed request may be turned into a queued edit.
@@ -399,7 +380,7 @@ final class AppState {
     /// reversed, so its rows can be moved into new positions. A reversed
     /// pane maps screen places back through `taskMovePreviousTaskID`.
     func canReorderTasks(in pane: TaskListPane) -> Bool {
-        canEditTasks(in: pane) && pane.sortOrder == .myOrder
+        pane.sortOrder == .myOrder
     }
 
     private static func sortOrderKey(for paneID: TaskListPaneID) -> String {
@@ -924,8 +905,6 @@ final class AppState {
         taskStateGeneration += 1
         savedTasksDate = nil
         savedOnlyListIDs = []
-        hasReachedGoogleSinceRestore = false
-        isOfflineWithSavedTasks = false
         taskSavedAtByListID = [:]
         // A pending save would write the signed-out account's tasks back.
         taskCacheSaveTask?.cancel()
@@ -982,8 +961,8 @@ final class AppState {
             // so stale lists cannot repopulate signed-out state.
             guard isSignedIn else { return }
             taskLists = lists
-            // The lists are fresh; each restored list's tasks stay read-only
-            // (`savedOnlyListIDs`) until they are fetched too.
+            // The lists are fresh; each restored list's tasks stay the saved
+            // copy (`savedOnlyListIDs`) until they are fetched too.
             savedTasksDate = nil
             savedOnlyListIDs.formIntersection(lists.map(\.id))
             noteGoogleAnswered()
@@ -1070,13 +1049,13 @@ final class AppState {
     /// `taskLists`, and selects it in `pane` (the primary when nil). Blank
     /// titles are ignored. Failures surface through `errorMessage`; nothing is
     /// added optimistically, so there is no rollback. Returns the created
-    /// list, or nil when nothing was created. Ignored while read-only
-    /// (`canCreateTaskList`), like the task mutations.
+    /// list, or nil when nothing was created. Offline, or while earlier
+    /// edits wait, the list is queued with a temporary id instead.
     @discardableResult
     func createTaskList(title: String, in pane: TaskListPane? = nil) async -> TaskList? {
         let pane = pane ?? primaryPane
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedTitle.isEmpty, isSignedIn, canCreateTaskList else { return nil }
+        guard !trimmedTitle.isEmpty, isSignedIn else { return nil }
         if shouldQueueEdits {
             return createTaskListOffline(title: trimmedTitle, in: pane)
         }
@@ -1113,15 +1092,15 @@ final class AppState {
         isSignedIn ? taskLists.first?.id : nil
     }
 
-    /// Whether `listID` can be renamed or deleted: not while it is read-only,
-    /// still the saved copy (`savedOnlyListIDs`), the same per-list gate as
-    /// `canEditTasks(in:)`.
+    /// Whether `listID` can be renamed or deleted: not while it is still the
+    /// saved copy (`savedOnlyListIDs`), and not while it was only created
+    /// offline (a temporary id Google doesn't know yet). Neither is queued.
     func canManageTaskList(_ listID: String) -> Bool {
-        !savedOnlyListIDs.contains(listID)
+        !savedOnlyListIDs.contains(listID) && !PendingEditQueue.isTemporaryID(listID)
     }
 
     /// Whether `listID` can be deleted from the app right now: a known list
-    /// other than the default one, not read-only (`canManageTaskList`), with
+    /// other than the default one, one it can manage (`canManageTaskList`), with
     /// no delete of it already in flight.
     func canDeleteTaskList(_ listID: String) -> Bool {
         isSignedIn
@@ -1134,7 +1113,7 @@ final class AppState {
     /// Renames `listID` to the trimmed `title` once Google confirms; the
     /// picker, the other pane and the widget catalog follow from
     /// `taskLists`, and the saved offline copy is saved again. Blank and
-    /// unchanged titles are ignored, and so is a read-only list
+    /// unchanged titles are ignored, and so is a list it can't manage yet
     /// (`canManageTaskList`). Failures surface through `errorMessage` and
     /// leave the old title. Returns whether the list was renamed.
     @discardableResult
@@ -1498,9 +1477,8 @@ final class AppState {
     @discardableResult
     func addTask(title: String, in pane: TaskListPane? = nil) async -> TaskItem? {
         let pane = pane ?? primaryPane
-        guard canEditTasks(in: pane) else { return nil }
         guard let listId = pane.selectedListId else { return nil }
-        if shouldQueueEdits {
+        if shouldQueueEdit(to: listId) {
             return createTaskOffline(title: title, parentId: nil, in: listId)
         }
         do {
@@ -1555,9 +1533,8 @@ final class AppState {
     @discardableResult
     func addSubtask(title: String, parentId: String, in pane: TaskListPane? = nil) async -> TaskItem? {
         let pane = pane ?? primaryPane
-        guard canEditTasks(in: pane) else { return nil }
         guard let listId = pane.selectedListId else { return nil }
-        if shouldQueueEdits {
+        if shouldQueueEdit(to: listId) {
             return createTaskOffline(title: title, parentId: parentId, in: listId)
         }
         do {
@@ -1585,7 +1562,6 @@ final class AppState {
 
     func toggleTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
         let pane = pane ?? primaryPane
-        guard canEditTasks(in: pane) else { return }
         guard let listId = pane.selectedListId else { return }
         // Hand over a pending Move burst first: its place is counted among
         // the open tasks, which this changes.
@@ -1619,7 +1595,7 @@ final class AppState {
             }
         }
 
-        if shouldQueueEdits {
+        if shouldQueueEdit(to: listId) {
             queueEdit(.update(listID: listId, before: original, after: updated))
             for (child, completedChild) in zip(cascadedChildren, completedChildren) {
                 queueEdit(.update(listID: listId, before: child, after: completedChild))
@@ -1680,9 +1656,8 @@ final class AppState {
 
     func updateTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
         let pane = pane ?? primaryPane
-        guard canEditTasks(in: pane) else { return }
         guard let listId = pane.selectedListId else { return }
-        if shouldQueueEdits {
+        if shouldQueueEdit(to: listId) {
             await updateTaskOffline(task, in: listId)
             return
         }
@@ -1716,9 +1691,8 @@ final class AppState {
 
     func deleteTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
         let pane = pane ?? primaryPane
-        guard canEditTasks(in: pane) else { return }
         guard let listId = pane.selectedListId else { return }
-        if shouldQueueEdits {
+        if shouldQueueEdit(to: listId) {
             await deleteTaskOffline(task, in: listId)
             return
         }
@@ -1781,10 +1755,7 @@ final class AppState {
         enqueuePendingMoveBurst()
         let pane = pane ?? primaryPane
         let tasks = pane.tasks
-        // `canReorderTasks(in:)` checks this too; stated here like every
-        // other mutation so read-only mode never depends on the sort.
-        guard canEditTasks(in: pane),
-              canReorderTasks(in: pane),
+        guard canReorderTasks(in: pane),
               let listId = pane.selectedListId,
               let reordered = tasksReorderedAfterMove(
                 tasks,
@@ -1949,7 +1920,7 @@ final class AppState {
     private func enqueueMove(_ move: TaskMove) {
         // Offline, or edits already wait: the move joins the offline queue
         // behind them, so Google gets everything in the order it was made.
-        if shouldQueueEdits {
+        if shouldQueueEdit(to: move.listID) {
             if let kind = pendingMoveEdit(for: move) {
                 queueEdit(kind)
             }
@@ -2086,7 +2057,6 @@ final class AppState {
     /// never moved on their own, since that would leave their parent behind.
     func moveTask(_ task: TaskItem, toList destinationListID: String, from pane: TaskListPane? = nil) async {
         let pane = pane ?? primaryPane
-        guard canEditTasks(in: pane) else { return }
         let tasks = pane.tasks
         guard let sourceListID = pane.selectedListId,
               destinationListID != sourceListID,
@@ -2121,7 +2091,7 @@ final class AppState {
             previousID: nil,
             destinationListID: destinationListID
         )
-        if shouldQueueEdits {
+        if shouldQueueEdit(to: sourceListID) || shouldQueueEdit(to: destinationListID) {
             queueEdit(queuedMove)
             return
         }
@@ -2232,12 +2202,12 @@ final class AppState {
                 }
                 // Saved tasks are on screen while the lists are the saved
                 // copy, or the lists were fetched but this list's tasks not.
-                let showsSavedTasks = savedTasksDate != nil || !canEditTasks(in: primaryPane)
+                let showsSavedTasks = savedTasksDate != nil
+                    || primaryPane.selectedListId.map { savedOnlyListIDs.contains($0) } == true
                 // The time of the list on screen: a list not fetched
                 // since an earlier launch is older than the rest.
                 let shownListSavedAt = primaryPane.selectedListId.flatMap { taskSavedAtByListID[$0] }
                 if showsSavedTasks, let savedAt = shownListSavedAt ?? savedTasksDate {
-                    isOfflineWithSavedTasks = true
                     let message = Self.offlineMessage(savedAt: savedAt, now: currentDate())
                     errorMessage = message
                     shownOfflineMessage = message
@@ -2427,13 +2397,11 @@ final class AppState {
 
     /// A fetch from Google succeeded, by any path (the lists, the Refresh
     /// button, a list switch, the widget-change refresh, the menu-bar count
-    /// sweep): the app is back online, so the offline hint and the
-    /// "Offline. Showing tasks saved at …" message go.
+    /// sweep): the app is back online, so later edits are sent instead of
+    /// queued and the "Offline. Showing tasks saved at …" message goes.
     private func noteGoogleAnswered() {
-        isOfflineWithSavedTasks = false
         // Google answered, so later edits are sent instead of queued.
         lastRequestFailedOffline = false
-        hasReachedGoogleSinceRestore = true
         // Only the offline message: an unrelated error stays until dismissed.
         if let shownOfflineMessage, errorMessage == shownOfflineMessage {
             errorMessage = nil
@@ -2468,7 +2436,6 @@ final class AppState {
         taskSavedAtByListID = Dictionary(uniqueKeysWithValues: taskCacheByListID.keys.map { ($0, snapshot.savedAt(forList: $0)) })
         savedTasksDate = snapshot.savedAt
         savedOnlyListIDs = knownListIDs
-        hasReachedGoogleSinceRestore = false
         reconcilePaneSelections()
         for pane in visiblePanes {
             if let listId = pane.selectedListId {
@@ -2505,7 +2472,9 @@ final class AppState {
         let now = currentDate()
         taskCacheStore.save(TaskCacheSnapshot(
             accountEmail: googleAccountProfile?.email,
-            savedAt: now,
+            // Saving queued edits onto the saved copy shown offline does not
+            // make it any newer: it keeps the time Google last answered.
+            savedAt: savedTasksDate ?? now,
             taskLists: taskLists,
             tasksByListID: fullyFetched,
             // A restored list that wasn't fetched again keeps its own time
@@ -2532,6 +2501,10 @@ final class AppState {
     private func queueEdit(_ kind: PendingEdit.Kind) {
         pendingEdits.enqueue(kind)
         savePendingEdits()
+        // The edit is already on screen; save it with the tasks so an
+        // offline relaunch shows it too. The queue is not re-applied at
+        // launch, so it is never applied twice.
+        scheduleTaskCacheSave()
         if isNetworkPathSatisfied, !lastRequestFailedOffline {
             startPendingEditSync()
         }
