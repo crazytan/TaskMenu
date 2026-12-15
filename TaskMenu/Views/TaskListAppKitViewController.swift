@@ -479,7 +479,11 @@ final class TaskListAppKitViewController: NSViewController {
             isLoading: pane.isLoading,
             isComposingNewList: isComposingNewList
         )
-        quickAddView.render(listTitle: listTitle)
+        quickAddView.render(
+            listTitle: listTitle,
+            offlineHint: appState.isOfflineWithSavedTasks ? AppState.offlineEditingHint : nil,
+            isEnabled: appState.canEditTasks
+        )
         searchBarView.render(
             searchText: pane.searchText,
             isSearching: pane.isSearching,
@@ -512,6 +516,8 @@ final class TaskListAppKitViewController: NSViewController {
     private func observeAppState() {
         appStateObserver.observe { [appState, pane] in
             _ = pane.isLoading
+            _ = appState.savedTasksDate
+            _ = appState.isOfflineWithSavedTasks
             _ = appState.taskLists
             _ = pane.selectedListId
             _ = pane.tasks

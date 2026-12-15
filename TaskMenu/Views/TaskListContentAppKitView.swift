@@ -15,8 +15,11 @@ private enum TaskListRowLayout {
 final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
     var onOpenTask: ((TaskItem) -> Void)?
 
-    /// For tests: whether clicking a row opens its editor. Stub.
-    var canOpenTasks: Bool { true }
+    /// Saved tasks shown offline: rows don't open the editor, completion
+    /// circles are disabled, and there's no context menu or dragging.
+    private(set) var isReadOnly = false
+    /// For tests: whether clicking a row opens its editor.
+    var canOpenTasks: Bool { !isReadOnly }
     /// For tests: each visible row's completion circle, enabled or not.
     var completionTogglesEnabled: [Bool] {
         (0..<outlineView.numberOfRows).compactMap { row in
@@ -115,6 +118,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     ) {
         let pane = pane ?? appState.primaryPane
         isSearching = pane.isSearching
+        isReadOnly = !appState.canEditTasks
         canReorder = appState.canReorderTasks(in: pane)
         // Collapse state is ignored while searching so matching subtasks stay visible.
         let newCollapsedTaskIDs = isSearching ? [] : pane.collapsedTaskIDs
@@ -131,7 +135,9 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             pane.searchText,
             pane.sortOrder.rawValue,
             String(pane.isSortReversed),
-            String(notesPreviewMaxLines)
+            String(notesPreviewMaxLines),
+            // Every row's circle changes with it, so reload rather than diff.
+            String(isReadOnly)
         ].joined(separator: "|")
         let animated = hasRenderedOnce
             && contextKey == lastRenderContextKey
@@ -401,6 +407,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             return
         }
         outlineView.deselectRow(row)
+        guard !isReadOnly else { return }
         onOpenTask?(task)
     }
 
@@ -415,6 +422,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         else {
             return nil
         }
+        guard !isReadOnly else { return nil }
         let task = entry.task
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -962,7 +970,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                 notesPreviewLines: TaskRowNotesPreviewLayout.lineCount(
                     for: entry.task,
                     maxLines: notesPreviewMaxLines
-                )
+                ),
+                canToggle: !isReadOnly
             )
             row.onToggle = { [weak self] in
                 self?.onToggleTask?(entry.task)
@@ -1287,6 +1296,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
 
     private let entry: TaskListTaskEntry
     private weak var checkButton: NSButton?
+    private let canToggle: Bool
     var isToggleEnabled: Bool { checkButton?.isEnabled ?? false }
     private let isFlashing: Bool
     private let hasChildren: Bool
@@ -1298,8 +1308,10 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         isFlashing: Bool,
         hasChildren: Bool,
         isCollapsed: Bool,
-        notesPreviewLines: Int = 0
+        notesPreviewLines: Int = 0,
+        canToggle: Bool = true
     ) {
+        self.canToggle = canToggle
         self.entry = entry
         self.isFlashing = isFlashing
         self.hasChildren = hasChildren
@@ -1364,6 +1376,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         }
         checkButton.contentTintColor = entry.task.isCompleted ? .controlAccentColor : .secondaryLabelColor
         self.checkButton = checkButton
+        checkButton.isEnabled = canToggle
         checkButton.refusesFirstResponder = true
         checkButton.usesPointingHandCursor = true
         NSLayoutConstraint.activate([

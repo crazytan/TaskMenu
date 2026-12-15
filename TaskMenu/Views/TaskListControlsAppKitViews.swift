@@ -475,8 +475,11 @@ final class TaskQuickAddView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func render(listTitle: String) {
-        field.placeholderString = "Add a task to \(listTitle)"
+    /// `offlineHint`, when set, replaces the prompt and disables the field
+    /// (saved tasks shown offline can't be changed).
+    func render(listTitle: String, offlineHint: String? = nil, isEnabled: Bool = true) {
+        field.placeholderString = offlineHint ?? "Add a task to \(listTitle)"
+        field.isEnabled = isEnabled
     }
 
     var placeholder: String { field.placeholderString ?? "" }

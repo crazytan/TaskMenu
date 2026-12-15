@@ -151,9 +151,12 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
     /// Adding `--capture` renders the App Store preview states: the same
     /// realistic sample data, but signed in, so no demo banner or demo account
     /// row appears in the marketing screenshots.
-    /// The saved task cache for a `--testing-window` launch. Stub.
+    /// The saved task cache for a `--testing-window` launch: nothing is
+    /// written (the testing window runs in memory) unless `--offline` asks
+    /// for a saved cache, which then lives in a fresh temporary directory.
     static func testingWindowTaskCacheStore(arguments: [String]) -> any TaskCacheStoring {
-        FileTaskCacheStore(directoryURL: FileManager.default.temporaryDirectory
+        guard arguments.contains("--offline") else { return NoOpTaskCacheStore() }
+        return FileTaskCacheStore(directoryURL: FileManager.default.temporaryDirectory
             .appendingPathComponent("TaskMenu.TestingWindow.TaskCache.\(UUID().uuidString)"))
     }
 
@@ -167,9 +170,8 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         // minutes ago, with every Google call failing as if there were no
         // connection, so the offline launch can be seen and captured.
         let isOffline = !isCapture && CommandLine.arguments.contains("--offline")
-        let taskCacheStore = FileTaskCacheStore(
-            directoryURL: FileManager.default.temporaryDirectory
-                .appendingPathComponent("TaskMenu.TestingWindow.TaskCache.\(UUID().uuidString)")
+        let taskCacheStore = testingWindowTaskCacheStore(
+            arguments: isOffline ? CommandLine.arguments : CommandLine.arguments.filter { $0 != "--offline" }
         )
         if isOffline {
             taskCacheStore.save(TaskCacheSnapshot(

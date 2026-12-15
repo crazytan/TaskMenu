@@ -72,6 +72,7 @@ final class OfflineSavedTasksViewTests: XCTestCase {
         let list = makeList(state)
         await state.bootstrapSignedInState()
         await wait("the rows") { list.completionTogglesEnabled.count == 2 }
+        await wait("the offline hint") { list.quickAddPlaceholder == AppState.offlineEditingHint }
 
         XCTAssertFalse(list.isQuickAddEnabled)
         XCTAssertEqual(list.quickAddPlaceholder, AppState.offlineEditingHint)

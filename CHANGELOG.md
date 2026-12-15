@@ -8,7 +8,7 @@
 ## Unreleased
 
 ### Added
-- **Open with your tasks when offline** — TaskMenu now saves your lists and tasks in its Caches folder and shows them as soon as it launches, before Google answers. With no connection, the saved tasks stay on screen with a note saying when they were saved, and everything refreshes from Google once you are back online. Signing out deletes the saved copy.
+- **Open with your tasks when offline** — TaskMenu now saves your lists and tasks in its Caches folder and shows them as soon as it launches, before Google answers. With no connection, the saved tasks stay on screen, read-only ("Offline, changes are unavailable"), with a note saying when the list on screen was saved, and everything refreshes from Google once you are back online. Signing out deletes the saved copy. Google requests now give up after 15 seconds without an answer instead of a minute, so on a network that drops packets the refresh button stops spinning sooner.
 - Clickable links in tasks: web addresses (`https://…`, `www.…`) and email addresses in a task's title or notes show as links. Click one in the task list or in the task editor's notes to open it in your browser or mail app; clicking elsewhere on the row still opens the task, and editing shows the plain text.
 - Task rows show a one-line preview of the task's notes under the title, with a Settings switch to turn it off.
 - Sort by last modified, newest change first.
