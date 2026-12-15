@@ -227,6 +227,16 @@ final class AppState {
 
     var pendingEditCount: Int { pendingEdits.count }
 
+    /// Queued edits plus unresolved conflicts: what a sign-out would lose.
+    var unsyncedChangeCount: Int { 0 }
+
+    /// Whether signing out must ask first, because unsynced changes would be lost.
+    var requiresSignOutConfirmation: Bool { false }
+
+    /// The strip text for the queue: a replay in progress, offline with
+    /// edits waiting, or conflicts to review. Nil when there is nothing to say.
+    var pendingEditStatusMessage: String? { nil }
+
     /// Whether edits go to the queue rather than straight to Google: offline,
     /// or earlier edits still waiting, so they reach Google in order.
     private var shouldQueueEdits: Bool {

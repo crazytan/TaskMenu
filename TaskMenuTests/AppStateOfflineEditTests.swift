@@ -3,7 +3,7 @@ import XCTest
 
 /// Editing while Google cannot be reached: every kind of edit shows on
 /// screen at once and is queued instead of failing; the queue is saved,
-/// restored, and cleared on sign-out; demo mode and
+/// restored, explained in the strip, and cleared on sign-out; demo mode and
 /// another account's queue never take part.
 @MainActor
 final class AppStateOfflineEditTests: OfflineEditTestCase {
@@ -156,6 +156,18 @@ final class AppStateOfflineEditTests: OfflineEditTestCase {
         XCTAssertEqual(relaunched.rootTasks.first?.title, "Water plants")
     }
 
+    func testTheStripSaysHowManyChangesAreWaiting() async throws {
+        let state = await makeOfflineState()
+        XCTAssertNil(state.pendingEditStatusMessage)
+
+        await state.toggleTask(try XCTUnwrap(liveTask("t2", in: state)))
+        XCTAssertEqual(state.pendingEditStatusMessage, "Offline. 1 change will sync when you're back online.")
+
+        await state.toggleTask(try XCTUnwrap(liveTask("t3", in: state)))
+        _ = await state.addTask(title: "Water plants")
+        XCTAssertEqual(state.pendingEditStatusMessage, "Offline. 3 changes will sync when you're back online.")
+    }
+
     func testDemoModeNeverQueues() async throws {
         let state = AppState(
             authService: GoogleAuthService(keychain: InMemoryKeychainService(), session: MockURLProtocol.mockSession()),
@@ -182,12 +194,21 @@ final class AppStateOfflineEditTests: OfflineEditTestCase {
     func testSignOutClearsTheQueue() async throws {
         let state = await makeOfflineState()
         await state.toggleTask(try XCTUnwrap(liveTask("t2", in: state)))
+        XCTAssertTrue(state.requiresSignOutConfirmation)
+        XCTAssertEqual(state.unsyncedChangeCount, 1)
 
         state.signOut()
 
         XCTAssertEqual(state.pendingEditCount, 0)
+        XCTAssertFalse(state.requiresSignOutConfirmation)
         XCTAssertNil(editStore.snapshot)
         XCTAssertGreaterThan(editStore.clearCount, 0)
+    }
+
+    func testSignOutNeedsNoConfirmationWithNothingQueued() async {
+        let state = await makeOfflineState()
+        XCTAssertFalse(state.requiresSignOutConfirmation)
+        XCTAssertEqual(state.unsyncedChangeCount, 0)
     }
 
     func testAQueueSavedForAnotherAccountIsDiscardedAtLaunch() {
