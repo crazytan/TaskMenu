@@ -1,0 +1,220 @@
+import AppKit
+import XCTest
+@testable import TaskMenu
+
+/// The grey notes preview under a task's title: the preview text, how many
+/// lines a row gives it, the row height that follows, the Settings switch
+/// that turns it off, and the rendered list rows.
+@MainActor
+final class TaskNotesPreviewTests: XCTestCase {
+    private var userDefaults: UserDefaults!
+    private var suiteName: String!
+
+    override func setUp() async throws {
+        suiteName = "dev.crazytan.TaskMenu.tests.notespreview.\(UUID().uuidString)"
+        userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        userDefaults.removePersistentDomain(forName: suiteName)
+    }
+
+    override func tearDown() async throws {
+        userDefaults.removePersistentDomain(forName: suiteName)
+        userDefaults = nil
+        suiteName = nil
+    }
+
+    // MARK: - Preview text
+
+    func testPreviewCollapsesLineBreaksAndRunsOfSpaces() {
+        let task = makeTask(id: "1", notes: "  Window seat.\n\nCheck the   bag\tallowance\r\nbefore paying.  ")
+        XCTAssertEqual(taskNotesPreview(for: task), "Window seat. Check the bag allowance before paying.")
+    }
+
+    func testPreviewIsNilWithoutNotes() {
+        XCTAssertNil(taskNotesPreview(for: makeTask(id: "1", notes: nil)))
+        XCTAssertNil(taskNotesPreview(for: makeTask(id: "2", notes: " \n\t ")))
+    }
+
+    // MARK: - Lines and row height
+
+    func testLineCountFollowsNotesAndMaximum() {
+        let withNotes = makeTask(id: "1", notes: "Bring the form")
+        let withoutNotes = makeTask(id: "2", notes: nil)
+
+        XCTAssertEqual(TaskRowNotesPreviewLayout.lineCount(for: withNotes, maxLines: 1), 1)
+        XCTAssertEqual(TaskRowNotesPreviewLayout.lineCount(for: withNotes, maxLines: 0), 0)
+        XCTAssertEqual(TaskRowNotesPreviewLayout.lineCount(for: withoutNotes, maxLines: 1), 0)
+    }
+
+    func testCompletedTasksKeepTheirPreview() {
+        let done = makeTask(id: "1", notes: "Receipt in the drawer", status: .completed)
+        XCTAssertEqual(TaskRowNotesPreviewLayout.lineCount(for: done, maxLines: 1), 1)
+    }
+
+    func testRowWithoutPreviewKeepsTodaysHeight() {
+        XCTAssertEqual(TaskRowNotesPreviewLayout.rowHeight(previewLines: 0), 34)
+    }
+
+    func testRowGrowsByOneLineHeightPerPreviewLine() {
+        let one = TaskRowNotesPreviewLayout.rowHeight(previewLines: 1)
+        let two = TaskRowNotesPreviewLayout.rowHeight(previewLines: 2)
+        XCTAssertGreaterThan(one, 34)
+        XCTAssertEqual(two - one, TaskRowNotesPreviewLayout.lineHeight, accuracy: 0.001)
+    }
+
+    // MARK: - Setting
+
+    func testSettingDefaultsOnAndPersists() {
+        let state = makeState()
+        XCTAssertTrue(state.notesPreviewEnabled)
+
+        state.notesPreviewEnabled = false
+        XCTAssertFalse(makeState().notesPreviewEnabled)
+
+        state.notesPreviewEnabled = true
+        XCTAssertTrue(makeState().notesPreviewEnabled)
+    }
+
+    func testSettingsSwitchFollowsAndDrivesTheSetting() async throws {
+        let state = makeState()
+        let controller = SettingsWindowController(appState: state)
+        defer { controller.window?.close() }
+        let contentViewController = try XCTUnwrap(controller.window?.contentViewController)
+        contentViewController.loadViewIfNeeded()
+
+        let toggle = try XCTUnwrap(notesSwitch(in: contentViewController.view))
+        XCTAssertEqual(toggle.state, .on)
+
+        toggle.state = .off
+        XCTAssertTrue(toggle.sendAction(toggle.action, to: toggle.target))
+        XCTAssertFalse(state.notesPreviewEnabled)
+
+        state.notesPreviewEnabled = true
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(try XCTUnwrap(notesSwitch(in: contentViewController.view)).state, .on)
+    }
+
+    // MARK: - Rendered rows
+
+    func testRowsShowPreviewOnlyForTasksWithNotes() throws {
+        let state = makeState()
+        state.tasks = [
+            makeTask(id: "a", title: "Renew passport", notes: "Bring the\nold passport", position: "1"),
+            makeTask(id: "b", title: "Call the plumber", notes: nil, position: "2")
+        ]
+        let content = makeHostedContentView()
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+        let outline = try XCTUnwrap(findOutlineView(in: content))
+
+        XCTAssertEqual(outline.rect(ofRow: 0).height, TaskRowNotesPreviewLayout.rowHeight(previewLines: 1))
+        XCTAssertEqual(outline.rect(ofRow: 1).height, 34)
+
+        let withNotes = try XCTUnwrap(outline.view(atColumn: 0, row: 0, makeIfNecessary: true))
+        XCTAssertTrue(labelTexts(in: withNotes).contains("Bring the old passport"))
+        let withoutNotes = try XCTUnwrap(outline.view(atColumn: 0, row: 1, makeIfNecessary: true))
+        XCTAssertEqual(labelTexts(in: withoutNotes), ["Call the plumber"])
+    }
+
+    func testTurningTheSettingOffHidesPreviewsAndShrinksRows() throws {
+        let state = makeState()
+        state.tasks = [makeTask(id: "a", title: "Renew passport", notes: "Bring the form", position: "1")]
+        let content = makeHostedContentView()
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+
+        state.notesPreviewEnabled = false
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+        let outline = try XCTUnwrap(findOutlineView(in: content))
+
+        XCTAssertEqual(outline.rect(ofRow: 0).height, 34)
+        let cell = try XCTUnwrap(outline.view(atColumn: 0, row: 0, makeIfNecessary: true))
+        XCTAssertFalse(labelTexts(in: cell).contains("Bring the form"))
+    }
+
+    func testEditingNotesUpdatesTheKeptRow() throws {
+        let state = makeState()
+        state.tasks = [makeTask(id: "a", title: "Renew passport", notes: nil, position: "1")]
+        let content = makeHostedContentView()
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+        let outline = try XCTUnwrap(findOutlineView(in: content))
+        XCTAssertEqual(outline.rect(ofRow: 0).height, 34)
+
+        // The second render takes the animated diff path, as a real edit does.
+        state.tasks = [makeTask(id: "a", title: "Renew passport", notes: "Photos first", position: "1")]
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+
+        XCTAssertEqual(outline.rect(ofRow: 0).height, TaskRowNotesPreviewLayout.rowHeight(previewLines: 1))
+        let cell = try XCTUnwrap(outline.view(atColumn: 0, row: 0, makeIfNecessary: true))
+        XCTAssertTrue(labelTexts(in: cell).contains("Photos first"))
+    }
+
+    // MARK: - Helpers
+
+    private func makeState() -> AppState {
+        AppState(
+            authService: GoogleAuthService(keychain: InMemoryKeychainService()),
+            userDefaults: userDefaults,
+            dueDateNotificationService: TestDueDateNotificationService()
+        )
+    }
+
+    private func makeTask(
+        id: String,
+        title: String = "Task",
+        notes: String?,
+        status: TaskItem.TaskStatus = .needsAction,
+        position: String? = nil
+    ) -> TaskItem {
+        TaskItem(
+            id: id,
+            title: title,
+            notes: notes,
+            status: status,
+            due: nil,
+            selfLink: nil,
+            parent: nil,
+            position: position,
+            updated: nil
+        )
+    }
+
+    private func makeHostedContentView() -> TaskListContentView {
+        let content = TaskListContentView()
+        let host = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 360, height: 400),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        host.contentView?.addSubview(content)
+        content.frame = NSRect(x: 0, y: 0, width: 360, height: 400)
+        return content
+    }
+
+    private func findOutlineView(in view: NSView) -> NSOutlineView? {
+        if let outline = view as? NSOutlineView { return outline }
+        for subview in view.subviews {
+            if let found = findOutlineView(in: subview) { return found }
+        }
+        return nil
+    }
+
+    private func labelTexts(in view: NSView) -> [String] {
+        var found: [String] = []
+        if let label = view as? NSTextField, !label.isEditable, !label.stringValue.isEmpty {
+            found.append(label.stringValue)
+        }
+        for subview in view.subviews {
+            found.append(contentsOf: labelTexts(in: subview))
+        }
+        return found
+    }
+
+    private func notesSwitch(in view: NSView) -> NSSwitch? {
+        if let toggle = view as? NSSwitch, toggle.accessibilityLabel() == "Show notes in the task list" {
+            return toggle
+        }
+        for subview in view.subviews {
+            if let found = notesSwitch(in: subview) { return found }
+        }
+        return nil
+    }
+}

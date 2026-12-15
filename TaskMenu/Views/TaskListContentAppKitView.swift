@@ -28,6 +28,10 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// (subtask title, parent task ID) committed from the inline subtask field.
     var onAddSubtask: ((String, String) -> Void)?
     var onCancelAddSubtask: (() -> Void)?
+    /// Opens a link clicked in a task title. Tests replace it to record URLs.
+    var onOpenLink: (URL) -> Void = { url in
+        NSWorkspace.shared.open(url)
+    }
 
     private static let taskDragType = NSPasteboard.PasteboardType("dev.crazytan.TaskMenu.task-drag")
 
@@ -53,6 +57,9 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     private var flashingTaskIDs: Set<String> = []
     private var suppressExpansionCallbacks = false
     private var hasRenderedOnce = false
+    /// Preview lines under each task title: 1 while the setting is on, 0
+    /// when it is off.
+    private var notesPreviewMaxLines = 1
     /// Identifies the list/search/sort context of the last render; a context
     /// switch (different list, search keystroke, sort change) re-renders
     /// without row animations.
@@ -102,8 +109,11 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         self.expandedCompletedSubtaskParentIDs = expandedCompletedSubtaskParentIDs
         self.addingSubtaskParentID = addingSubtaskParentID
         moveDestinationLists = appState.taskLists.filter { $0.id != pane.selectedListId }
+        notesPreviewMaxLines = appState.notesPreviewEnabled ? 1 : 0
 
-        let contextKey = "\(pane.selectedListId ?? "")|\(pane.searchText)|\(pane.sortOrder.rawValue)"
+        // The preview line count is in the key so turning previews on or off
+        // reloads every row (and its height) instead of diffing.
+        let contextKey = "\(pane.selectedListId ?? "")|\(pane.searchText)|\(pane.sortOrder.rawValue)|\(notesPreviewMaxLines)"
         let animated = hasRenderedOnce
             && contextKey == lastRenderContextKey
             && window != nil
@@ -219,12 +229,19 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             suppressExpansionCallbacks = false
         }
 
-        // Refresh rows whose content changed (titles, counts, chevrons, ...).
+        // Refresh rows whose content changed (titles, notes, counts,
+        // chevrons, ...). A notes edit can add or remove the preview line, so
+        // their heights are re-read too.
+        var changedRows = IndexSet()
         for node in keptNodes where previousSignatures[node.key] != node.signature {
             let row = outlineView.row(forItem: node)
             if row >= 0 {
+                changedRows.insert(row)
                 outlineView.reloadData(forRowIndexes: IndexSet(integer: row), columnIndexes: IndexSet(integer: 0))
             }
+        }
+        if !changedRows.isEmpty {
+            outlineView.noteHeightOfRows(withIndexesChanged: changedRows)
         }
     }
 
@@ -320,6 +337,9 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         outlineView.onActivateSelectedRow = { [weak self] in
             guard let self else { return }
             self.openTask(atRow: self.outlineView.selectedRow)
+        }
+        outlineView.onOpenLink = { [weak self] url in
+            self?.onOpenLink(url)
         }
         outlineView.registerForDraggedTypes([Self.taskDragType])
         outlineView.setDraggingSourceOperationMask(.move, forLocal: true)
@@ -662,8 +682,10 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             return TaskListRowLayout.completedSubtasksGroupRowHeight
         case .subtaskComposer:
             return TaskListRowLayout.subtaskComposerRowHeight
-        case .task:
-            return 34
+        case .task(let entry):
+            return TaskRowNotesPreviewLayout.rowHeight(
+                previewLines: TaskRowNotesPreviewLayout.lineCount(for: entry.task, maxLines: notesPreviewMaxLines)
+            )
         }
     }
 
@@ -916,7 +938,11 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                 entry: entry,
                 isFlashing: entry.section == .active && flashingTaskIDs.contains(entry.task.id),
                 hasChildren: !node.children.isEmpty,
-                isCollapsed: collapsedTaskIDs.contains(entry.task.id)
+                isCollapsed: collapsedTaskIDs.contains(entry.task.id),
+                notesPreviewLines: TaskRowNotesPreviewLayout.lineCount(
+                    for: entry.task,
+                    maxLines: notesPreviewMaxLines
+                )
             )
             row.onToggle = { [weak self] in
                 self?.onToggleTask?(entry.task)
@@ -924,6 +950,9 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             row.onToggleCollapse = { [weak self] in
                 guard let self, !self.isSearching else { return }
                 self.onToggleCollapsed?(entry.task.id)
+            }
+            row.onOpenLink = { [weak self] url in
+                self?.onOpenLink(url)
             }
             return row
         }
@@ -1010,7 +1039,8 @@ private final class TaskOutlineNode: NSObject {
             return "composer|\(parentID)|\(indentLevel)"
         case .task(let entry):
             let due = entry.task.due ?? ""
-            return "task|\(entry.task.title)|\(entry.task.isCompleted)|\(due)|\(entry.indentLevel)|\(entry.section)|\(children.isEmpty)|\(isCollapsed)"
+            let notes = taskNotesPreview(for: entry.task) ?? ""
+            return "task|\(entry.task.title)|\(notes)|\(entry.task.isCompleted)|\(due)|\(entry.indentLevel)|\(entry.section)|\(children.isEmpty)|\(isCollapsed)"
         }
     }
 
@@ -1230,17 +1260,26 @@ private final class SubtaskComposerCellView: NSTableCellView {
 private final class TaskOutlineTaskCellView: NSTableCellView {
     var onToggle: (() -> Void)?
     var onToggleCollapse: (() -> Void)?
+    var onOpenLink: ((URL) -> Void)?
 
     private let entry: TaskListTaskEntry
     private let isFlashing: Bool
     private let hasChildren: Bool
     private let isCollapsed: Bool
+    private let notesPreviewLines: Int
 
-    init(entry: TaskListTaskEntry, isFlashing: Bool, hasChildren: Bool, isCollapsed: Bool) {
+    init(
+        entry: TaskListTaskEntry,
+        isFlashing: Bool,
+        hasChildren: Bool,
+        isCollapsed: Bool,
+        notesPreviewLines: Int = 0
+    ) {
         self.entry = entry
         self.isFlashing = isFlashing
         self.hasChildren = hasChildren
         self.isCollapsed = isCollapsed
+        self.notesPreviewLines = notesPreviewLines
         super.init(frame: .zero)
         setup()
     }
@@ -1261,16 +1300,28 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         stack.alignment = .centerY
         stack.spacing = 9
         addSubview(stack)
-        TaskMenuAppKit.pin(
-            stack,
-            to: self,
-            insets: NSEdgeInsets(
-                top: 5,
-                left: TaskListRowLayout.leadingInset + CGFloat(entry.indentLevel) * TaskMenuMetrics.taskIndentWidth,
-                bottom: 5,
-                right: 14
-            )
+        let insets = NSEdgeInsets(
+            top: 5,
+            left: TaskListRowLayout.leadingInset + CGFloat(entry.indentLevel) * TaskMenuMetrics.taskIndentWidth,
+            bottom: 5,
+            right: 14
         )
+        let preview = notesPreviewLines > 0 ? taskNotesPreview(for: entry.task) : nil
+        if preview == nil {
+            TaskMenuAppKit.pin(stack, to: self, insets: insets)
+        } else {
+            // The title line keeps the height it has without a preview; the
+            // preview hangs below it.
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: insets.left),
+                stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -insets.right),
+                stack.topAnchor.constraint(equalTo: topAnchor, constant: insets.top),
+                stack.heightAnchor.constraint(
+                    equalToConstant: TaskRowNotesPreviewLayout.baseRowHeight - insets.top - insets.bottom
+                )
+            ])
+        }
 
         let disclosureSlot = makeDisclosureSlot()
         stack.addArrangedSubview(disclosureSlot)
@@ -1295,30 +1346,35 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         ])
         stack.addArrangedSubview(checkButton)
 
-        let title = TaskMenuAppKit.label(
+        let titleFont = NSFont.systemFont(ofSize: entry.indentLevel > 0 ? 12.5 : 13)
+        let titleColor: NSColor = entry.task.isCompleted ? .tertiaryLabelColor : .labelColor
+        let title = TaskTitleLinkLabel(wrappingLabelWithString: entry.task.title)
+        title.font = titleFont
+        title.textColor = titleColor
+        title.maximumNumberOfLines = 1
+        title.lineBreakMode = .byTruncatingTail
+        title.translatesAutoresizingMaskIntoConstraints = false
+        title.attributedStringValue = TaskLinkText.attributedTitle(
             entry.task.title,
-            font: .systemFont(ofSize: entry.indentLevel > 0 ? 12.5 : 13),
-            color: entry.task.isCompleted ? .tertiaryLabelColor : .labelColor,
-            lines: 1
+            font: titleFont,
+            color: titleColor,
+            isCompleted: entry.task.isCompleted
         )
-        if entry.task.isCompleted {
-            let attributed = NSMutableAttributedString(string: entry.task.title)
-            attributed.addAttribute(
-                .strikethroughStyle,
-                value: NSUnderlineStyle.single.rawValue,
-                range: NSRange(location: 0, length: attributed.length)
-            )
-            attributed.addAttribute(
-                .foregroundColor,
-                value: NSColor.tertiaryLabelColor,
-                range: NSRange(location: 0, length: attributed.length)
-            )
-            title.attributedStringValue = attributed
-        }
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         // Truncated titles stay recoverable on hover.
         title.toolTip = entry.task.title
         stack.addArrangedSubview(title)
+        // Links in the title open on click (see `TaskListOutlineView`); for
+        // VoiceOver each one is also a custom action on the row.
+        let links = taskTextLinks(in: entry.task.title)
+        if !links.isEmpty {
+            setAccessibilityCustomActions(links.map { link in
+                NSAccessibilityCustomAction(name: "Open \(link.url.absoluteString)") { [weak self] in
+                    self?.onOpenLink?(link.url)
+                    return self != nil
+                }
+            })
+        }
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
 
         if let dueDate = entry.task.dueDate {
@@ -1328,6 +1384,38 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
                 color: dueDateColor(dueDate)
             ))
         }
+
+        if let preview {
+            addNotesPreview(preview, below: stack, alignedWith: title, trailingInset: insets.right)
+        }
+    }
+
+    /// Grey notes under the title, dimmed further on completed tasks like
+    /// their struck-through title. Hovering shows the notes in full.
+    private func addNotesPreview(
+        _ text: String,
+        below titleLine: NSView,
+        alignedWith title: NSView,
+        trailingInset: CGFloat
+    ) {
+        let label = TaskMenuAppKit.label(
+            text,
+            font: .systemFont(ofSize: TaskRowNotesPreviewLayout.fontSize),
+            color: entry.task.isCompleted ? .tertiaryLabelColor : .secondaryLabelColor,
+            lines: notesPreviewLines
+        )
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.toolTip = entry.task.notes?.trimmingCharacters(in: .whitespacesAndNewlines)
+        label.setAccessibilityLabel("Notes: \(text)")
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(
+                equalTo: titleLine.bottomAnchor,
+                constant: -TaskRowNotesPreviewLayout.titleOverlap
+            ),
+            label.leadingAnchor.constraint(equalTo: title.leadingAnchor),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -trailingInset)
+        ])
     }
 
     private func makeDisclosureSlot() -> NSView {
@@ -1383,6 +1471,48 @@ enum TaskListKeyboardCommands {
 private final class TaskListOutlineView: NSOutlineView {
     var menuForRow: ((Int) -> NSMenu?)?
     var onActivateSelectedRow: (() -> Void)?
+    var onOpenLink: ((URL) -> Void)?
+
+    /// A plain click on a link in a task title opens the link instead of
+    /// selecting or opening the row. Every other click, including modified
+    /// clicks and clicks elsewhere on the row, keeps the usual behavior.
+    override func mouseDown(with event: NSEvent) {
+        if let url = linkURL(for: event) {
+            onOpenLink?(url)
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
+    func linkURL(for event: NSEvent) -> URL? {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard event.clickCount == 1,
+              modifiers.isDisjoint(with: [.command, .shift, .option, .control])
+        else {
+            return nil
+        }
+        let point = convert(event.locationInWindow, from: nil)
+        let row = row(at: point)
+        guard row >= 0,
+              let cell = view(atColumn: 0, row: row, makeIfNecessary: false),
+              let label = Self.titleLinkLabel(in: cell)
+        else {
+            return nil
+        }
+        return label.linkURL(at: label.convert(event.locationInWindow, from: nil))
+    }
+
+    private static func titleLinkLabel(in view: NSView) -> TaskTitleLinkLabel? {
+        if let label = view as? TaskTitleLinkLabel {
+            return label
+        }
+        for subview in view.subviews {
+            if let label = titleLinkLabel(in: subview) {
+                return label
+            }
+        }
+        return nil
+    }
 
     override func keyDown(with event: NSEvent) {
         if TaskListKeyboardCommands.isActivationKeyCode(event.keyCode), selectedRow >= 0 {

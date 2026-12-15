@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 enum TaskRowSection {
     case active
@@ -44,14 +45,38 @@ func searchResultCountText(_ count: Int) -> String {
     count == 1 ? "1 result" : "\(count) results"
 }
 
+/// The task's notes as one run of text for the list row's preview: line
+/// breaks and runs of whitespace collapse into single spaces, so a short
+/// first line does not leave the rest of the preview empty.
 func taskNotesPreview(for task: TaskItem) -> String? {
-    guard let notes = task.notes?.trimmingCharacters(in: .whitespacesAndNewlines),
-          !notes.isEmpty
-    else {
-        return nil
+    guard let notes = task.notes else { return nil }
+    let words = notes.split(whereSeparator: { $0.isWhitespace || $0.isNewline })
+    guard !words.isEmpty else { return nil }
+    return words.joined(separator: " ")
+}
+
+/// Sizes of the notes preview under a task row's title.
+enum TaskRowNotesPreviewLayout {
+    /// A row without a preview, unchanged from before previews existed.
+    static let baseRowHeight: CGFloat = 34
+    /// One line of the 11.5 pt preview text.
+    static let lineHeight: CGFloat = 14
+    /// The preview tucks this far up under the title's line box so the two
+    /// read as one block.
+    static let titleOverlap: CGFloat = 3
+    static let fontSize: CGFloat = 11.5
+
+    /// Preview lines the row shows: none without notes, otherwise `maxLines`
+    /// (0 when previews are off). Completed tasks keep theirs, dimmed.
+    static func lineCount(for task: TaskItem, maxLines: Int) -> Int {
+        guard maxLines > 0, taskNotesPreview(for: task) != nil else { return 0 }
+        return maxLines
     }
 
-    return notes
+    static func rowHeight(previewLines: Int) -> CGFloat {
+        guard previewLines > 0 else { return baseRowHeight }
+        return baseRowHeight - titleOverlap + CGFloat(previewLines) * lineHeight
+    }
 }
 
 struct TaskDetailDueDateState {
@@ -121,5 +146,43 @@ enum TaskListPresentation {
         return pane.isSearching
             ? appState.searchFilteredSubtasks(of: taskID, in: pane)
             : appState.subtasks(of: taskID, in: pane)
+    }
+}
+
+/// A web or mail link found in a task's title or notes. `range` is in UTF-16
+/// units, ready for `NSAttributedString`.
+struct TaskTextLink: Equatable, Sendable {
+    let range: NSRange
+    let url: URL
+}
+
+/// Finds the links in task text that TaskMenu makes clickable: `http(s)://` and
+/// `www.` addresses, and email addresses (as `mailto:`). `NSDataDetector` also
+/// reports bare domains, but titles such as "Update README.md" would then turn
+/// into links, so a web match has to start with a scheme or `www.`. The text
+/// itself is never changed.
+func taskTextLinks(in text: String) -> [TaskTextLink] {
+    guard text.contains(where: { $0 == "." || $0 == ":" || $0 == "@" }),
+          let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+    else {
+        return []
+    }
+
+    let nsText = text as NSString
+    let matches = detector.matches(in: text, options: [], range: NSRange(location: 0, length: nsText.length))
+    return matches.compactMap { match in
+        guard let url = match.url, let scheme = url.scheme?.lowercased() else { return nil }
+        let matchedText = nsText.substring(with: match.range).lowercased()
+        switch scheme {
+        case "http", "https":
+            let isExplicit = matchedText.hasPrefix("http://")
+                || matchedText.hasPrefix("https://")
+                || matchedText.hasPrefix("www.")
+            return isExplicit ? TaskTextLink(range: match.range, url: url) : nil
+        case "mailto":
+            return TaskTextLink(range: match.range, url: url)
+        default:
+            return nil
+        }
     }
 }

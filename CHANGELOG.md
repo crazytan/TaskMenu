@@ -8,11 +8,16 @@
 ## Unreleased
 
 ### Added
+- Clickable links in tasks: web addresses (`https://…`, `www.…`) and email addresses in a task's title or notes show as links. Click one in the task list or in the task editor's notes to open it in your browser or mail app; clicking elsewhere on the row still opens the task, and editing shows the plain text.
+- Task rows show a one-line preview of the task's notes under the title, with a Settings switch to turn it off.
 - Sort by last modified, newest change first.
 - Reverse order option in the Sort menu, for every sort and per side-by-side pane; the widget's sort settings gain both.
 
 ### Changed
 - The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
+
+### Fixed
+- Settings keeps its scroll position when you change a setting instead of jumping back to the top.
 
 ## v1.7.0 (2026-10-19)
 
