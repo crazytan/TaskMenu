@@ -27,10 +27,14 @@ final class SettingsScrollPositionTests: XCTestCase {
         defer { controller.window?.close() }
 
         let scrolledOffset = try scrollDown(in: contentView)
+        let original = try XCTUnwrap(pageScrollView(in: contentView))
 
-        // A change re-renders the page (as flipping a switch does).
+        // A change re-renders the page (as flipping a switch does), which
+        // replaces the page's scroll view.
         appState.reduceTransparency.toggle()
-        for _ in 0..<20 { await Task.yield() }
+        await waitUntil("the page re-renders") {
+            self.pageScrollView(in: contentView).map { $0 !== original } ?? false
+        }
 
         let rerendered = try XCTUnwrap(pageScrollView(in: contentView))
         XCTAssertEqual(rerendered.contentView.bounds.origin.y, scrolledOffset, accuracy: 0.5)
@@ -41,14 +45,35 @@ final class SettingsScrollPositionTests: XCTestCase {
         defer { controller.window?.close() }
 
         _ = try scrollDown(in: contentView)
-        controller.showSettings()
-        controller.window?.orderOut(nil)
+        // What `showSettings()` does to the page, without activating the app
+        // or putting a window on screen.
+        controller.prepareToShow()
 
         let reopened = try XCTUnwrap(pageScrollView(in: contentView))
         XCTAssertEqual(reopened.contentView.bounds.origin.y, 0, accuracy: 0.5)
     }
 
     // MARK: - Helpers
+
+    /// Polls `condition` on the main actor until it holds, failing the test
+    /// if it still does not after `timeout`.
+    private func waitUntil(
+        _ description: String,
+        timeout: Duration = .seconds(2),
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        _ condition: () -> Bool
+    ) async {
+        let deadline = ContinuousClock.now + timeout
+        while !condition() {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("Timed out waiting until \(description)", file: file, line: line)
+                return
+            }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
 
     private var appState: AppState!
 

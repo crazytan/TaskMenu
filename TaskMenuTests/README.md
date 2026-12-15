@@ -38,7 +38,7 @@ Unit tests cover model behavior, app state, services, pure view helpers, and app
 - `SettingsVersionRowTests.swift` - the rendered Settings version row, covering the `Version <version> (<commit>)` text and the `dev` fallback for unstamped builds.
 - `TaskNotesPreviewTests.swift` - the grey notes preview under task titles: whitespace collapsing, the bounded prefix taken from long notes, lines per row (completed tasks included), row heights, the "Show notes in the task list" setting and its Settings switch, and rendered rows, including a notes edit on the animated render path and a line-break-only edit refreshing the preview tooltip.
 - `SettingsSideBySideRowTests.swift` - the "Show two lists side by side" switch in Settings › General: present, mirrors `AppState.sideBySideListsEnabled`, and writes it back.
-- `SettingsScrollPositionTests.swift` - the Settings page keeps its scroll position when a change re-renders it, and starts at the top when reopened.
+- `SettingsScrollPositionTests.swift` - the Settings page keeps its scroll position when a change re-renders it, and starts at the top when reopened (driven through `SettingsWindowController.prepareToShow()`, so no window is shown and the app is not activated).
 
 ## Test Doubles
 

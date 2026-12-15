@@ -32,13 +32,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func showSettings() {
-        settingsViewController.prepareToShow()
+        prepareToShow()
         if !hasCenteredWindow {
             window?.center()
             hasCenteredWindow = true
         }
         showWindow(nil)
         NSApplication.shared.activate(ignoringOtherApps: true)
+    }
+
+    /// Resets the page for a fresh opening (scrolled to the top, account
+    /// profile refreshed). `showSettings()` calls it before showing the
+    /// window; tests call it directly, without activating the app.
+    func prepareToShow() {
+        settingsViewController.prepareToShow()
     }
 }
 
