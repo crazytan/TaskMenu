@@ -513,12 +513,13 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
             status: TaskItem.TaskStatus = .needsAction,
             dueInDays: Int? = nil,
             parent: String? = nil,
+            notes: String? = nil,
             position: Int
         ) -> TaskItem {
             TaskItem(
                 id: id,
                 title: title,
-                notes: nil,
+                notes: notes,
                 status: status,
                 due: dueInDays.flatMap { dueString(daysFromToday: $0) },
                 selfLink: nil,
@@ -544,7 +545,13 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
                 task("active-child", "Active subtask aligned left", parent: "active-parent", position: 0),
                 task("delete-target", "Right click delete target", position: 1),
                 task("active-standalone", "Another active task", position: 2),
-                task("completed-root", "Completed root task", status: .completed, position: 3),
+                task(
+                    "link-task",
+                    "Read https://developers.google.com/tasks before the sync",
+                    notes: "Reference: https://developers.google.com/tasks/reference/rest\nQuestions to support@example.com",
+                    position: 3
+                ),
+                task("completed-root", "Completed root task", status: .completed, position: 4),
                 task("completed-child", "Completed subtask aligned left", status: .completed, parent: "active-parent", position: 1)
             ],
             "seeded-due-dates": [
