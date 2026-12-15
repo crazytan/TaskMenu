@@ -139,6 +139,14 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
         edits.removeAll { $0.id == id }
     }
 
+    /// Replaces what the edit with `id` does, keeping its place in the queue
+    /// (a replay that got part of the way, such as a create whose follow-up
+    /// completion still has to be sent).
+    mutating func replace(id: UUID, with kind: PendingEdit.Kind) {
+        guard let index = edits.firstIndex(where: { $0.id == id }) else { return }
+        edits[index].kind = kind
+    }
+
     /// After Google created a task queued with `temporaryID`, points every
     /// later edit that refers to it at `realID`.
     mutating func replaceTaskID(_ temporaryID: String, with realID: String) {
@@ -182,6 +190,33 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
 
     /// After Google created a list queued with `temporaryID`, points every
     /// later edit that refers to it at `realID`.
+    /// Records that Google's copy of `taskID` now carries `updated` because
+    /// this device wrote it, so the edits still queued for that task are not
+    /// mistaken for edits made against an older copy.
+    mutating func rebase(taskID: String, updated: String?) {
+        func rebased(_ task: TaskItem) -> TaskItem {
+            task.id == taskID ? task.with(updated: .some(updated)) : task
+        }
+        for index in edits.indices {
+            switch edits[index].kind {
+            case .createList, .createTask:
+                break
+            case let .update(listID, before, after):
+                edits[index].kind = .update(listID: listID, before: rebased(before), after: after)
+            case let .delete(listID, task):
+                edits[index].kind = .delete(listID: listID, task: rebased(task))
+            case let .move(listID, task, parentID, previousID, destinationListID):
+                edits[index].kind = .move(
+                    listID: listID,
+                    task: rebased(task),
+                    parentID: parentID,
+                    previousID: previousID,
+                    destinationListID: destinationListID
+                )
+            }
+        }
+    }
+
     mutating func replaceListID(_ temporaryID: String, with realID: String) {
         func swap(_ id: String) -> String { id == temporaryID ? realID : id }
         for index in edits.indices {
@@ -204,6 +239,23 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                 )
             }
         }
+    }
+}
+
+extension TaskItem {
+    /// The same task with another id, parent, or `updated` stamp.
+    func with(id: String? = nil, parent: String?? = nil, updated: String?? = nil) -> TaskItem {
+        TaskItem(
+            id: id ?? self.id,
+            title: title,
+            notes: notes,
+            status: status,
+            due: due,
+            selfLink: selfLink,
+            parent: parent ?? self.parent,
+            position: position,
+            updated: updated ?? self.updated
+        )
     }
 }
 
