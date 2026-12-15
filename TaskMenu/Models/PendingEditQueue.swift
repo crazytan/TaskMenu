@@ -330,3 +330,13 @@ struct PendingEditConflict: Codable, Sendable, Equatable, Identifiable {
         }
     }
 }
+
+/// How far the replay in flight has got.
+struct PendingEditSyncProgress: Equatable, Sendable {
+    var completed: Int
+    var total: Int
+
+    var fractionCompleted: Double {
+        total == 0 ? 1 : Double(completed) / Double(total)
+    }
+}
