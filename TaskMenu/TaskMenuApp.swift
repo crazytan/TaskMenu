@@ -174,14 +174,6 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         let taskCacheStore = testingWindowTaskCacheStore(
             arguments: isOffline ? arguments : arguments.filter { $0 != "--offline" }
         )
-        if isOffline {
-            taskCacheStore.save(TaskCacheSnapshot(
-                accountEmail: nil,
-                savedAt: Date().addingTimeInterval(-25 * 60),
-                taskLists: TestingWindowTasksAPI.seededLists,
-                tasksByListID: TestingWindowTasksAPI.seededTasksByListID()
-            ))
-        }
         // A fresh temp directory per launch, never the production App Group:
         // `--testing-window` runs fully in memory (seeded fake tasks, no
         // Keychain, no network), and its widget snapshot must stay just as
@@ -259,7 +251,14 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             email: isCapture ? "you@example.com" : "testing-window@example.com"
         )
         if isOffline {
-            // `init` restores only for a session that was already signed in.
+            // Seeded only now: `init` saw a signed-out session, which clears
+            // the store, and restores only for one already signed in.
+            taskCacheStore.save(TaskCacheSnapshot(
+                accountEmail: nil,
+                savedAt: Date().addingTimeInterval(-25 * 60),
+                taskLists: TestingWindowTasksAPI.seededLists,
+                tasksByListID: TestingWindowTasksAPI.seededTasksByListID()
+            ))
             state.restoreSavedTasks()
         }
         return state
