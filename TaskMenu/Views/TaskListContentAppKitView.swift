@@ -14,6 +14,15 @@ private enum TaskListRowLayout {
 @MainActor
 final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
     var onOpenTask: ((TaskItem) -> Void)?
+
+    /// For tests: whether clicking a row opens its editor. Stub.
+    var canOpenTasks: Bool { true }
+    /// For tests: each visible row's completion circle, enabled or not.
+    var completionTogglesEnabled: [Bool] {
+        (0..<outlineView.numberOfRows).compactMap { row in
+            (outlineView.view(atColumn: 0, row: row, makeIfNecessary: true) as? TaskOutlineTaskCellView)?.isToggleEnabled
+        }
+    }
     var onToggleTask: ((TaskItem) -> Void)?
     var onDeleteTask: ((TaskItem) -> Void)?
     /// Right-click "Move to <list>": (task, destination list ID).
@@ -1277,6 +1286,8 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
     var onOpenLink: ((URL) -> Void)?
 
     private let entry: TaskListTaskEntry
+    private weak var checkButton: NSButton?
+    var isToggleEnabled: Bool { checkButton?.isEnabled ?? false }
     private let isFlashing: Bool
     private let hasChildren: Bool
     private let isCollapsed: Bool
@@ -1352,6 +1363,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
             self?.onToggle?()
         }
         checkButton.contentTintColor = entry.task.isCompleted ? .controlAccentColor : .secondaryLabelColor
+        self.checkButton = checkButton
         checkButton.refusesFirstResponder = true
         checkButton.usesPointingHandCursor = true
         NSLayoutConstraint.activate([

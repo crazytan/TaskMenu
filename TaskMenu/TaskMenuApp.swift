@@ -151,6 +151,12 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
     /// Adding `--capture` renders the App Store preview states: the same
     /// realistic sample data, but signed in, so no demo banner or demo account
     /// row appears in the marketing screenshots.
+    /// The saved task cache for a `--testing-window` launch. Stub.
+    static func testingWindowTaskCacheStore(arguments: [String]) -> any TaskCacheStoring {
+        FileTaskCacheStore(directoryURL: FileManager.default.temporaryDirectory
+            .appendingPathComponent("TaskMenu.TestingWindow.TaskCache.\(UUID().uuidString)"))
+    }
+
     private static func makeTestingWindowAppState() -> AppState {
         let suiteName = "TaskMenu.TestingWindow"
         let userDefaults = UserDefaults(suiteName: suiteName) ?? .standard

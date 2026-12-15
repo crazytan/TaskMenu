@@ -120,6 +120,8 @@ final class TaskListHeaderView: NSView {
         }
     }
 
+    var isRefreshEnabled: Bool { refreshButton.isEnabled }
+
     private func setup() {
         translatesAutoresizingMaskIntoConstraints = false
 
@@ -476,6 +478,9 @@ final class TaskQuickAddView: NSView {
     func render(listTitle: String) {
         field.placeholderString = "Add a task to \(listTitle)"
     }
+
+    var placeholder: String { field.placeholderString ?? "" }
+    var isFieldEnabled: Bool { field.isEnabled }
 
     func focusField() {
         DispatchQueue.main.async { [weak self] in

@@ -214,3 +214,8 @@ private struct GoogleTasksErrorResponse: Decodable {
         let reason: String?
     }
 }
+
+extension URLSession {
+    /// The session for Google requests. Stub: the shared session.
+    static let googleAPI: URLSession = .shared
+}

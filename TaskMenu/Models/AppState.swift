@@ -183,6 +183,12 @@ final class AppState {
     /// `refreshForMenuPresentation()` still load from Google.
     private(set) var savedTasksDate: Date?
 
+    /// Whether tasks can be changed. Stub.
+    var canEditTasks: Bool { true }
+    /// Shown in place of the quick-add prompt while saved tasks are shown
+    /// offline.
+    static let offlineEditingHint = "Offline, changes are unavailable"
+
     /// The pane the popover always shows. Every single-pane accessor and
     /// mutation on `AppState` (`selectedListId`, `tasks`, `addTask(title:)`,
     /// …) forwards here.
