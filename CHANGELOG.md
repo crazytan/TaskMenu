@@ -9,6 +9,7 @@
 
 ### Added
 - Clickable links in tasks: web addresses (`https://…`, `www.…`) and email addresses in a task's title or notes show as links. Click one in the task list or in the task editor's notes to open it in your browser or mail app; clicking elsewhere on the row still opens the task, and editing shows the plain text.
+- Task rows show a one-line preview of the task's notes under the title, with a Settings switch to turn it off.
 
 ### Fixed
 - Settings keeps its scroll position when you change a setting instead of jumping back to the top.

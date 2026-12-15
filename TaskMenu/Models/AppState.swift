@@ -198,6 +198,14 @@ final class AppState {
         }
     }
 
+    /// Grey notes preview under task titles in the list. Persisted; on by
+    /// default.
+    var notesPreviewEnabled: Bool {
+        didSet {
+            userDefaults.set(notesPreviewEnabled, forKey: Constants.UserDefaults.notesPreviewEnabledKey)
+        }
+    }
+
     /// Two-pane popover preference. Persisted; off by default. Turning it on
     /// while signed in gives the secondary pane a list and loads it; turning
     /// it off tears nothing down, so the secondary remembers its selection.
@@ -608,6 +616,9 @@ final class AppState {
             forKey: Constants.UserDefaults.sideBySideListsEnabledKey
         ) as? Bool ?? false
         self.reduceTransparency = userDefaults.bool(forKey: Constants.UserDefaults.reduceTransparencyKey)
+        self.notesPreviewEnabled = userDefaults.object(
+            forKey: Constants.UserDefaults.notesPreviewEnabledKey
+        ) as? Bool ?? true
         self.isSignedIn = authService.isSignedIn
         self.googleAccountProfile = authService.accountProfile
     }
