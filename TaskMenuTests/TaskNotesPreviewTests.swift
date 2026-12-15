@@ -79,7 +79,10 @@ final class TaskNotesPreviewTests: XCTestCase {
         XCTAssertEqual(TaskRowNotesPreviewLayout.rowHeight(previewLines: 0), 34)
     }
 
-    func testRowGrowsByOneLineHeightPerPreviewLine() {
+    /// Layout-helper arithmetic only: the list shows at most one preview
+    /// line today, so two lines is never rendered; this pins the formula
+    /// `rowHeight(previewLines:)` would apply if that changed.
+    func testRowHeightHelperAddsOneLineHeightPerPreviewLine() {
         let one = TaskRowNotesPreviewLayout.rowHeight(previewLines: 1)
         let two = TaskRowNotesPreviewLayout.rowHeight(previewLines: 2)
         XCTAssertGreaterThan(one, 34)
@@ -114,8 +117,11 @@ final class TaskNotesPreviewTests: XCTestCase {
         XCTAssertFalse(state.notesPreviewEnabled)
 
         state.notesPreviewEnabled = true
-        for _ in 0..<20 { await Task.yield() }
-        XCTAssertEqual(try XCTUnwrap(notesSwitch(in: contentViewController.view)).state, .on)
+        // Settings re-renders on the observation callback; wait for the
+        // rebuilt switch rather than for a fixed number of yields.
+        await waitUntil("the Settings switch turns back on") {
+            self.notesSwitch(in: contentViewController.view)?.state == .on
+        }
     }
 
     // MARK: - Rendered rows
@@ -200,6 +206,26 @@ final class TaskNotesPreviewTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    /// Polls `condition` on the main actor until it holds, failing the test
+    /// if it still does not after `timeout`.
+    private func waitUntil(
+        _ description: String,
+        timeout: Duration = .seconds(2),
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        _ condition: () -> Bool
+    ) async {
+        let deadline = ContinuousClock.now + timeout
+        while !condition() {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("Timed out waiting until \(description)", file: file, line: line)
+                return
+            }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
 
     private func makeState() -> AppState {
         AppState(
