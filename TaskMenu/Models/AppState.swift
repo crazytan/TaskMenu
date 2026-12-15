@@ -228,14 +228,33 @@ final class AppState {
     var pendingEditCount: Int { pendingEdits.count }
 
     /// Queued edits plus unresolved conflicts: what a sign-out would lose.
-    var unsyncedChangeCount: Int { 0 }
+    var unsyncedChangeCount: Int { pendingEdits.count + pendingEditConflicts.count }
 
     /// Whether signing out must ask first, because unsynced changes would be lost.
-    var requiresSignOutConfirmation: Bool { false }
+    var requiresSignOutConfirmation: Bool { !isDemoMode && unsyncedChangeCount > 0 }
 
     /// The strip text for the queue: a replay in progress, offline with
     /// edits waiting, or conflicts to review. Nil when there is nothing to say.
-    var pendingEditStatusMessage: String? { nil }
+    var pendingEditStatusMessage: String? {
+        if let progress = pendingEditSyncProgress {
+            let current = min(progress.completed + 1, progress.total)
+            return "Syncing \(current) of \(progress.total) \(progress.total == 1 ? "change" : "changes")…"
+        }
+        if !pendingEdits.isEmpty {
+            let count = pendingEdits.count
+            let changes = count == 1 ? "1 change will" : "\(count) changes will"
+            return isOffline
+                ? "Offline. \(changes) sync when you're back online."
+                : "\(count == 1 ? "1 change is" : "\(count) changes are") waiting to sync."
+        }
+        if !pendingEditConflicts.isEmpty {
+            let count = pendingEditConflicts.count
+            return count == 1
+                ? "1 change conflicts with an edit made elsewhere."
+                : "\(count) changes conflict with edits made elsewhere."
+        }
+        return nil
+    }
 
     /// Whether edits go to the queue rather than straight to Google: offline,
     /// or earlier edits still waiting, so they reach Google in order.
