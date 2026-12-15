@@ -232,12 +232,16 @@ final class SubtaskEditorNavigationTests: XCTestCase {
         let point = view.convert(local, to: nil)
         let hit = window.contentView?.hitTest(window.contentView?.superview?.convert(point, from: nil) ?? point)
         XCTAssertFalse(hit is NSControl || hit is NSText, "clicked a control: \(String(describing: hit))")
+        // Delivered to the view under the point, as the window does for a
+        // key window (a test window isn't key, so it would take the click
+        // as activation).
+        let target = try XCTUnwrap(hit)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = try XCTUnwrap(NSEvent.mouseEvent(
                 with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
             ))
-            window.sendEvent(event)
+            type == .leftMouseDown ? target.mouseDown(with: event) : target.mouseUp(with: event)
         }
     }
 
@@ -272,20 +276,20 @@ final class SubtaskEditorNavigationTests: XCTestCase {
         await wait("Escape to go back to the list") { list.detailController == nil }
     }
 
-    /// The editor can also show with nothing focused at all (the parent had
-    /// no focus when the subtask opened); Escape still goes back.
-    func testEscapeWithNothingFocusedGoesBack() async throws {
+    /// The editors can also open with nothing focused (no field had focus
+    /// when the editor and then the subtask editor opened); Escape still
+    /// goes back each time.
+    func testEscapeWorksWhenEditorsOpenWithNothingFocused() async throws {
         let state = await makeState(api: SlowEditsTasksAPI())
         let list = makeWindowedList(state, reduceMotion: true)
         let window = try XCTUnwrap(self.window)
+        window.makeFirstResponder(nil)
         list.presentTaskDetail(for: try task(state, "today-review"))
         let parentEditor = try XCTUnwrap(list.detailController)
         parentEditor.openSubtask(try task(state, "today-review-api"))
-        window.makeFirstResponder(nil)
 
         try pressEscape(in: window)
         await wait("Escape to go back to the parent") { list.subtaskDetailController == nil }
-        window.makeFirstResponder(nil)
         try pressEscape(in: window)
         await wait("Escape to go back to the list") { list.detailController == nil }
     }

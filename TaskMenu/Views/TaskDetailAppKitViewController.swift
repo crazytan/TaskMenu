@@ -27,8 +27,11 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private let backTitle: String?
     /// Set by the host to push a subtask's editor when a subtask row is clicked.
     var onOpenSubtask: ((TaskItem) -> Void)?
+    /// Set once Done, Delete or a list move has started: the editor closes
+    /// when that lands, so no subtask editor may open over it meanwhile.
+    private(set) var isClosing = false
 
-    private let rootStack = NSStackView()
+    private let rootStack = TaskDetailRootView()
     /// Internal so tests can type into it before a save or move.
     let titleField = NSTextField()
     private let notesTextView = NSTextView()
@@ -350,6 +353,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         let hasUnsavedEdits = edited.title != current.title
             || edited.notes != current.notes
             || edited.due != current.due
+        isClosing = true
         Task { [appState, pane, onDismiss] in
             if hasUnsavedEdits {
                 await appState.updateTask(edited, in: pane)
@@ -510,6 +514,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// This editor stays alive underneath, so unsaved edits here survive the
     /// round trip.
     func openSubtask(_ child: TaskItem) {
+        guard !isClosing else { return }
         closeDueDateCalendar()
         onOpenSubtask?(child)
     }
@@ -795,6 +800,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// Internal so tests can save without clicking Done.
     @objc func saveTask() {
         let updatedTask = editedTaskFromFields()
+        isClosing = true
         Task { [appState, pane, onDismiss] in
             await appState.updateTask(updatedTask, in: pane)
             onDismiss()
@@ -804,6 +810,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// Internal so tests can delete without clicking Delete.
     @objc func deleteTask() {
         let task = task
+        isClosing = true
         Task { [appState, pane, onDismiss] in
             await appState.deleteTask(task, in: pane)
             onDismiss()
@@ -862,6 +869,13 @@ final class TaskDetailSubtaskRow: NSView {
 
     func performOpen() {
         onOpen()
+    }
+
+    /// VoiceOver's press (VO+Space) opens the subtask, like a click. The row
+    /// stays a group so VoiceOver still reaches its completion toggle.
+    override func accessibilityPerformPress() -> Bool {
+        performOpen()
+        return true
     }
 
     /// Clicks on the title or the empty space land on the row itself rather
@@ -953,6 +967,8 @@ final class TaskDetailSubtaskRow: NSView {
             )
             label.attributedStringValue = attributed
         }
+        // The row's label already names the subtask; don't read it twice.
+        label.setAccessibilityElement(false)
         stack.addArrangedSubview(label)
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
 
@@ -1052,5 +1068,17 @@ enum TaskDetailEditing {
     ) -> CGFloat {
         let maxOffset = max(documentHeight - visibleHeight, 0)
         return min(max(offset, 0), maxOffset)
+    }
+}
+
+/// The editor's root view. A click on empty space takes focus here, off any
+/// field, so Escape still reaches the editor (its controller follows this
+/// view in the responder chain) and goes back.
+@MainActor
+final class TaskDetailRootView: NSStackView {
+    override var acceptsFirstResponder: Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
     }
 }
