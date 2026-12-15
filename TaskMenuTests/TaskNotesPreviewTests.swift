@@ -34,6 +34,31 @@ final class TaskNotesPreviewTests: XCTestCase {
         XCTAssertNil(taskNotesPreview(for: makeTask(id: "2", notes: " \n\t ")))
     }
 
+    /// Notes can run to kilobytes; the preview keeps only a bounded prefix,
+    /// collapsed the same way, instead of splitting the whole string.
+    func testLongNotesGiveABoundedPreviewOfTheFirstWords() throws {
+        let filler = String(repeating: "lorem ipsum\n\n dolor   sit amet ", count: 300)
+        let notes = "Pack the passport and\ncharger. " + filler + "END-MARKER"
+        XCTAssertGreaterThan(notes.utf8.count, 8_000)
+
+        let preview = try XCTUnwrap(taskNotesPreview(for: makeTask(id: "1", notes: notes)))
+
+        XCTAssertTrue(preview.hasPrefix("Pack the passport and charger. lorem ipsum dolor sit amet lorem"))
+        XCTAssertLessThanOrEqual(preview.count, taskNotesPreviewCharacterLimit)
+        XCTAssertGreaterThanOrEqual(preview.count, taskNotesPreviewCharacterLimit - 1)
+        XCTAssertFalse(preview.hasSuffix(" "))
+        XCTAssertFalse(preview.contains("END-MARKER"))
+        XCTAssertFalse(preview.contains("\n"))
+        XCTAssertFalse(preview.contains("  "))
+    }
+
+    func testPreviewLimitNeverEndsOnAnAddedSpace() {
+        let task = makeTask(id: "1", notes: "abc   def")
+        XCTAssertEqual(taskNotesPreview(for: task, limit: 3), "abc")
+        XCTAssertEqual(taskNotesPreview(for: task, limit: 4), "abc")
+        XCTAssertEqual(taskNotesPreview(for: task, limit: 5), "abc d")
+    }
+
     // MARK: - Lines and row height
 
     func testLineCountFollowsNotesAndMaximum() {
