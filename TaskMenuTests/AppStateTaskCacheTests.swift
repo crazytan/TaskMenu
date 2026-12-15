@@ -272,6 +272,20 @@ final class AppStateTaskCacheTests: XCTestCase {
         XCTAssertTrue(TaskMenuAppDelegate.testingWindowTaskCacheStore(arguments: ["TaskMenu", "--testing-window", "--offline"]) is FileTaskCacheStore)
     }
 
+    /// `--testing-window --offline` seeds a saved copy, then signs its
+    /// session in after `init`; the saved copy must survive the signed-out
+    /// `init` clearing the store, so the launch opens on it.
+    func testTheOfflineTestingWindowOpensOnItsSavedTasks() {
+        let state = TaskMenuAppDelegate.makeTestingWindowAppState(
+            arguments: ["TaskMenu", "--testing-window", "--offline"]
+        )
+
+        XCTAssertTrue(state.isSignedIn)
+        XCTAssertNotNil(state.savedTasksDate)
+        XCTAssertFalse(state.taskLists.isEmpty)
+        XCTAssertFalse(state.tasks.isEmpty)
+    }
+
     func testSignedOutLaunchIgnoresTheSavedTasks() {
         cacheStore.snapshot = savedSnapshot()
 

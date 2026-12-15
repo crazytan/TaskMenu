@@ -160,18 +160,19 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             .appendingPathComponent("TaskMenu.TestingWindow.TaskCache.\(UUID().uuidString)"))
     }
 
-    private static func makeTestingWindowAppState() -> AppState {
+    /// The `--testing-window` state for these launch `arguments`.
+    static func makeTestingWindowAppState(arguments: [String] = CommandLine.arguments) -> AppState {
         let suiteName = "TaskMenu.TestingWindow"
         let userDefaults = UserDefaults(suiteName: suiteName) ?? .standard
         userDefaults.removePersistentDomain(forName: suiteName)
 
-        let isCapture = TaskMenuApp.captureScreen != nil
+        let isCapture = TaskMenuApp.captureScreen(arguments: arguments) != nil
         // `--offline` opens on the seeded lists as a saved task cache from 25
         // minutes ago, with every Google call failing as if there were no
         // connection, so the offline launch can be seen and captured.
-        let isOffline = !isCapture && CommandLine.arguments.contains("--offline")
+        let isOffline = !isCapture && arguments.contains("--offline")
         let taskCacheStore = testingWindowTaskCacheStore(
-            arguments: isOffline ? CommandLine.arguments : CommandLine.arguments.filter { $0 != "--offline" }
+            arguments: isOffline ? arguments : arguments.filter { $0 != "--offline" }
         )
         if isOffline {
             taskCacheStore.save(TaskCacheSnapshot(
@@ -206,18 +207,18 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             ),
             taskCacheStore: taskCacheStore
         )
-        if CommandLine.arguments.contains("--sort-due-date") {
+        if arguments.contains("--sort-due-date") {
             state.taskSortOrder = .dueDate
         }
-        if CommandLine.arguments.contains("--sort-last-modified") {
+        if arguments.contains("--sort-last-modified") {
             state.taskSortOrder = .lastModified
         }
-        if CommandLine.arguments.contains("--sort-reversed") {
+        if arguments.contains("--sort-reversed") {
             state.isTaskSortReversed = true
         }
         // Not signed in yet, so this only records the preference; the signed-in
         // bootstrap (or demo entry) below picks the second pane's list.
-        if CommandLine.arguments.contains("--side-by-side") {
+        if arguments.contains("--side-by-side") {
             state.sideBySideListsEnabled = true
         }
         // `--list <id>` switches to that seeded list (e.g. `seeded-due-dates`)
@@ -231,10 +232,10 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             ("--secondary-list", state.secondaryPane)
         ]
         for (flag, pane) in paneListFlags {
-            guard let flagIndex = CommandLine.arguments.firstIndex(of: flag),
-                  CommandLine.arguments.indices.contains(flagIndex + 1)
+            guard let flagIndex = arguments.firstIndex(of: flag),
+                  arguments.indices.contains(flagIndex + 1)
             else { continue }
-            let listID = CommandLine.arguments[flagIndex + 1]
+            let listID = arguments[flagIndex + 1]
             Task { @MainActor in
                 var remainingPolls = 200
                 while !state.hasCompletedInitialTaskLoad, remainingPolls > 0 {
@@ -246,9 +247,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
                 await state.selectList(listID, in: pane)
             }
         }
-        guard !CommandLine.arguments.contains("--signed-out") else { return state }
+        guard !arguments.contains("--signed-out") else { return state }
 
-        if !isCapture, CommandLine.arguments.contains("--demo") {
+        if !isCapture, arguments.contains("--demo") {
             state.enterDemoMode()
             return state
         }
