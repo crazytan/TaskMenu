@@ -12,6 +12,7 @@
 - Task rows show a one-line preview of the task's notes under the title, with a Settings switch to turn it off.
 - Sort by last modified, newest change first.
 - Reverse order option in the Sort menu, for every sort and per side-by-side pane; the widget's sort settings gain both.
+- Rename and delete task lists from the "…" menu. Rename edits the list name in place in the header; Delete first shows how many tasks the list holds, completed ones included, and asks in the header, with Cancel as the default. Google keeps the default list, so its Delete item is greyed out. After a delete, every pane showing the list moves to the next one, and its reminders go with it.
 
 ### Changed
 - The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
@@ -19,6 +20,7 @@
 ### Fixed
 - Settings keeps its scroll position when you change a setting instead of jumping back to the top.
 - Links in task titles no longer block dragging a row by its link text, and double-clicking a link no longer opens the task editor.
+- The widget shows a list's new name after it is renamed, in the app or on the web, instead of keeping the old one until the list's tasks next refresh.
 
 ## v1.7.0 (2026-10-19)
 

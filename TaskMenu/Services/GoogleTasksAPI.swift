@@ -51,10 +51,14 @@ actor GoogleTasksAPI: TasksAPIProtocol {
     }
 
     func renameTaskList(listId: String, title: String) async throws -> TaskList {
-        TaskList(id: listId, title: title, selfLink: nil, updated: nil)
+        let bodyData = try JSONSerialization.data(withJSONObject: ["title": title])
+        let data = try await request(path: "/users/@me/lists/\(listId)", method: "PATCH", body: bodyData)
+        return try decode(TaskList.self, from: data)
     }
 
-    func deleteTaskList(listId: String) async throws {}
+    func deleteTaskList(listId: String) async throws {
+        _ = try await request(path: "/users/@me/lists/\(listId)", method: "DELETE")
+    }
 
     // MARK: - Tasks
 

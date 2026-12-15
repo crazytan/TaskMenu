@@ -104,6 +104,25 @@ struct TaskWidgetSnapshotStore: Sendable {
         }
     }
 
+    /// Gives stored lists the titles in `titlesByID` (a list renamed in the
+    /// app or on the web), leaving their tasks and refresh times alone so a
+    /// rename never counts as fresher content. Lists not stored are ignored.
+    /// Writes nothing when every title already matches.
+    func retitleLists(_ titlesByID: [String: String]) throws {
+        let needsChange = read().lists.contains { list in
+            titlesByID[list.id].map { $0 != list.title } ?? false
+        }
+        guard needsChange else { return }
+        try coordinatedMutate { snapshot in
+            for index in snapshot.lists.indices {
+                if let title = titlesByID[snapshot.lists[index].id] {
+                    snapshot.lists[index].title = title
+                }
+            }
+            snapshot.generatedAt = Date()
+        }
+    }
+
     func setDefaultListID(_ id: String?) throws {
         try coordinatedMutate { snapshot in
             snapshot.defaultListID = id

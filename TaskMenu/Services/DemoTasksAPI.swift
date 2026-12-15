@@ -106,10 +106,20 @@ actor DemoTasksAPI: TasksAPIProtocol {
     }
 
     func renameTaskList(listId: String, title: String) async throws -> TaskList {
-        TaskList(id: listId, title: title, selfLink: nil, updated: nil)
+        guard let index = lists.firstIndex(where: { $0.id == listId }) else {
+            throw APIError.serverError(404, "List not found")
+        }
+        lists[index].title = title
+        return lists[index]
     }
 
-    func deleteTaskList(listId: String) async throws {}
+    func deleteTaskList(listId: String) async throws {
+        guard lists.contains(where: { $0.id == listId }) else {
+            throw APIError.serverError(404, "List not found")
+        }
+        lists.removeAll { $0.id == listId }
+        tasksByListID[listId] = nil
+    }
 
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
         let tasks = tasksByListID[listId] ?? []

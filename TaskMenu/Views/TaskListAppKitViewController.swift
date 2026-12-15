@@ -18,6 +18,13 @@ final class TaskListAppKitViewController: NSViewController {
     private var addingSubtaskParentID: String?
     /// Whether the header shows the inline new-list field instead of the picker.
     private var isComposingNewList = false
+    /// Whether the header shows the inline field renaming the pane's list.
+    private var isRenamingList = false
+    /// The list whose deletion the header is asking to confirm.
+    private var deleteConfirmation: TaskListDeletionSummary?
+    /// Set while the task count is fetched before asking, so a second
+    /// request does not start another fetch.
+    private var isFetchingDeletionSummary = false
 
     private let containerView = NSView()
     private let listPageView = NSStackView()
@@ -91,6 +98,8 @@ final class TaskListAppKitViewController: NSViewController {
     override func viewDidDisappear() {
         super.viewDidDisappear()
         closeNewListComposer()
+        closeRenameField()
+        closeDeleteConfirmation()
     }
 
     private func configureControls() {
@@ -118,6 +127,26 @@ final class TaskListAppKitViewController: NSViewController {
         }
         headerView.onCancelNewList = { [weak self] in
             self?.closeNewListComposer()
+            self?.quickAddView.focusField()
+        }
+        headerView.onBeginRenameList = { [weak self] in
+            self?.openRenameField()
+        }
+        headerView.onCommitRenameList = { [weak self] title in
+            self?.commitRename(title: title)
+        }
+        headerView.onCancelRenameList = { [weak self] in
+            self?.closeRenameField()
+            self?.quickAddView.focusField()
+        }
+        headerView.onRequestDeleteList = { [weak self] in
+            self?.requestDeleteConfirmation()
+        }
+        headerView.onConfirmDeleteList = { [weak self] in
+            self?.confirmDelete()
+        }
+        headerView.onCancelDeleteList = { [weak self] in
+            self?.closeDeleteConfirmation()
             self?.quickAddView.focusField()
         }
         headerView.onSelectSortOrder = { [weak self] order in
@@ -219,8 +248,11 @@ final class TaskListAppKitViewController: NSViewController {
             closeAddSubtaskField()
             renderListContent()
         }
-        // Same for the header's new-list field.
+        // Same for the header's new-list and rename fields, and a pending
+        // delete question.
         closeNewListComposer()
+        closeRenameField()
+        closeDeleteConfirmation()
 
         let detail = TaskDetailAppKitViewController(appState: appState, pane: pane, task: task) { [weak self] in
             self?.dismissTaskDetail()
@@ -409,6 +441,8 @@ final class TaskListAppKitViewController: NSViewController {
     /// action and its own, so a double fire must not re-render twice.
     private func openNewListComposer() {
         guard !isComposingNewList else { return }
+        isRenamingList = false
+        deleteConfirmation = nil
         isComposingNewList = true
         renderListScreen()
     }
@@ -430,6 +464,73 @@ final class TaskListAppKitViewController: NSViewController {
         quickAddView.focusField()
         Task { [appState, pane] in
             await appState.createTaskList(title: title, in: pane)
+        }
+    }
+
+    // MARK: - Rename and Delete
+
+    private func openRenameField() {
+        guard !isRenamingList, pane.selectedListId != nil else { return }
+        isComposingNewList = false
+        deleteConfirmation = nil
+        isRenamingList = true
+        renderListScreen()
+    }
+
+    private func closeRenameField() {
+        guard isRenamingList else { return }
+        isRenamingList = false
+        renderListScreen()
+    }
+
+    /// Closes the field at once; the picker shows the new name when Google
+    /// confirms it, and keeps the old one, with the error in the strip, when
+    /// it does not.
+    private func commitRename(title: String) {
+        guard let listID = pane.selectedListId else { return }
+        closeRenameField()
+        quickAddView.focusField()
+        Task { [appState] in
+            await appState.renameTaskList(listID, to: title)
+        }
+    }
+
+    /// Fetches the task count first, then asks in the header. The question
+    /// is dropped if the pane moved to another list meanwhile.
+    private func requestDeleteConfirmation() {
+        guard let listID = pane.selectedListId,
+              appState.canDeleteTaskList(listID),
+              !isFetchingDeletionSummary
+        else { return }
+        closeNewListComposer()
+        closeRenameField()
+        isFetchingDeletionSummary = true
+        Task { [weak self, appState] in
+            let summary = await appState.deletionSummary(forList: listID)
+            guard let self else { return }
+            isFetchingDeletionSummary = false
+            guard let summary, pane.selectedListId == listID, detailController == nil else { return }
+            deleteConfirmation = summary
+            renderListScreen()
+        }
+    }
+
+    private func closeDeleteConfirmation() {
+        guard deleteConfirmation != nil else { return }
+        deleteConfirmation = nil
+        renderListScreen()
+    }
+
+    /// Delete was clicked: the question goes away and the per-list UI resets
+    /// the way a list switch does; `AppState` moves the pane to the next list
+    /// once Google confirms.
+    private func confirmDelete() {
+        guard let summary = deleteConfirmation else { return }
+        closeDeleteConfirmation()
+        resetPerListUIState()
+        quickAddView.focusField()
+        Task { [appState] in
+            await appState.deleteTaskList(summary.listID)
         }
     }
 
@@ -462,6 +563,15 @@ final class TaskListAppKitViewController: NSViewController {
     private func renderListScreen() {
         presentTaskDetailForCaptureIfNeeded()
         let listTitle = appState.selectedList(in: pane)?.title ?? "Tasks"
+        // A list deleted or switched away from elsewhere (the other pane, a
+        // refresh) takes its pending rename or question with it.
+        if let deleteConfirmation, deleteConfirmation.listID != pane.selectedListId {
+            self.deleteConfirmation = nil
+        }
+        if isRenamingList, appState.selectedList(in: pane) == nil {
+            isRenamingList = false
+        }
+        let selectedListID = pane.selectedListId
         headerView.isSideBySideEnabled = appState.sideBySideListsEnabled
         headerView.render(
             listTitle: listTitle,
@@ -470,7 +580,11 @@ final class TaskListAppKitViewController: NSViewController {
             sortOrder: pane.sortOrder,
             isSortReversed: pane.isSortReversed,
             isLoading: pane.isLoading,
-            isComposingNewList: isComposingNewList
+            isComposingNewList: isComposingNewList,
+            isRenamingList: isRenamingList,
+            canDeleteList: selectedListID.map(appState.canDeleteTaskList) ?? false,
+            isDefaultList: selectedListID != nil && selectedListID == appState.defaultTaskListID,
+            deleteConfirmation: deleteConfirmation
         )
         quickAddView.render(listTitle: listTitle)
         searchBarView.render(
@@ -494,6 +608,8 @@ final class TaskListAppKitViewController: NSViewController {
     private func selectList(_ listID: String) {
         guard listID != pane.selectedListId else { return }
         closeNewListComposer()
+        closeRenameField()
+        closeDeleteConfirmation()
         resetPerListUIState()
         Task { [appState, pane] in
             await appState.selectList(listID, in: pane)

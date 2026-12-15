@@ -920,19 +920,135 @@ final class AppState {
 
     // MARK: - Renaming and deleting lists
 
-    /// The account's default list, which Google refuses to delete.
-    var defaultTaskListID: String? { nil }
+    /// The account's default list, which Google refuses to delete. The Tasks
+    /// API marks no list as the default; it always lists it first.
+    var defaultTaskListID: String? {
+        isSignedIn ? taskLists.first?.id : nil
+    }
 
-    /// Whether `listID` can be deleted from the app right now.
-    func canDeleteTaskList(_ listID: String) -> Bool { false }
+    /// Whether `listID` can be deleted from the app right now: a known list
+    /// other than the default one, with no delete of it already in flight.
+    func canDeleteTaskList(_ listID: String) -> Bool {
+        isSignedIn
+            && listID != defaultTaskListID
+            && taskLists.contains { $0.id == listID }
+            && !taskListIDsBeingDeleted.contains(listID)
+    }
 
+    /// Renames `listID` to the trimmed `title` once Google confirms; the
+    /// picker, the other pane and the widget catalog follow from
+    /// `taskLists`. Blank and unchanged titles are ignored. Failures surface
+    /// through `errorMessage` and leave the old title. Returns whether the
+    /// list was renamed.
     @discardableResult
-    func renameTaskList(_ listID: String, to title: String) async -> Bool { false }
+    func renameTaskList(_ listID: String, to title: String) async -> Bool {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isSignedIn,
+              !trimmedTitle.isEmpty,
+              !taskListIDsBeingDeleted.contains(listID),
+              let current = taskLists.first(where: { $0.id == listID }),
+              current.title != trimmedTitle
+        else { return false }
+        do {
+            let renamed = try await api.renameTaskList(listId: listID, title: trimmedTitle)
+            // Sign-out during the request cleared the lists; a delete that
+            // finished meanwhile removed this one.
+            guard isSignedIn, let index = taskLists.firstIndex(where: { $0.id == listID }) else { return false }
+            taskLists[index].title = renamed.title
+            publishCatalogToWidget()
+            return true
+        } catch {
+            guard isSignedIn else { return false }
+            handleError(error)
+            return false
+        }
+    }
 
-    func deletionSummary(forList listID: String) async -> TaskListDeletionSummary? { nil }
+    /// Fetches what deleting `listID` would remove, completed and hidden
+    /// tasks included, just before the app asks for confirmation. Nil, with
+    /// the error shown, when the fetch fails, and nil for a list that cannot
+    /// be deleted. Changes no state.
+    func deletionSummary(forList listID: String) async -> TaskListDeletionSummary? {
+        guard canDeleteTaskList(listID) else { return nil }
+        do {
+            let tasks = try await api.listTasks(listId: listID, showCompleted: true, showHidden: true)
+            guard isSignedIn, let list = taskLists.first(where: { $0.id == listID }) else { return nil }
+            return TaskListDeletionSummary(
+                listID: listID,
+                listTitle: list.title,
+                taskCount: tasks.count,
+                completedTaskCount: tasks.filter(\.isCompleted).count
+            )
+        } catch {
+            guard isSignedIn else { return nil }
+            handleError(error)
+            return nil
+        }
+    }
 
+    /// Lists with a delete request in flight, so a second confirmation (a
+    /// double click, or the other pane) does not send another.
+    private var taskListIDsBeingDeleted: Set<String> = []
+
+    /// Deletes `listID` once Google confirms, never optimistically: then the
+    /// list, its cached tasks and its reminders go, every pane showing it
+    /// moves to the next list (the previous one for the last), and the
+    /// widget catalog is republished. A hidden secondary pane holding it is
+    /// cleared, so turning side by side on picks a list that exists. On an
+    /// error nothing changes and the error shows in the strip. The default
+    /// list is refused without asking Google. Returns whether the list was
+    /// deleted.
     @discardableResult
-    func deleteTaskList(_ listID: String) async -> Bool { false }
+    func deleteTaskList(_ listID: String) async -> Bool {
+        guard canDeleteTaskList(listID) else { return false }
+        taskListIDsBeingDeleted.insert(listID)
+        defer { taskListIDsBeingDeleted.remove(listID) }
+        do {
+            try await api.deleteTaskList(listId: listID)
+        } catch {
+            guard isSignedIn else { return false }
+            handleError(error)
+            return false
+        }
+        guard isSignedIn, let index = taskLists.firstIndex(where: { $0.id == listID }) else { return false }
+
+        // In-flight loads and sweeps of the deleted list now discard their
+        // results instead of writing it back into a pane or the cache.
+        taskStateGeneration += 1
+        taskLists.remove(at: index)
+        taskCacheByListID[listID] = nil
+        partiallyCachedListIDs.remove(listID)
+        let nextListID = taskLists.isEmpty ? nil : taskLists[min(index, taskLists.count - 1)].id
+
+        var listsToLoad: [(listID: String, pane: TaskListPane)] = []
+        for pane in [primaryPane, secondaryPane] where pane.selectedListId == listID {
+            pane.taskLoadRequestID += 1
+            pane.isLoading = false
+            let isVisible = visiblePanes.contains { $0 === pane }
+            setSelectedList(isVisible ? nextListID : nil, in: pane)
+            if isVisible, let nextListID {
+                showCachedTasks(of: nextListID, in: pane)
+                if !listsToLoad.contains(where: { $0.listID == nextListID }) {
+                    listsToLoad.append((nextListID, pane))
+                }
+            } else {
+                pane.tasks = []
+            }
+        }
+        isLoading = primaryPane.isLoading || secondaryPane.isLoading
+        publishCatalogToWidget()
+
+        let dueDateNotificationService = dueDateNotificationService
+        await enqueueNotificationWork {
+            await dueDateNotificationService.removeNotifications(forListID: listID)
+        }.value
+
+        // One load per list; it fills every visible pane now showing it.
+        for (_, pane) in listsToLoad {
+            await refreshTasks(in: pane)
+        }
+        return true
+    }
 
     // MARK: - Menu-bar counter refresh
 

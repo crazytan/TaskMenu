@@ -88,7 +88,11 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
         }
     }
 
-    func removeNotifications(forListID listID: String) async {}
+    func removeNotifications(forListID listID: String) async {
+        await serialQueue.run {
+            await self.performRemoveNotifications(forListID: listID)
+        }
+    }
 
     func removeAllNotifications() async {
         await serialQueue.run {
@@ -247,6 +251,27 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
         for identifier in identifiers {
             scheduledRecord.removeValue(forKey: identifier)
         }
+        saveScheduledRecord(scheduledRecord)
+    }
+
+    /// Matches on the list's identifier prefix, which ends with a dot, so a
+    /// list whose id merely starts with `listID` keeps its reminders.
+    private func performRemoveNotifications(forListID listID: String) async {
+        let prefix = Self.identifierPrefix(forListID: listID)
+        let pending = await center.pendingNotificationRequests()
+            .map(\.identifier)
+            .filter { $0.hasPrefix(prefix) }
+        let delivered = await center.deliveredNotificationIdentifiers()
+            .filter { $0.hasPrefix(prefix) }
+        if !pending.isEmpty {
+            await center.removePendingNotificationRequests(withIdentifiers: pending)
+        }
+        if !delivered.isEmpty {
+            await center.removeDeliveredNotifications(withIdentifiers: delivered)
+        }
+
+        var scheduledRecord = loadScheduledRecord()
+        scheduledRecord = scheduledRecord.filter { !$0.key.hasPrefix(prefix) }
         saveScheduledRecord(scheduledRecord)
     }
 
