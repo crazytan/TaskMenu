@@ -171,6 +171,34 @@ final class TaskNotesPreviewTests: XCTestCase {
         XCTAssertTrue(labelTexts(in: cell).contains("Photos first"))
     }
 
+    /// The tooltip shows the notes with their line breaks, so an edit that
+    /// only changes line breaks (same collapsed preview) still updates it.
+    func testEditingOnlyLineBreaksUpdatesThePreviewTooltip() throws {
+        let state = makeState()
+        state.tasks = [makeTask(id: "a", title: "Renew passport", notes: "Photos\nForm", position: "1")]
+        let content = makeHostedContentView()
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+        let outline = try XCTUnwrap(findOutlineView(in: content))
+        let before = try XCTUnwrap(outline.view(atColumn: 0, row: 0, makeIfNecessary: true))
+        XCTAssertEqual(previewLabel(in: before, text: "Photos Form")?.toolTip, "Photos\nForm")
+
+        // Same collapsed preview, different line breaks; the second render
+        // takes the animated diff path, as a real edit does.
+        state.tasks = [makeTask(id: "a", title: "Renew passport", notes: "Photos\n\nForm", position: "1")]
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+
+        let after = try XCTUnwrap(outline.view(atColumn: 0, row: 0, makeIfNecessary: true))
+        XCTAssertEqual(previewLabel(in: after, text: "Photos Form")?.toolTip, "Photos\n\nForm")
+    }
+
+    private func previewLabel(in view: NSView, text: String) -> NSTextField? {
+        if let field = view as? NSTextField, field.stringValue == text { return field }
+        for subview in view.subviews {
+            if let found = previewLabel(in: subview, text: text) { return found }
+        }
+        return nil
+    }
+
     // MARK: - Helpers
 
     private func makeState() -> AppState {

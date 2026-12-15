@@ -1050,7 +1050,10 @@ private final class TaskOutlineNode: NSObject {
             return "composer|\(parentID)|\(indentLevel)"
         case .task(let entry):
             let due = entry.task.due ?? ""
-            let notes = taskNotesPreview(for: entry.task) ?? ""
+            // The raw notes, not the collapsed preview: the preview's tooltip
+            // shows them with their line breaks, so an edit that only moves
+            // line breaks still has to reload the row.
+            let notes = entry.task.notes ?? ""
             return "task|\(entry.task.title)|\(notes)|\(entry.task.isCompleted)|\(due)|\(entry.indentLevel)|\(entry.section)|\(children.isEmpty)|\(isCollapsed)"
         }
     }
