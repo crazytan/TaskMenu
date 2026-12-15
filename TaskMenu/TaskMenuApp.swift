@@ -545,7 +545,13 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
                 task("active-child", "Active subtask aligned left", notes: "Subtask notes line up with the subtask title.", parent: "active-parent", position: 0),
                 task("delete-target", "Right click delete target", position: 1),
                 task("active-standalone", "Another active task", position: 2),
-                task("completed-root", "Completed root task", notes: "Completed notes are dimmed.", status: .completed, position: 3),
+                task(
+                    "link-task",
+                    "Read https://developers.google.com/tasks before the sync",
+                    notes: "Reference: https://developers.google.com/tasks/reference/rest\nQuestions to support@example.com",
+                    position: 3
+                ),
+                task("completed-root", "Completed root task", notes: "Completed notes are dimmed.", status: .completed, position: 4),
                 task("completed-child", "Completed subtask aligned left", status: .completed, parent: "active-parent", position: 1)
             ],
             "seeded-due-dates": [
