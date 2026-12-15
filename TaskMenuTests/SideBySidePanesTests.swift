@@ -523,6 +523,27 @@ final class SideBySidePanesTests: XCTestCase {
         XCTAssertEqual(relaunched.secondaryPane.sortOrder, .dueDate)
     }
 
+    func testEachPaneRemembersItsOwnSortReversal() async {
+        await signInAndLoad()
+        state.sideBySideListsEnabled = true
+        await state.selectList("demo-today", in: state.secondaryPane)
+
+        state.setSortReversed(true, in: state.secondaryPane)
+
+        XCTAssertFalse(state.primaryPane.isSortReversed)
+        XCTAssertTrue(state.secondaryPane.isSortReversed)
+        XCTAssertEqual(
+            state.rootTasks(in: state.secondaryPane).map(\.id),
+            state.rootTasks(in: state.primaryPane).map(\.id).reversed()
+        )
+        XCTAssertTrue(state.canReorderTasks(in: state.primaryPane))
+        XCTAssertFalse(state.canReorderTasks(in: state.secondaryPane))
+
+        let relaunched = makeState()
+        XCTAssertFalse(relaunched.primaryPane.isSortReversed)
+        XCTAssertTrue(relaunched.secondaryPane.isSortReversed)
+    }
+
     /// Dragging maps drop indices back to Google positions, so it is gated per
     /// pane rather than for the whole popover.
     func testDraggingIsGatedPerPane() async {

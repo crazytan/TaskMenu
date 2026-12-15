@@ -53,6 +53,9 @@ enum Constants {
         /// predates panes, so an existing preference keeps working.
         static let taskSortOrderKey = "taskSortOrder"
         static let secondaryTaskSortOrderKey = "secondaryTaskSortOrder"
+        /// Whether each pane's sort runs backwards.
+        static let taskSortReversedKey = "taskSortReversed"
+        static let secondaryTaskSortReversedKey = "secondaryTaskSortReversed"
         static let menuBarCounterModeKey = "menuBarCounterMode"
         static let reduceTransparencyKey = "reduceTransparency"
         static let sideBySideListsEnabledKey = "sideBySideListsEnabled"

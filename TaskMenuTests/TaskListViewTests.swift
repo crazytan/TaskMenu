@@ -656,8 +656,60 @@ final class TaskListViewTests: XCTestCase {
         header.render(listTitle: "Tasks", taskLists: [], selectedListID: nil, sortOrder: .dueDate, isLoading: false)
 
         let sortMenu = header.sortMenu()
-        XCTAssertEqual(sortMenu.items.map(\.title), ["My order", "Due date"])
-        XCTAssertEqual(sortMenu.items.map(\.state), [.off, .on])
+        XCTAssertEqual(sortMenu.items.map(\.title), ["My order", "Due date", "Last modified", "", "Reverse order"])
+        XCTAssertTrue(sortMenu.items[3].isSeparatorItem)
+        XCTAssertEqual(sortMenu.items.map(\.state), [.off, .on, .off, .off, .off])
+    }
+
+    @MainActor
+    func testSortMenuChecksReverseOrderWhenReversed() throws {
+        let header = TaskListHeaderView()
+        header.render(
+            listTitle: "Tasks", taskLists: [], selectedListID: nil,
+            sortOrder: .lastModified, isSortReversed: true, isLoading: false
+        )
+
+        let sortMenu = header.sortMenu()
+        XCTAssertEqual(sortMenu.items.map(\.state), [.off, .off, .on, .off, .on])
+    }
+
+    @MainActor
+    func testReverseOrderItemRequestsToggle() throws {
+        let header = TaskListHeaderView()
+        header.render(listTitle: "Tasks", taskLists: [], selectedListID: nil, sortOrder: .myOrder, isLoading: false)
+        var toggles = 0
+        header.onToggleSortReversed = { toggles += 1 }
+
+        let reverseItem = try XCTUnwrap(header.sortMenu().items.first { $0.title == "Reverse order" })
+        let action = try XCTUnwrap(reverseItem.action)
+        _ = reverseItem.target?.perform(action, with: reverseItem)
+
+        XCTAssertEqual(toggles, 1)
+    }
+
+    /// The sort button names the current sort and stands out whenever the
+    /// list is not in plain My order.
+    @MainActor
+    func testSortButtonReflectsCurrentSort() throws {
+        let header = TaskListHeaderView()
+        header.render(listTitle: "Tasks", taskLists: [], selectedListID: nil, sortOrder: .myOrder, isLoading: false)
+        let button = try XCTUnwrap(buttons(in: header).first { $0.accessibilityLabel() == "Sort tasks" })
+        XCTAssertEqual(button.toolTip, "Sorted by My order")
+        XCTAssertNil(button.contentTintColor)
+
+        header.render(
+            listTitle: "Tasks", taskLists: [], selectedListID: nil,
+            sortOrder: .dueDate, isSortReversed: true, isLoading: false
+        )
+        XCTAssertEqual(button.toolTip, "Sorted by Due date, reversed")
+        XCTAssertEqual(button.contentTintColor, .controlAccentColor)
+
+        header.render(
+            listTitle: "Tasks", taskLists: [], selectedListID: nil,
+            sortOrder: .myOrder, isSortReversed: true, isLoading: false
+        )
+        XCTAssertEqual(button.toolTip, "Sorted by My order, reversed")
+        XCTAssertEqual(button.contentTintColor, .controlAccentColor)
     }
 
     /// Sorting and layout have dedicated header buttons.
@@ -748,6 +800,26 @@ final class TaskListViewTests: XCTestCase {
         render()
         let restoredItem = try XCTUnwrap(outline.item(atRow: 0))
         XCTAssertNotNil(content.outlineView(outline, pasteboardWriterForItem: restoredItem))
+    }
+
+    @MainActor
+    func testDragIsDisabledWhileSortIsReversed() throws {
+        let state = makeIsolatedAppState()
+        state.tasks = [
+            makeTask(id: "first", title: "First", position: "0001"),
+            makeTask(id: "second", title: "Second", position: "0002")
+        ]
+        let content = makeHostedContentView()
+        let render = {
+            content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+        }
+
+        state.isTaskSortReversed = true
+        render()
+        let outline = try XCTUnwrap(findOutlineView(in: content))
+        XCTAssertEqual(rowTitles(in: outline), ["Second", "First"])
+        let item = try XCTUnwrap(outline.item(atRow: 0))
+        XCTAssertNil(content.outlineView(outline, pasteboardWriterForItem: item))
     }
 
     @MainActor

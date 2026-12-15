@@ -19,7 +19,8 @@ for the full design; this file tracks what actually exists in this folder.
   `TaskWidgetListCatalog` in `TaskMenu/WidgetSupport/`), `TaskWidgetSortOrderOption`
   (`AppEnum` mapping onto `TaskSortOrder`), and
   `TaskListWidgetConfigurationIntent` (`WidgetConfigurationIntent`: required
-  `list`, `sortOrder` defaulting to `.myOrder`).
+  `list`, `sortOrder` defaulting to `.myOrder`, `sortReversed` defaulting to
+  `false`).
 - `TaskListWidgetProvider.swift` - `AppIntentTimelineProvider`. Wires
   `TaskWidgetTimelineLoader` (`TaskMenu/WidgetSupport/`, Foundation-only) to
   WidgetKit's `Context`/`Timeline`, and is the one place that maps

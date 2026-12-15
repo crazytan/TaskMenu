@@ -45,7 +45,7 @@ TaskMenu keeps your Google Tasks a click away while you work. Open a compact pop
 - Native Settings window with update checks, support links, and account controls
 - Two lists side by side, each with its own picker, filter, quick add, sort order, and editor
 - Create task lists and move tasks with their subtasks between lists
-- Drag-and-drop task reordering and nesting, plus sorting by due date
+- Drag-and-drop task reordering and nesting, plus sorting by due date or last modified, in either direction
 - Optional menu bar count of open tasks or tasks due today, including overdue tasks
 - Keyboard shortcuts: ⌘N to add a task, ⌘F to filter, and ⌘, to open Settings
 - Demo mode with sample lists, available before signing in

@@ -10,9 +10,12 @@ final class TaskWidgetProjectionTests: XCTestCase {
         parent: String? = nil,
         status: TaskItem.TaskStatus = .needsAction,
         due: String? = nil,
-        position: String? = nil
+        position: String? = nil,
+        updated: String? = nil
     ) -> TaskWidgetTaskSnapshot {
-        TaskWidgetTaskSnapshot(id: id, title: "Task \(id)", status: status, due: due, parent: parent, position: position)
+        TaskWidgetTaskSnapshot(
+            id: id, title: "Task \(id)", status: status, due: due, parent: parent, position: position, updated: updated
+        )
     }
 
     private func wireString(daysFromNow offset: Int, now: Date, calendar: Calendar) -> String {
@@ -70,6 +73,51 @@ final class TaskWidgetProjectionTests: XCTestCase {
         )
 
         XCTAssertEqual(result.rows.map(\.task.id), ["overdue", "today", "undated"])
+    }
+
+    func testLastModifiedOrderMatchesAppAndHonoursReverse() {
+        let older = makeTask(id: "older", position: "0", updated: "2026-03-01T10:00:00.000Z")
+        let newer = makeTask(id: "newer", position: "1", updated: "2026-03-02T10:00:00.000Z")
+        let never = makeTask(id: "never", position: "2")
+
+        let normal = TaskWidgetProjection.project(tasks: [older, newer, never], sortOrder: .lastModified, rowBudget: 10)
+        XCTAssertEqual(normal.rows.map(\.task.id), ["newer", "older", "never"])
+
+        let reversed = TaskWidgetProjection.project(
+            tasks: [older, newer, never], sortOrder: .lastModified, sortReversed: true, rowBudget: 10
+        )
+        XCTAssertEqual(reversed.rows.map(\.task.id), ["older", "newer", "never"])
+    }
+
+    func testReversedMyOrderKeepsSubtasksUnderTheirParent() {
+        let first = makeTask(id: "first", position: "1")
+        let firstChild = makeTask(id: "first-child", parent: "first", position: "1")
+        let second = makeTask(id: "second", position: "2")
+
+        let result = TaskWidgetProjection.project(
+            tasks: [first, firstChild, second], sortOrder: .myOrder, sortReversed: true, rowBudget: 10
+        )
+
+        XCTAssertEqual(result.rows.map(\.task.id), ["second", "first", "first-child"])
+    }
+
+    func testMinimizeKeepsUpdatedTimestamp() {
+        let task = TaskItem(
+            id: "t", title: "T", notes: "private", status: .needsAction, due: nil,
+            selfLink: nil, parent: nil, position: "1", updated: "2026-03-02T10:00:00.000Z"
+        )
+
+        XCTAssertEqual(TaskWidgetTimelineLoader.minimize([task]).first?.updated, "2026-03-02T10:00:00.000Z")
+    }
+
+    /// Snapshots written before `updated` existed must still decode.
+    func testTaskSnapshotDecodesWithoutUpdated() throws {
+        let json = Data(#"{"id":"t","title":"T","status":"needsAction","position":"1"}"#.utf8)
+
+        let snapshot = try JSONDecoder().decode(TaskWidgetTaskSnapshot.self, from: json)
+
+        XCTAssertNil(snapshot.updated)
+        XCTAssertEqual(snapshot.position, "1")
     }
 
     // MARK: Subtask placement and orphan policy
