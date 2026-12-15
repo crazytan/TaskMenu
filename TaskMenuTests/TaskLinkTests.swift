@@ -135,11 +135,12 @@ final class TaskLinkTests: XCTestCase {
         XCTAssertNil(label.linkURL(at: NSPoint(x: label.bounds.minX + 4, y: label.bounds.midY)), "\"Docs\" is not a link")
 
         let point = try harness.linkPoint()
-        harness.post(.leftMouseUp, at: point)
+        harness.script(.leftMouseUp, at: point)
         harness.outline.mouseDown(with: harness.event(.leftMouseDown, at: point))
 
         XCTAssertEqual(harness.openedURLs, [URL(string: "https://example.com/a")], "opens on mouse-up, once")
         XCTAssertTrue(harness.openedTaskIDs.isEmpty)
+        XCTAssertTrue(harness.handedToOutline.isEmpty, "a link click is not passed to the outline view")
         XCTAssertEqual(harness.outline.selectedRow, -1)
     }
 
@@ -149,36 +150,34 @@ final class TaskLinkTests: XCTestCase {
         let harness = try LinkRowHarness(test: self)
         let point = try harness.linkPoint()
         let nudged = NSPoint(x: point.x + 2, y: point.y + 1)
-        harness.post(.leftMouseDragged, at: nudged)
-        harness.post(.leftMouseUp, at: nudged)
+        harness.script(.leftMouseDragged, at: nudged)
+        harness.script(.leftMouseUp, at: nudged)
         harness.outline.mouseDown(with: harness.event(.leftMouseDown, at: point))
 
         XCTAssertEqual(harness.openedURLs, [URL(string: "https://example.com/a")])
         XCTAssertTrue(harness.openedTaskIDs.isEmpty)
+        XCTAssertTrue(harness.handedToOutline.isEmpty)
         XCTAssertEqual(harness.outline.selectedRow, -1)
     }
 
-    /// Pressing on link text and dragging hands the press to the outline view,
-    /// which starts the reorder drag (the task's ID lands on the drag
-    /// pasteboard), and the link is not opened.
+    /// Pressing on link text and dragging past the threshold hands the
+    /// original mouse-down to the outline view (whose own tracking starts the
+    /// reorder drag), and the link is not opened.
     @MainActor
-    func testDragFromTitleLinkStartsRowDragWithoutOpeningLink() throws {
+    func testDragFromTitleLinkHandsPressToOutlineWithoutOpeningLink() throws {
         let harness = try LinkRowHarness(test: self)
-        let dragPasteboard = NSPasteboard(name: .drag)
-        dragPasteboard.clearContents()
-
         let point = try harness.linkPoint()
         let far = NSPoint(x: point.x, y: point.y - 3 * TaskTitleLinkPress.dragThreshold)
-        harness.post(.leftMouseDragged, at: far)
-        harness.post(.leftMouseUp, at: far)
-        harness.outline.mouseDown(with: harness.event(.leftMouseDown, at: point))
+        harness.script(.leftMouseDragged, at: far)
+        harness.script(.leftMouseUp, at: far)
+        let mouseDown = harness.event(.leftMouseDown, at: point)
+        harness.outline.mouseDown(with: mouseDown)
 
         XCTAssertTrue(harness.openedURLs.isEmpty, "dragging must not open the link")
-        XCTAssertEqual(
-            dragPasteboard.string(forType: NSPasteboard.PasteboardType("dev.crazytan.TaskMenu.task-drag")),
-            "1",
-            "the outline view should have started dragging the row"
-        )
+        XCTAssertEqual(harness.handedToOutline.count, 1, "the press goes to the outline view once")
+        XCTAssertEqual(harness.handedToOutline.first?.type, .leftMouseDown, "with the original mouse-down")
+        XCTAssertEqual(harness.handedToOutline.first?.locationInWindow, point)
+        XCTAssertEqual(harness.remainingScriptedEvents, 1, "tracking stops at the drag; the outline view takes over")
     }
 
     /// The second click of a double-click on link text neither reaches the
@@ -188,21 +187,19 @@ final class TaskLinkTests: XCTestCase {
         let harness = try LinkRowHarness(test: self)
         let point = try harness.linkPoint()
 
-        harness.post(.leftMouseUp, at: point)
+        harness.script(.leftMouseUp, at: point)
         harness.outline.mouseDown(with: harness.event(.leftMouseDown, at: point, clickCount: 1))
         harness.outline.mouseDown(with: harness.event(.leftMouseDown, at: point, clickCount: 2))
-        harness.drainQueuedMouseEvents()
 
         XCTAssertEqual(harness.openedURLs, [URL(string: "https://example.com/a")], "the link opens once")
         XCTAssertTrue(harness.openedTaskIDs.isEmpty, "a double-click on a link must not open the editor")
+        XCTAssertTrue(harness.handedToOutline.isEmpty, "the second click never reaches the outline view's row action")
         XCTAssertEqual(harness.outline.selectedRow, -1)
     }
 
     /// Presses off the link text, and modified presses on it, are not link
     /// presses: `mouseDown` hands them to `NSOutlineView` untouched, so the row
-    /// keeps its usual select/open/drag behavior. (`NSOutlineView`'s own click
-    /// tracking does not run on synthesized events in the unit-test host, so
-    /// the routing decision is what is checked here.)
+    /// keeps its usual select/open/drag behavior.
     @MainActor
     func testClicksOffTheLinkOrWithModifiersKeepRowBehavior() throws {
         let harness = try LinkRowHarness(test: self)
@@ -221,13 +218,13 @@ final class TaskLinkTests: XCTestCase {
             )
         }
 
-        // End to end: neither press runs the link tracking loop, which would
-        // consume the queued mouse-up and open the link.
-        for (point, modifiers) in [(wordPoint, NSEvent.ModifierFlags()), (linkPoint, .command)] {
-            harness.post(.leftMouseUp, at: point, modifierFlags: modifiers)
-            outline.mouseDown(with: harness.event(.leftMouseDown, at: point, modifierFlags: modifiers))
-            harness.drainQueuedMouseEvents()
-        }
+        // End to end: both presses go straight to the outline view, and the
+        // link tracking loop never runs (it would consume the scripted mouse-up).
+        harness.script(.leftMouseUp, at: linkPoint)
+        outline.mouseDown(with: harness.event(.leftMouseDown, at: wordPoint))
+        outline.mouseDown(with: harness.event(.leftMouseDown, at: linkPoint, modifierFlags: .command))
+        XCTAssertEqual(harness.handedToOutline.map(\.locationInWindow), [wordPoint, linkPoint])
+        XCTAssertEqual(harness.remainingScriptedEvents, 1)
         XCTAssertTrue(harness.openedURLs.isEmpty)
     }
 
@@ -304,6 +301,10 @@ final class TaskLinkTests: XCTestCase {
         let label: TaskTitleLinkLabel?
         var openedURLs: [URL] = []
         var openedTaskIDs: [String] = []
+        /// Presses `TaskListOutlineView` handed to `NSOutlineView`.
+        var handedToOutline: [NSEvent] = []
+        private var scriptedEvents: [NSEvent] = []
+        var remainingScriptedEvents: Int { scriptedEvents.count }
 
         init(test: TaskLinkTests) throws {
             let state = test.makeIsolatedAppState()
@@ -337,7 +338,16 @@ final class TaskLinkTests: XCTestCase {
 
             content.onOpenLink = { [unowned self] in openedURLs.append($0) }
             content.onOpenTask = { [unowned self] in openedTaskIDs.append($0.id) }
-            drainQueuedMouseEvents()
+            // Script the tracking loop's events and record hand-offs instead of
+            // using the real event queue and NSOutlineView's own tracking:
+            // posted events depend on the window server (they arrive with
+            // different coordinates on a headless CI runner) and anything left
+            // unconsumed leaks into later tests.
+            let trackingOutline = try XCTUnwrap(outline as? TaskListOutlineView)
+            trackingOutline.linkTrackingEventSource = { [unowned self] in
+                scriptedEvents.isEmpty ? nil : scriptedEvents.removeFirst()
+            }
+            trackingOutline.outlineMouseDownOverride = { [unowned self] in handedToOutline.append($0) }
         }
 
         /// The middle of the title's link, in window coordinates.
@@ -368,20 +378,9 @@ final class TaskLinkTests: XCTestCase {
             )!
         }
 
-        /// Queues an event for the tracking loop that `mouseDown` runs.
-        func post(_ type: NSEvent.EventType, at point: NSPoint, modifierFlags: NSEvent.ModifierFlags = []) {
-            window.postEvent(event(type, at: point, modifierFlags: modifierFlags), atStart: false)
-        }
-
-        /// Drops any mouse events a test queued but nothing consumed, so they
-        /// cannot leak into later tests.
-        func drainQueuedMouseEvents() {
-            while NSApp.nextEvent(
-                matching: [.leftMouseDown, .leftMouseUp, .leftMouseDragged],
-                until: .distantPast,
-                inMode: .default,
-                dequeue: true
-            ) != nil {}
+        /// Adds an event for the link tracking loop that `mouseDown` runs.
+        func script(_ type: NSEvent.EventType, at point: NSPoint, modifierFlags: NSEvent.ModifierFlags = []) {
+            scriptedEvents.append(event(type, at: point, modifierFlags: modifierFlags))
         }
     }
 

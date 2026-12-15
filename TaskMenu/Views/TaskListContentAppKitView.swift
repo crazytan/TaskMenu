@@ -1516,6 +1516,13 @@ final class TaskListOutlineView: NSOutlineView {
     var menuForRow: ((Int) -> NSMenu?)?
     var onActivateSelectedRow: (() -> Void)?
     var onOpenLink: ((URL) -> Void)?
+    /// Test seam: where the link-press tracking loop reads its next mouse
+    /// event. Nil in the app, which reads the window's event queue.
+    var linkTrackingEventSource: (() -> NSEvent?)?
+    /// Test seam: what happens when a press is handed to `NSOutlineView`
+    /// (a click off a link, a modified click, or a link press that turned
+    /// into a drag). Nil in the app, which calls `super.mouseDown`.
+    var outlineMouseDownOverride: ((NSEvent) -> Void)?
 
     /// A plain press on a link in a task title is tracked here instead of in
     /// `super`: a release without movement opens the link (no selection, no
@@ -1526,7 +1533,7 @@ final class TaskListOutlineView: NSOutlineView {
     /// the row go straight to `super`.
     override func mouseDown(with event: NSEvent) {
         guard let url = linkURL(for: event) else {
-            super.mouseDown(with: event)
+            handToOutline(event)
             return
         }
         guard event.clickCount == 1 else { return }
@@ -1543,12 +1550,15 @@ final class TaskListOutlineView: NSOutlineView {
     /// exactly as for any other press on the row.
     private func trackLinkPress(opening url: URL, mouseDown: NSEvent) {
         guard let window else { return }
-        while let next = window.nextEvent(
-            matching: [.leftMouseUp, .leftMouseDragged],
-            until: .distantFuture,
-            inMode: .eventTracking,
-            dequeue: true
-        ) {
+        let nextEvent: () -> NSEvent? = linkTrackingEventSource ?? {
+            window.nextEvent(
+                matching: [.leftMouseUp, .leftMouseDragged],
+                until: .distantFuture,
+                inMode: .eventTracking,
+                dequeue: true
+            )
+        }
+        while let next = nextEvent() {
             switch TaskTitleLinkPress.outcome(
                 of: next.type,
                 at: next.locationInWindow,
@@ -1558,12 +1568,24 @@ final class TaskListOutlineView: NSOutlineView {
                 onOpenLink?(url)
                 return
             case .beginRowDrag:
-                window.postEvent(next, atStart: true)
-                super.mouseDown(with: mouseDown)
+                if let outlineMouseDownOverride {
+                    outlineMouseDownOverride(mouseDown)
+                } else {
+                    window.postEvent(next, atStart: true)
+                    super.mouseDown(with: mouseDown)
+                }
                 return
             case .keepTracking:
                 continue
             }
+        }
+    }
+
+    private func handToOutline(_ event: NSEvent) {
+        if let outlineMouseDownOverride {
+            outlineMouseDownOverride(event)
+        } else {
+            super.mouseDown(with: event)
         }
     }
 
