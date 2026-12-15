@@ -18,6 +18,7 @@
 
 ### Fixed
 - Settings keeps its scroll position when you change a setting instead of jumping back to the top.
+- Links in task titles no longer block dragging a row by its link text, and double-clicking a link no longer opens the task editor.
 
 ## v1.7.0 (2026-10-19)
 

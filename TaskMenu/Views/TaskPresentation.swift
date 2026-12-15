@@ -149,6 +149,15 @@ enum TaskListPresentation {
     }
 }
 
+/// Built once (lazily, like every global) instead of per call: links are
+/// detected twice per task-row render and on every keystroke in the notes
+/// editor. `NSDataDetector` is immutable once created and safe to match with
+/// from several threads at once (the SDK marks it `Sendable`), so one shared
+/// instance needs no isolation.
+private let taskLinkDetector = try? NSDataDetector(
+    types: NSTextCheckingResult.CheckingType.link.rawValue
+)
+
 /// A web or mail link found in a task's title or notes. `range` is in UTF-16
 /// units, ready for `NSAttributedString`.
 struct TaskTextLink: Equatable, Sendable {
@@ -163,7 +172,7 @@ struct TaskTextLink: Equatable, Sendable {
 /// itself is never changed.
 func taskTextLinks(in text: String) -> [TaskTextLink] {
     guard text.contains(where: { $0 == "." || $0 == ":" || $0 == "@" }),
-          let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+          let detector = taskLinkDetector
     else {
         return []
     }

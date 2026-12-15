@@ -1457,6 +1457,35 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
     }
 }
 
+/// What a press that started on title-link text turns into, decided one
+/// tracking event at a time.
+enum TaskTitleLinkPress: Equatable {
+    case openLink
+    case beginRowDrag
+    case keepTracking
+
+    /// How far (in points, either axis) the pointer may wander before a press
+    /// on a link counts as a drag rather than a click.
+    static let dragThreshold: CGFloat = 4
+
+    static func outcome(
+        of type: NSEvent.EventType,
+        at location: NSPoint,
+        pressedAt start: NSPoint
+    ) -> TaskTitleLinkPress {
+        let moved = abs(location.x - start.x) > dragThreshold
+            || abs(location.y - start.y) > dragThreshold
+        switch type {
+        case .leftMouseDragged:
+            return moved ? .beginRowDrag : .keepTracking
+        case .leftMouseUp:
+            return .openLink
+        default:
+            return .keepTracking
+        }
+    }
+}
+
 /// Keys that activate (open) the selected task row.
 enum TaskListKeyboardCommands {
     private static let returnKeyCode: UInt16 = 36
@@ -1467,28 +1496,69 @@ enum TaskListKeyboardCommands {
     }
 }
 
+/// Internal (not private) so tests can check how a press is routed.
 @MainActor
-private final class TaskListOutlineView: NSOutlineView {
+final class TaskListOutlineView: NSOutlineView {
     var menuForRow: ((Int) -> NSMenu?)?
     var onActivateSelectedRow: (() -> Void)?
     var onOpenLink: ((URL) -> Void)?
 
-    /// A plain click on a link in a task title opens the link instead of
-    /// selecting or opening the row. Every other click, including modified
-    /// clicks and clicks elsewhere on the row, keeps the usual behavior.
+    /// A plain press on a link in a task title is tracked here instead of in
+    /// `super`: a release without movement opens the link (no selection, no
+    /// row action), and moving past `TaskTitleLinkPress.dragThreshold` hands
+    /// the press to `super` so the row drag (reorder) still starts. Later
+    /// clicks of a double-click on the link are swallowed so the row action
+    /// does not open the task editor. Modified clicks and clicks elsewhere on
+    /// the row go straight to `super`.
     override func mouseDown(with event: NSEvent) {
-        if let url = linkURL(for: event) {
-            onOpenLink?(url)
+        guard let url = linkURL(for: event) else {
+            super.mouseDown(with: event)
             return
         }
-        super.mouseDown(with: event)
+        guard event.clickCount == 1 else { return }
+        trackLinkPress(opening: url, mouseDown: event)
     }
 
+    /// `NSOutlineView.mouseDown` runs its own tracking loop and only starts a
+    /// row drag from inside it, so the decision has to be made before calling
+    /// `super`. Once the press turns into a drag, the drag event that crossed
+    /// the threshold is put back at the front of the queue and `super` is
+    /// called with the original mouse-down: its loop then sees the same
+    /// down/drag sequence it would have seen without this override, and
+    /// starts the drag through the data source's `pasteboardWriterForItem`
+    /// exactly as for any other press on the row.
+    private func trackLinkPress(opening url: URL, mouseDown: NSEvent) {
+        guard let window else { return }
+        while let next = window.nextEvent(
+            matching: [.leftMouseUp, .leftMouseDragged],
+            until: .distantFuture,
+            inMode: .eventTracking,
+            dequeue: true
+        ) {
+            switch TaskTitleLinkPress.outcome(
+                of: next.type,
+                at: next.locationInWindow,
+                pressedAt: mouseDown.locationInWindow
+            ) {
+            case .openLink:
+                onOpenLink?(url)
+                return
+            case .beginRowDrag:
+                window.postEvent(next, atStart: true)
+                super.mouseDown(with: mouseDown)
+                return
+            case .keepTracking:
+                continue
+            }
+        }
+    }
+
+    /// The link under a click without command, shift, option, or control, if
+    /// any. The click count is not checked here; `mouseDown` decides what a
+    /// repeated click does.
     func linkURL(for event: NSEvent) -> URL? {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard event.clickCount == 1,
-              modifiers.isDisjoint(with: [.command, .shift, .option, .control])
-        else {
+        guard modifiers.isDisjoint(with: [.command, .shift, .option, .control]) else {
             return nil
         }
         let point = convert(event.locationInWindow, from: nil)
