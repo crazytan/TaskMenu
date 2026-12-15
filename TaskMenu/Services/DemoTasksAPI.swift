@@ -105,6 +105,12 @@ actor DemoTasksAPI: TasksAPIProtocol {
         return list
     }
 
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        TaskList(id: listId, title: title, selfLink: nil, updated: nil)
+    }
+
+    func deleteTaskList(listId: String) async throws {}
+
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
         let tasks = tasksByListID[listId] ?? []
         return showCompleted ? tasks : tasks.filter { !$0.isCompleted }

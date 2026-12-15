@@ -601,6 +601,31 @@ final class DueDateNotificationServiceTests: XCTestCase {
         )
     }
 
+    func testRemoveNotificationsForListRemovesOnlyThatListsReminders() async {
+        let deleted = [
+            DueDateNotificationService.identifier(forTaskID: "a", listID: "list1"),
+            DueDateNotificationService.identifier(forTaskID: "b", listID: "list1")
+        ]
+        let kept = DueDateNotificationService.identifier(forTaskID: "c", listID: "list10")
+        let deliveredDeleted = DueDateNotificationService.identifier(forTaskID: "d", listID: "list1")
+        let deliveredKept = DueDateNotificationService.identifier(forTaskID: "e", listID: "list2")
+        let center = TestUserNotificationCenterClient(
+            authorizationStatus: .authorized,
+            pendingRequests: (deleted + [kept]).map { PendingNotificationRequestData(identifier: $0, trigger: nil) },
+            deliveredIdentifiers: [deliveredDeleted, deliveredKept]
+        )
+        let service = DueDateNotificationService(center: center, defaults: makeDefaults())
+
+        await service.removeNotifications(forListID: "list1")
+
+        let removedPending = await center.removedPendingIdentifiers()
+        let removedDelivered = await center.removedDeliveredIdentifiers()
+        XCTAssertEqual(Set(removedPending), Set(deleted), "a list id that only shares a prefix (list10) is kept")
+        XCTAssertEqual(removedDelivered, [deliveredDeleted])
+        let remaining = await center.pendingRequests().map(\.identifier)
+        XCTAssertEqual(remaining, [kept])
+    }
+
     private func makeDefaults(function: String = #function) -> UserDefaults {
         let suiteName = "DueDateNotificationServiceTests.\(function).\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!

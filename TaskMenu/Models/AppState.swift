@@ -918,6 +918,22 @@ final class AppState {
         }
     }
 
+    // MARK: - Renaming and deleting lists
+
+    /// The account's default list, which Google refuses to delete.
+    var defaultTaskListID: String? { nil }
+
+    /// Whether `listID` can be deleted from the app right now.
+    func canDeleteTaskList(_ listID: String) -> Bool { false }
+
+    @discardableResult
+    func renameTaskList(_ listID: String, to title: String) async -> Bool { false }
+
+    func deletionSummary(forList listID: String) async -> TaskListDeletionSummary? { nil }
+
+    @discardableResult
+    func deleteTaskList(_ listID: String) async -> Bool { false }
+
     // MARK: - Menu-bar counter refresh
 
     /// Kicks off the account-wide fetch that keeps `menuBarPendingCount` covering

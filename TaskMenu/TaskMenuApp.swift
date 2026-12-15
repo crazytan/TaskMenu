@@ -523,6 +523,7 @@ private final class InMemoryKeychainService: KeychainServiceProtocol, @unchecked
 private struct NoOpDueDateNotificationService: DueDateNotificationServicing {
     func syncNotifications(for tasks: [TaskItem], in list: TaskList) async {}
     func removeNotifications(forTaskIDs taskIDs: [String], inListID listID: String) async {}
+    func removeNotifications(forListID listID: String) async {}
     func removeAllNotifications() async {}
 }
 
@@ -619,6 +620,12 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
         tasksByListID[list.id] = []
         return list
     }
+
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        TaskList(id: listId, title: title, selfLink: nil, updated: nil)
+    }
+
+    func deleteTaskList(listId: String) async throws {}
 
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
         let tasks = tasksByListID[listId] ?? []

@@ -4,6 +4,9 @@ import Foundation
 protocol DueDateNotificationServicing: Sendable {
     func syncNotifications(for tasks: [TaskItem], in list: TaskList) async
     func removeNotifications(forTaskIDs taskIDs: [String], inListID listID: String) async
+    /// Removes every pending and delivered reminder of list `listID`,
+    /// including tasks the app never loaded, for a list that was deleted.
+    func removeNotifications(forListID listID: String) async
     func removeAllNotifications() async
 }
 
@@ -84,6 +87,8 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
             await self.performRemoveNotifications(forTaskIDs: taskIDs, inListID: listID)
         }
     }
+
+    func removeNotifications(forListID listID: String) async {}
 
     func removeAllNotifications() async {
         await serialQueue.run {

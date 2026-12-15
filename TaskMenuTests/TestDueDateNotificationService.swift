@@ -10,8 +10,10 @@ actor TestDueDateNotificationService: DueDateNotificationServicing {
     private(set) var syncCalls: [SyncCall] = []
     private(set) var removedTaskIDs: [[String]] = []
     private(set) var removedListIDs: [String] = []
+    /// Lists whose reminders were all removed, in call order.
+    private(set) var removedAllForListIDs: [String] = []
     private(set) var removeAllCallCount = 0
-    /// Ordered record of every call ("sync", "removeTasks", "removeAll").
+    /// Ordered record of every call ("sync", "removeTasks", "removeList", "removeAll").
     private(set) var eventLog: [String] = []
 
     func syncNotifications(for tasks: [TaskItem], in list: TaskList) async {
@@ -23,6 +25,11 @@ actor TestDueDateNotificationService: DueDateNotificationServicing {
         removedTaskIDs.append(taskIDs)
         removedListIDs.append(listID)
         eventLog.append("removeTasks")
+    }
+
+    func removeNotifications(forListID listID: String) async {
+        removedAllForListIDs.append(listID)
+        eventLog.append("removeList")
     }
 
     func removeAllNotifications() async {

@@ -15,6 +15,19 @@ final class TaskListHeaderView: NSView {
     var onCommitNewList: ((String) -> Void)?
     /// Escape or an empty Enter in the inline new-list field.
     var onCancelNewList: (() -> Void)?
+    /// "Rename List …" was chosen from the "…" menu.
+    var onBeginRenameList: (() -> Void)?
+    /// Enter in the rename field with a trimmed title that differs from the
+    /// list's current one.
+    var onCommitRenameList: ((String) -> Void)?
+    /// Escape, or Enter with a blank or unchanged title, in the rename field.
+    var onCancelRenameList: (() -> Void)?
+    /// "Delete List …" was chosen from the "…" menu.
+    var onRequestDeleteList: (() -> Void)?
+    /// "Delete" in the header's confirmation.
+    var onConfirmDeleteList: (() -> Void)?
+    /// "Cancel", Return or Escape in the header's confirmation.
+    var onCancelDeleteList: (() -> Void)?
     /// Retitles the sign-out item, which leaves the demo instead.
     var isDemoMode = false
     /// Selected state of the two-column layout button.
@@ -91,7 +104,11 @@ final class TaskListHeaderView: NSView {
         sortOrder: TaskSortOrder,
         isSortReversed: Bool = false,
         isLoading: Bool,
-        isComposingNewList: Bool = false
+        isComposingNewList: Bool = false,
+        isRenamingList: Bool = false,
+        canDeleteList: Bool = false,
+        isDefaultList: Bool = false,
+        deleteConfirmation: TaskListDeletionSummary? = nil
     ) {
         self.sortOrder = sortOrder
         self.isSortReversed = isSortReversed
@@ -702,3 +719,7 @@ final class TaskSearchBarView: NSView {
         }
     }
 }
+
+/// Stub: the header's delete confirmation, built in the next commit.
+@MainActor
+final class TaskListDeleteConfirmationView: NSView {}

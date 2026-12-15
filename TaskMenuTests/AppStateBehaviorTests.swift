@@ -2016,6 +2016,12 @@ private actor DelayedTasksAPI: TasksAPIProtocol {
         return list
     }
 
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        TaskList(id: listId, title: title, selfLink: nil, updated: nil)
+    }
+
+    func deleteTaskList(listId: String) async throws {}
+
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
         listTasksCallsByListID[listId, default: 0] += 1
         // Snapshot before the delay to model a server response computed when

@@ -50,6 +50,12 @@ actor GoogleTasksAPI: TasksAPIProtocol {
         return try decode(TaskList.self, from: data)
     }
 
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        TaskList(id: listId, title: title, selfLink: nil, updated: nil)
+    }
+
+    func deleteTaskList(listId: String) async throws {}
+
     // MARK: - Tasks
 
     func listTasks(listId: String, showCompleted: Bool = true, showHidden: Bool = true) async throws -> [TaskItem] {
