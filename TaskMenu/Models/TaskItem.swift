@@ -45,6 +45,30 @@ struct TaskItem: Codable, Identifiable, Sendable {
     }
 }
 
+extension TaskItem {
+    /// A copy with `updated` replaced. `updated` stays a `let` because only
+    /// Google (or a fake standing in for it) sets it; local optimistic edits
+    /// stamp a copy so the Last modified sort moves the task right away.
+    func withUpdated(_ updated: String?) -> TaskItem {
+        TaskItem(
+            id: id,
+            title: title,
+            notes: notes,
+            status: status,
+            due: due,
+            selfLink: selfLink,
+            parent: parent,
+            position: position,
+            updated: updated
+        )
+    }
+
+    /// A copy stamped as modified at `date`, in the RFC 3339 shape Google uses.
+    func stampedAsModified(at date: Date = Date()) -> TaskItem {
+        withUpdated(DateFormatting.formatRFC3339Timestamp(date))
+    }
+}
+
 struct TaskItemList: Codable, Sendable {
     let kind: String?
     let etag: String?

@@ -1183,7 +1183,10 @@ final class AppState {
         // Toggle from the live value so a rapid second click on a stale row
         // snapshot reverses the first toggle instead of repeating it.
         let original = pane.tasks.first(where: { $0.id == task.id }) ?? task
-        var updated = original
+        // Stamped like Google will stamp it, so under Last modified the task
+        // moves once, now, instead of again when the response lands.
+        let modifiedAt = Date()
+        var updated = original.stampedAsModified(at: modifiedAt)
         updated.isCompleted.toggle()
 
         // Completing a parent also completes its open subtasks, matching Google Tasks.
@@ -1192,7 +1195,7 @@ final class AppState {
             ? subtasks(of: original.id, in: pane).filter { !$0.isCompleted }
             : []
         let completedChildren = cascadedChildren.map { child in
-            var completedChild = child
+            var completedChild = child.stampedAsModified(at: modifiedAt)
             completedChild.isCompleted = true
             return completedChild
         }
@@ -1599,6 +1602,11 @@ final class AppState {
               tasks[index].status == optimistic.status
         else { return }
         tasks[index].status = original.status
+        // The optimistic `updated` stamp goes too, unless something newer
+        // replaced it meanwhile.
+        if tasks[index].updated == optimistic.updated {
+            tasks[index] = tasks[index].withUpdated(original.updated)
+        }
     }
 
     /// Identifies one in-flight task load for one pane: the pane and list it

@@ -1092,6 +1092,81 @@ final class AppStateBehaviorTests: XCTestCase {
         XCTAssertFalse(url.contains("previous="))
     }
 
+    // MARK: - toggleTask under Last modified
+
+    private func stamped(_ task: TaskItem, hoursAgo: Double) -> TaskItem {
+        task.stampedAsModified(at: Date().addingTimeInterval(-hoursAgo * 3600))
+    }
+
+    private var lastModifiedLists: [TaskList] {
+        [TaskList(id: "list1", title: "Inbox", selfLink: nil, updated: nil)]
+    }
+
+    /// Un-completing stamps `updated` optimistically, so under Last modified
+    /// the task jumps to the top at once and stays there when the server's
+    /// response (with its own, newer stamp) lands, instead of moving twice.
+    func testUncompletingUnderLastModifiedMovesTheTaskToTheTopOnce() async {
+        let reopened = stamped(makeTask(id: "done", status: .completed, position: "00000000000000000002"), hoursAgo: 48)
+        let api = DelayedTasksAPI(
+            taskLists: lastModifiedLists,
+            tasksByListID: ["list1": [
+                stamped(makeTask(id: "recent", position: "00000000000000000000"), hoursAgo: 1),
+                stamped(makeTask(id: "older", position: "00000000000000000001"), hoursAgo: 5),
+                reopened
+            ]]
+        )
+        var serverResult = reopened.stampedAsModified()
+        serverResult.isCompleted = false
+        await api.addUpdateStub(forTaskID: "done", delay: .milliseconds(300), result: .success(serverResult))
+        let state = makeState(api: api)
+        state.isSignedIn = true
+        state.taskLists = lastModifiedLists
+        state.taskSortOrder = .lastModified
+        await state.selectList("list1")
+        let openRootIDs = { state.rootTasks.filter { !$0.isCompleted }.map(\.id) }
+        XCTAssertEqual(openRootIDs(), ["recent", "older"])
+
+        let toggle = Task { await state.toggleTask(reopened) }
+        await waitUntil { await api.updateTaskCallCount == 1 }
+
+        // The response is still held back: the optimistic copy alone has to
+        // put the task first.
+        XCTAssertEqual(openRootIDs(), ["done", "recent", "older"])
+        await toggle.value
+        XCTAssertEqual(openRootIDs(), ["done", "recent", "older"])
+        XCTAssertEqual(state.tasks.first { $0.id == "done" }?.updated, serverResult.updated)
+    }
+
+    /// A failed toggle rewinds the optimistic stamp with the status, so the
+    /// task drops back to where it was.
+    func testFailedToggleUnderLastModifiedRestoresTheOriginalStamp() async {
+        let original = stamped(makeTask(id: "older", position: "00000000000000000001"), hoursAgo: 5)
+        let api = DelayedTasksAPI(
+            taskLists: lastModifiedLists,
+            tasksByListID: ["list1": [
+                stamped(makeTask(id: "recent", position: "00000000000000000000"), hoursAgo: 1),
+                original
+            ]]
+        )
+        await api.addUpdateStub(
+            forTaskID: "older",
+            delay: .milliseconds(100),
+            result: .failure(.serverError(500, "Server error"))
+        )
+        let state = makeState(api: api)
+        state.isSignedIn = true
+        state.taskLists = lastModifiedLists
+        state.taskSortOrder = .lastModified
+        await state.selectList("list1")
+
+        await state.toggleTask(original)
+
+        let restored = state.tasks.first { $0.id == "older" }
+        XCTAssertEqual(restored?.isCompleted, false)
+        XCTAssertEqual(restored?.updated, original.updated)
+        XCTAssertEqual(state.rootTasks.map(\.id), ["recent", "older"])
+    }
+
     func testMoveTaskToListLandsFirstAmongExistingDestinationRoots() async {
         let api = DelayedTasksAPI(
             taskLists: crossListLists,
