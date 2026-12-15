@@ -12,6 +12,9 @@ actor DemoTasksAPI: TasksAPIProtocol {
     private var tasksByListID: [String: [TaskItem]]
 
     init() {
+        // Varied `updated` times so "Last modified" orders each list
+        // differently from My order, as real Google data would.
+        let now = Date()
         func due(inDays offset: Int) -> String? {
             guard let date = Calendar.current.date(byAdding: .day, value: offset, to: Date()) else { return nil }
             return DateFormatting.formatGoogleTaskDueDate(date)
@@ -24,7 +27,8 @@ actor DemoTasksAPI: TasksAPIProtocol {
             status: TaskItem.TaskStatus = .needsAction,
             dueInDays: Int? = nil,
             parent: String? = nil,
-            position: Int
+            position: Int,
+            updatedHoursAgo: Double
         ) -> TaskItem {
             TaskItem(
                 id: id,
@@ -35,7 +39,7 @@ actor DemoTasksAPI: TasksAPIProtocol {
                 selfLink: nil,
                 parent: parent,
                 position: String(format: "%020d", position),
-                updated: nil
+                updated: DateFormatting.formatRFC3339Timestamp(now.addingTimeInterval(-updatedHoursAgo * 3600))
             )
         }
 
@@ -46,20 +50,22 @@ actor DemoTasksAPI: TasksAPIProtocol {
                     "Write up standup notes",
                     notes: "Blockers first, then what shipped yesterday.",
                     dueInDays: 0,
-                    position: 0
+                    position: 0,
+                    updatedHoursAgo: 3
                 ),
                 task(
                     "today-review",
                     "Review the pull request queue",
                     notes: "Start with anything blocking the release branch.",
                     dueInDays: 0,
-                    position: 1
+                    position: 1,
+                    updatedHoursAgo: 26
                 ),
-                task("today-review-api", "Sync the API client changes", parent: "today-review", position: 0),
-                task("today-review-tests", "Leave notes on the test plan", parent: "today-review", position: 1),
-                task("today-invoice", "Send the March invoice", dueInDays: -1, position: 2),
-                task("today-walk", "Afternoon walk", dueInDays: 0, position: 3),
-                task("today-inbox", "Clear the inbox", status: .completed, dueInDays: 0, position: 4)
+                task("today-review-api", "Sync the API client changes", parent: "today-review", position: 0, updatedHoursAgo: 5),
+                task("today-review-tests", "Leave notes on the test plan", parent: "today-review", position: 1, updatedHoursAgo: 30),
+                task("today-invoice", "Send the March invoice", dueInDays: -1, position: 2, updatedHoursAgo: 50),
+                task("today-walk", "Afternoon walk", dueInDays: 0, position: 3, updatedHoursAgo: 1),
+                task("today-inbox", "Clear the inbox", status: .completed, dueInDays: 0, position: 4, updatedHoursAgo: 8)
             ],
             "demo-work": [
                 task(
@@ -67,22 +73,23 @@ actor DemoTasksAPI: TasksAPIProtocol {
                     "Ship the 2.0 launch checklist",
                     notes: "Everything below has to land before the announcement goes out.",
                     dueInDays: 3,
-                    position: 0
+                    position: 0,
+                    updatedHoursAgo: 20
                 ),
-                task("work-launch-copy", "Finalize the release notes", parent: "work-launch", position: 0),
-                task("work-launch-assets", "Export the marketing screenshots", dueInDays: 1, parent: "work-launch", position: 1),
-                task("work-launch-qa", "Run the regression pass", status: .completed, parent: "work-launch", position: 2),
-                task("work-roadmap", "Draft next quarter's roadmap", dueInDays: 7, position: 1),
-                task("work-onemore", "Book the team offsite", dueInDays: 14, position: 2),
-                task("work-retro", "Schedule the sprint retro", status: .completed, dueInDays: -2, position: 3)
+                task("work-launch-copy", "Finalize the release notes", parent: "work-launch", position: 0, updatedHoursAgo: 4),
+                task("work-launch-assets", "Export the marketing screenshots", dueInDays: 1, parent: "work-launch", position: 1, updatedHoursAgo: 10),
+                task("work-launch-qa", "Run the regression pass", status: .completed, parent: "work-launch", position: 2, updatedHoursAgo: 30),
+                task("work-roadmap", "Draft next quarter's roadmap", dueInDays: 7, position: 1, updatedHoursAgo: 2),
+                task("work-onemore", "Book the team offsite", dueInDays: 14, position: 2, updatedHoursAgo: 70),
+                task("work-retro", "Schedule the sprint retro", status: .completed, dueInDays: -2, position: 3, updatedHoursAgo: 100)
             ],
             "demo-personal": [
-                task("personal-groceries", "Pick up groceries", notes: "Coffee, olive oil, lemons.", dueInDays: 0, position: 0),
-                task("personal-dentist", "Book a dentist appointment", dueInDays: -3, position: 1),
-                task("personal-trip", "Plan the summer trip", dueInDays: 21, position: 2),
-                task("personal-trip-flights", "Compare flight prices", parent: "personal-trip", position: 0),
-                task("personal-trip-stay", "Shortlist places to stay", parent: "personal-trip", position: 1),
-                task("personal-books", "Return the library books", status: .completed, dueInDays: -1, position: 3)
+                task("personal-groceries", "Pick up groceries", notes: "Coffee, olive oil, lemons.", dueInDays: 0, position: 0, updatedHoursAgo: 6),
+                task("personal-dentist", "Book a dentist appointment", dueInDays: -3, position: 1, updatedHoursAgo: 1),
+                task("personal-trip", "Plan the summer trip", dueInDays: 21, position: 2, updatedHoursAgo: 40),
+                task("personal-trip-flights", "Compare flight prices", parent: "personal-trip", position: 0, updatedHoursAgo: 12),
+                task("personal-trip-stay", "Shortlist places to stay", parent: "personal-trip", position: 1, updatedHoursAgo: 15),
+                task("personal-books", "Return the library books", status: .completed, dueInDays: -1, position: 3, updatedHoursAgo: 30)
             ]
         ]
     }
@@ -113,7 +120,7 @@ actor DemoTasksAPI: TasksAPIProtocol {
             selfLink: nil,
             parent: parentId,
             position: nil,
-            updated: nil
+            updated: DateFormatting.formatRFC3339Timestamp(Date())
         )
         // Mirror the Tasks API: a task inserted without `previous` becomes the
         // first sibling and the group is renumbered.
@@ -123,10 +130,13 @@ actor DemoTasksAPI: TasksAPIProtocol {
     }
 
     func updateTask(listId: String, taskId: String, task: TaskItem) async throws -> TaskItem {
+        // Mirror the Tasks API, which stamps `updated` on every change, so an
+        // edit moves the task to the top under "Last modified".
+        let updated = task.stampedAsModified()
         if let index = tasksByListID[listId]?.firstIndex(where: { $0.id == taskId }) {
-            tasksByListID[listId]?[index] = task
+            tasksByListID[listId]?[index] = updated
         }
-        return task
+        return updated
     }
 
     func deleteTask(listId: String, taskId: String) async throws {

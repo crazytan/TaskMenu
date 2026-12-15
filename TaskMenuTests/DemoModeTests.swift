@@ -187,6 +187,47 @@ final class DemoModeTests: XCTestCase {
 
     // MARK: - Leaving
 
+    // MARK: - Last modified
+
+    private func openRootIDs(in state: AppState) -> [String] {
+        state.rootTasks.filter { !$0.isCompleted }.map(\.id)
+    }
+
+    /// The sample tasks carry varied `updated` times, so "Last modified" is a
+    /// visibly different order in the demo, not a copy of My order.
+    func testLastModifiedOrdersTheDemoListDifferentlyFromMyOrder() async {
+        let state = makeState()
+        state.enterDemoMode()
+        await waitUntil { !state.tasks.isEmpty }
+        XCTAssertEqual(state.selectedListId, "demo-today")
+
+        let myOrder = openRootIDs(in: state)
+        XCTAssertEqual(myOrder, ["today-standup", "today-review", "today-invoice", "today-walk"])
+
+        state.taskSortOrder = .lastModified
+        let lastModified = openRootIDs(in: state)
+        XCTAssertEqual(lastModified, ["today-walk", "today-standup", "today-review", "today-invoice"])
+        XCTAssertNotEqual(lastModified, myOrder)
+    }
+
+    /// Demo edits are stamped like Google stamps them, so under Last modified
+    /// the edited task moves to the top.
+    func testEditingADemoTaskMovesItToTheTopUnderLastModified() async {
+        let state = makeState()
+        state.enterDemoMode()
+        await waitUntil { !state.tasks.isEmpty }
+        state.taskSortOrder = .lastModified
+        XCTAssertEqual(openRootIDs(in: state).last, "today-invoice")
+
+        guard var invoice = state.tasks.first(where: { $0.id == "today-invoice" }) else {
+            return XCTFail("The demo Today list has an invoice task")
+        }
+        invoice.title = "Send the March invoice to accounting"
+        await state.updateTask(invoice)
+
+        XCTAssertEqual(openRootIDs(in: state).first, "today-invoice")
+    }
+
     func testExitDemoModeReturnsToSignedOutAndClearsSampleData() async {
         let state = makeState()
         state.enterDemoMode()
