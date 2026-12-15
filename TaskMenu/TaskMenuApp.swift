@@ -1,5 +1,6 @@
 import AppKit
 import CoreServices
+import ServiceManagement
 
 enum TaskMenuUIMode: Equatable {
     case menuBar
@@ -448,11 +449,36 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func showSettingsWindow(_ sender: Any?) {
         if settingsWindowController == nil {
-            settingsWindowController = SettingsWindowController(appState: appState)
+            // The testing window must not register the temporary build as a
+            // real login item.
+            settingsWindowController = TaskMenuApp.currentUIMode == .testingWindow
+                ? SettingsWindowController(
+                    appState: appState,
+                    launchAtLoginService: TestingWindowLaunchAtLoginService()
+                )
+                : SettingsWindowController(appState: appState)
         }
 
         settingsWindowController?.showSettings()
     }
+}
+
+/// Login-item stand-in for testing-window launches: the Settings switch flips
+/// an in-memory status instead of registering the build with
+/// `SMAppService`, and nothing survives a relaunch.
+@MainActor
+private final class TestingWindowLaunchAtLoginService: LaunchAtLoginServicing {
+    private(set) var status: SMAppService.Status = .notRegistered
+
+    func register() throws {
+        status = .enabled
+    }
+
+    func unregister() throws {
+        status = .notRegistered
+    }
+
+    func openSystemSettingsLoginItems() {}
 }
 
 /// Keychain stand-in for testing-window launches; data lives and dies with the process.

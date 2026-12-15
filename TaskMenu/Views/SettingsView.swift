@@ -6,8 +6,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let settingsViewController: SettingsViewController
     private var hasCenteredWindow = false
 
-    init(appState: AppState) {
-        settingsViewController = SettingsViewController(appState: appState)
+    init(
+        appState: AppState,
+        launchAtLoginService: any LaunchAtLoginServicing = SystemLaunchAtLoginService()
+    ) {
+        settingsViewController = SettingsViewController(
+            appState: appState,
+            launchAtLoginService: launchAtLoginService
+        )
 
         let window = NSWindow(contentViewController: settingsViewController)
         window.title = "Settings"
@@ -61,6 +67,7 @@ private enum SettingsLayout {
 @MainActor
 private final class SettingsViewController: NSViewController {
     private let appState: AppState
+    private let launchAtLoginService: any LaunchAtLoginServicing
     private let observer = TaskMenuAppStateObserver()
     /// The page's scroll view, replaced on every render; read before each
     /// rebuild to carry the scroll position over.
@@ -74,8 +81,9 @@ private final class SettingsViewController: NSViewController {
     private let supportURL = URL(string: "https://taskmenu.crazytan.dev/support")!
     private let privacyURL = URL(string: "https://taskmenu.crazytan.dev/privacy")!
 
-    init(appState: AppState) {
+    init(appState: AppState, launchAtLoginService: any LaunchAtLoginServicing) {
         self.appState = appState
+        self.launchAtLoginService = launchAtLoginService
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -228,7 +236,7 @@ private final class SettingsViewController: NSViewController {
         var rows = [
             switchRow(
                 title: "Launch at login",
-                isOn: SMAppService.mainApp.status == .enabled,
+                isOn: launchAtLoginService.status == .enabled,
                 onChange: { [weak self] isOn in
                     self?.setLaunchAtLogin(isOn)
                 }
@@ -468,9 +476,9 @@ private final class SettingsViewController: NSViewController {
     private func setLaunchAtLogin(_ enabled: Bool) {
         do {
             if enabled {
-                try SMAppService.mainApp.register()
+                try launchAtLoginService.register()
             } else {
-                try SMAppService.mainApp.unregister()
+                try launchAtLoginService.unregister()
             }
 
             // register() can return without throwing while the login item is
@@ -478,7 +486,7 @@ private final class SettingsViewController: NSViewController {
             // snaps back on the next render.
             if SettingsLaunchAtLogin.needsApprovalNotice(
                 enabling: enabled,
-                status: SMAppService.mainApp.status
+                status: launchAtLoginService.status
             ) {
                 presentLaunchAtLoginNotice(
                     style: .informational,
@@ -501,7 +509,7 @@ private final class SettingsViewController: NSViewController {
             )
         }
 
-        // The toggle re-renders from the actual SMAppService status.
+        // The toggle re-renders from the service's actual status.
         render()
     }
 
@@ -517,8 +525,8 @@ private final class SettingsViewController: NSViewController {
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Open Login Items Settings")
 
-        let openLoginItems: () -> Void = {
-            SMAppService.openSystemSettingsLoginItems()
+        let openLoginItems: () -> Void = { [launchAtLoginService] in
+            launchAtLoginService.openSystemSettingsLoginItems()
         }
 
         if let window = view.window {
