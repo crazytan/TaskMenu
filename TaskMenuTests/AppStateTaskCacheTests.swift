@@ -171,35 +171,13 @@ final class AppStateTaskCacheTests: XCTestCase {
         XCTAssertGreaterThan(cacheStore.clearCount, 0)
     }
 
-    /// (1) Saved tasks shown offline are read-only: nothing is sent, and
-    /// editing comes back once Google answers.
-    func testSavedTasksShownOfflineAreReadOnlyUntilALoadSucceeds() async {
-        signIn()
-        cacheStore.snapshot = savedSnapshot()
-        await api.setOffline(true)
-        let state = makeState()
-        await state.bootstrapSignedInState()
-        XCTAssertFalse(state.canEditTasks)
-
-        let added = await state.addTask(title: "Buy milk")
-        let saved = try? XCTUnwrap(state.tasks.first)
-        if let saved { await state.toggleTask(saved) }
-        XCTAssertNil(added)
-        XCTAssertEqual(state.tasks.map(\.id), ["c1"], "the list is unchanged")
-        XCTAssertEqual(state.tasks.first?.isCompleted, false)
-        let mutations = await api.mutationCallCount
-        XCTAssertEqual(mutations, 0, "nothing is sent while read-only")
-
-        await api.setOffline(false)
-        await state.refreshForMenuPresentation()
-        XCTAssertTrue(state.canEditTasks)
-    }
-
     /// Fetching the lists is not enough: until a list's own tasks are
-    /// fetched they are the saved copy, so they stay read-only and nothing is
-    /// sent (a toggle would PATCH the saved title, notes and due date over
-    /// newer edits).
-    func testListsLoadingKeepsSavedTasksReadOnlyWhenTheirFetchFails() async {
+    /// fetched they are the saved copy, so a change to them is never sent
+    /// straight to Google (a toggle would PATCH the saved title, notes and
+    /// due date over newer edits). It goes through the offline edit queue,
+    /// whose replay checks Google's copy first: here Google no longer has
+    /// the saved task, so the change waits in Review instead of being sent.
+    func testChangesToSavedTasksGoThroughTheQueueWhenTheirFetchFails() async throws {
         signIn()
         cacheStore.snapshot = savedSnapshot(savedAt: now.addingTimeInterval(-25 * 60))
         await api.setTaskFetches(failing: true)
@@ -209,31 +187,30 @@ final class AppStateTaskCacheTests: XCTestCase {
 
         XCTAssertNil(state.savedTasksDate, "the lists themselves were fetched")
         XCTAssertEqual(state.tasks.map(\.id), ["c1"], "still the saved copy")
-        XCTAssertFalse(state.canEditTasks)
-        XCTAssertFalse(state.canReorderTasks)
+        XCTAssertTrue(state.canReorderTasks, "changes queue, so the saved copy is not read-only")
         XCTAssertEqual(state.errorMessage?.hasPrefix("Offline. Showing tasks saved at"), true)
-        if let saved = state.tasks.first {
-            await state.toggleTask(saved)
-            await state.updateTask(saved)
-            await state.deleteTask(saved)
-        }
-        let added = await state.addTask(title: "Buy milk")
-        XCTAssertNil(added)
+        let saved = try XCTUnwrap(state.tasks.first)
+        await state.toggleTask(saved)
+        await state.waitForPendingEditSync()
+
+        XCTAssertEqual(state.tasks.first?.isCompleted, true, "shown at once")
+        XCTAssertEqual(state.pendingEditCount, 1, "waits until Google's copy can be checked")
         let mutations = await api.mutationCallCount
         XCTAssertEqual(mutations, 0, "nothing is sent from the saved copy")
-        XCTAssertEqual(state.tasks.first?.isCompleted, false)
 
         await api.setTaskFetches(failing: false)
-        await state.refreshTasks()
+        await state.syncPendingEdits()
 
+        let mutationsAfterSync = await api.mutationCallCount
+        XCTAssertEqual(mutationsAfterSync, 0, "Google has no c1: nothing is written over its copy")
+        XCTAssertEqual(state.pendingEditCount, 0)
+        XCTAssertEqual(state.pendingEditConflicts.count, 1)
         XCTAssertEqual(state.tasks.map(\.id), ["t1"])
-        XCTAssertTrue(state.canEditTasks)
     }
 
-    /// While the fetch of a restored list's tasks is still running, the
-    /// list stays read-only; a toggle neither sends anything nor discards
-    /// the fetch.
-    func testSavedTasksStayReadOnlyWhileTheirFetchIsInFlight() async {
+    /// While the fetch of a restored list's tasks is still running, a change
+    /// to the saved copy goes to the queue too, and the fetch still lands.
+    func testChangesWhileTheFetchIsInFlightQueueAndTheFetchStillLands() async {
         signIn()
         cacheStore.snapshot = savedSnapshot()
         await api.setTaskFetches(delay: .milliseconds(300))
@@ -242,20 +219,20 @@ final class AppStateTaskCacheTests: XCTestCase {
         let bootstrap = Task { await state.bootstrapSignedInState() }
         await waitUntil { state.savedTasksDate == nil && state.primaryPane.isLoading }
 
-        XCTAssertFalse(state.canEditTasks)
         if let saved = state.tasks.first { await state.toggleTask(saved) }
-        let mutations = await api.mutationCallCount
-        XCTAssertEqual(mutations, 0)
-
         await bootstrap.value
+        await state.waitForPendingEditSync()
+
+        let mutations = await api.mutationCallCount
+        XCTAssertEqual(mutations, 0, "the saved task is not on Google: not sent")
+        XCTAssertEqual(state.pendingEditConflicts.count, 1)
         XCTAssertEqual(state.tasks.map(\.id), ["t1"], "the fetch was applied")
-        XCTAssertTrue(state.canEditTasks)
     }
 
-    /// Each restored list unlocks on its own fetch: after reconnecting on one
-    /// list, switching to another restored list whose fetch fails keeps that
-    /// one read-only.
-    func testAnotherRestoredListStaysReadOnlyUntilItsOwnTasksAreFetched() async {
+    /// The routing is per list: once a list's tasks are fetched, a change
+    /// there is sent straight away; a change to another restored list whose
+    /// fetch fails is queued.
+    func testOnlyListsStillShowingTheirSavedCopyQueueChanges() async {
         signIn()
         cacheStore.snapshot = TaskCacheSnapshot(
             accountEmail: nil,
@@ -265,25 +242,25 @@ final class AppStateTaskCacheTests: XCTestCase {
         )
         let state = makeState()
         await state.bootstrapSignedInState()
-        XCTAssertTrue(state.canEditTasks, "list1 was fetched")
+        XCTAssertEqual(state.tasks.map(\.id), ["t1"], "list1 was fetched")
+        if let fetched = state.tasks.first { await state.toggleTask(fetched) }
+        let sentDirectly = await api.mutationCallCount
+        XCTAssertEqual(sentDirectly, 1)
+        XCTAssertEqual(state.pendingEditCount, 0)
 
         await api.setTaskFetches(failing: true)
         await state.selectList("list2")
-
         XCTAssertEqual(state.tasks.map(\.id), ["c2"])
-        XCTAssertFalse(state.canEditTasks)
         if let saved = state.tasks.first { await state.toggleTask(saved) }
-        let mutations = await api.mutationCallCount
-        XCTAssertEqual(mutations, 0)
+        await state.waitForPendingEditSync()
 
-        await api.setTaskFetches(failing: false)
-        await state.refreshTasks()
-        XCTAssertEqual(state.tasks.map(\.id), ["w1"])
-        XCTAssertTrue(state.canEditTasks)
+        let mutations = await api.mutationCallCount
+        XCTAssertEqual(mutations, 1, "the saved copy's change was not sent")
+        XCTAssertEqual(state.pendingEditCount, 1)
     }
 
     /// In side-by-side mode each pane follows its own list.
-    func testEachPaneIsReadOnlyByItsOwnList() async {
+    func testEachPaneRoutesChangesByItsOwnList() async {
         signIn()
         cacheStore.snapshot = TaskCacheSnapshot(
             accountEmail: nil,
@@ -297,35 +274,41 @@ final class AppStateTaskCacheTests: XCTestCase {
         state.sideBySideListsEnabled = true
         await state.selectList("list2", in: state.secondaryPane)
 
-        XCTAssertTrue(state.canEditTasks(in: state.primaryPane))
-        XCTAssertFalse(state.canEditTasks(in: state.secondaryPane))
-        XCTAssertFalse(state.canReorderTasks(in: state.secondaryPane))
+        if let fetched = state.primaryPane.tasks.first { await state.toggleTask(fetched, in: state.primaryPane) }
+        if let saved = state.secondaryPane.tasks.first { await state.toggleTask(saved, in: state.secondaryPane) }
+        await state.waitForPendingEditSync()
+
+        let mutations = await api.mutationCallCount
+        XCTAssertEqual(mutations, 1, "only the fetched list's change was sent")
+        XCTAssertEqual(state.pendingEditCount, 1)
+        XCTAssertTrue(state.canReorderTasks(in: state.secondaryPane))
     }
 
     /// Refresh (the header's ↻ for a pane, or the all-panes refresh the
     /// widget-change hook runs) fetches the list's tasks; once they land the
-    /// list is editable again and the offline hint goes, without waiting for
-    /// the lists to be fetched by the next popover presentation.
-    func testASuccessfulRefreshEndsReadOnlyForItsList() async {
+    /// app is back online and changes go straight to Google again, without
+    /// waiting for the lists to be fetched by the next popover presentation.
+    func testASuccessfulRefreshSendsChangesStraightToGoogleAgain() async {
         signIn()
         cacheStore.snapshot = savedSnapshot()
         await api.setOffline(true)
         let state = makeState()
         await state.bootstrapSignedInState()
-        XCTAssertTrue(state.isOfflineWithSavedTasks)
-        XCTAssertFalse(state.canEditTasks)
+        XCTAssertTrue(state.isOffline)
 
         await api.setOffline(false)
         await state.refreshTasks(in: state.primaryPane)
 
         XCTAssertEqual(state.tasks.map(\.id), ["t1"])
-        XCTAssertTrue(state.canEditTasks)
-        XCTAssertFalse(state.isOfflineWithSavedTasks)
+        XCTAssertFalse(state.isOffline)
         let added = await state.addTask(title: "Buy milk")
         XCTAssertNotNil(added)
+        let mutations = await api.mutationCallCount
+        XCTAssertEqual(mutations, 1)
+        XCTAssertEqual(state.pendingEditCount, 0)
     }
 
-    func testTheAllPanesRefreshEndsReadOnlyToo() async {
+    func testTheAllPanesRefreshEndsOfflineToo() async {
         signIn()
         cacheStore.snapshot = savedSnapshot()
         await api.setOffline(true)
@@ -335,8 +318,8 @@ final class AppStateTaskCacheTests: XCTestCase {
         await api.setOffline(false)
         await state.refreshTasks()
 
-        XCTAssertTrue(state.canEditTasks)
-        XCTAssertFalse(state.isOfflineWithSavedTasks)
+        XCTAssertEqual(state.tasks.map(\.id), ["t1"])
+        XCTAssertFalse(state.isOffline)
     }
 
     /// The offline message goes once Google answers, whether through the
@@ -382,9 +365,9 @@ final class AppStateTaskCacheTests: XCTestCase {
         XCTAssertEqual(state.errorMessage, "Server error 500: Backend Error")
     }
 
-    /// Creating a list and moving a task within its list are blocked in
-    /// read-only mode at the state level too, not only by the view.
-    func testCreatingAListAndMovingATaskAreBlockedWhileReadOnly() async {
+    /// Creating a list and moving a task on the saved copy queue instead of
+    /// being refused; the list reaches Google once it answers.
+    func testCreatingAListAndMovingATaskQueueOnTheSavedCopy() async {
         signIn()
         cacheStore.snapshot = TaskCacheSnapshot(
             accountEmail: nil,
@@ -395,21 +378,22 @@ final class AppStateTaskCacheTests: XCTestCase {
         await api.setOffline(true)
         let state = makeState()
         await state.bootstrapSignedInState()
-        await api.setOffline(false)
 
         let created = await state.createTaskList(title: "Groceries")
-        await state.moveTask(makeTask("c2", "Second"), toParent: nil, after: nil)
         await state.moveTask(makeTask("c1", "First"), toParent: "c2", after: nil)
 
-        XCTAssertFalse(state.canCreateTaskList)
-        XCTAssertNil(created)
-        XCTAssertEqual(state.taskLists.map(\.id), ["list1", "list2"])
-        XCTAssertEqual(state.tasks.map(\.id), ["c1", "c2"])
-        XCTAssertNil(state.tasks.first?.parent)
+        XCTAssertNotNil(created)
+        XCTAssertEqual(state.taskLists.map(\.title), ["Inbox", "Work", "Groceries"])
+        XCTAssertGreaterThan(state.pendingEditCount, 0)
         let mutations = await api.mutationCallCount
         let listsCreated = await api.createTaskListCallCount
         XCTAssertEqual(mutations, 0)
         XCTAssertEqual(listsCreated, 0)
+
+        await api.setOffline(false)
+        await state.syncPendingEdits()
+        let listsCreatedAfterSync = await api.createTaskListCallCount
+        XCTAssertEqual(listsCreatedAfterSync, 1)
     }
 
     /// Renaming and deleting a list are refused while it is read-only,
@@ -490,23 +474,28 @@ final class AppStateTaskCacheTests: XCTestCase {
         XCTAssertEqual(relaunched.taskLists.map(\.title), ["Inbox", "Projects"])
     }
 
-    /// Creating a list comes back once Google answers a refresh, even
-    /// though the lists themselves are still the saved copy.
-    func testCreatingAListComesBackAfterARefreshSucceeds() async {
+    /// A list created offline has only a temporary id until Google creates
+    /// it, so it can't be renamed or deleted before then.
+    func testAListCreatedOfflineCannotBeRenamedOrDeletedUntilGoogleHasIt() async throws {
         signIn()
-        cacheStore.snapshot = savedSnapshot()
-        await api.setOffline(true)
         let state = makeState()
-        await state.bootstrapSignedInState()
-        XCTAssertFalse(state.canCreateTaskList)
+        await state.loadTaskLists()
+        await api.setOffline(true)
+
+        let maybeCreated = await state.createTaskList(title: "Groceries")
+        let created = try XCTUnwrap(maybeCreated)
+
+        XCTAssertFalse(state.canManageTaskList(created.id))
+        XCTAssertFalse(state.canDeleteTaskList(created.id))
+        let renamed = await state.renameTaskList(created.id, to: "Shopping")
+        XCTAssertFalse(renamed)
+        let mutations = await api.mutationCallCount
+        XCTAssertEqual(mutations, 0)
 
         await api.setOffline(false)
-        await state.refreshTasks(in: state.primaryPane)
-
-        XCTAssertNotNil(state.savedTasksDate)
-        XCTAssertTrue(state.canCreateTaskList)
-        let created = await state.createTaskList(title: "Groceries")
-        XCTAssertNotNil(created)
+        await state.syncPendingEdits()
+        let onGoogle = try XCTUnwrap(state.taskLists.first { $0.title == "Groceries" })
+        XCTAssertTrue(state.canManageTaskList(onGoogle.id))
     }
 
     /// (2) A refresh that fails slowly (a network that drops packets rather
@@ -721,8 +710,7 @@ final class AppStateTaskCacheTests: XCTestCase {
         await state.bootstrapSignedInState()
 
         // A save (the lists load) while list2's placeholder is shown: its
-        // tasks don't load. (Creating a list here, as this test once did, is
-        // blocked while the lists are the saved copy.)
+        // tasks don't load.
         await api.setOffline(false)
         await api.setTaskFetches(failing: true)
         await state.refreshForMenuPresentation()
