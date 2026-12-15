@@ -228,6 +228,22 @@ final class AppState {
     /// no other.
     private var shownOfflineMessage: String?
 
+    // MARK: Offline edit queue
+
+    /// Edits made while Google could not be reached, oldest first. Applied on
+    /// screen already; `syncPendingEdits()` sends them.
+    private(set) var pendingEdits = PendingEditQueue()
+    /// Queued edits the last replay did not apply, waiting for the user to
+    /// keep theirs or Google's (`resolveConflict(_:keepingMine:)`).
+    private(set) var pendingEditConflicts: [PendingEditConflict] = []
+    /// Progress of the replay in flight; nil while none runs.
+    private(set) var pendingEditSyncProgress: PendingEditSyncProgress?
+    /// Whether the app currently treats Google as unreachable: the network
+    /// path is unusable, or the last request failed with a network error.
+    var isOffline: Bool { false }
+
+    var pendingEditCount: Int { 0 }
+
     /// The pane the popover always shows. Every single-pane accessor and
     /// mutation on `AppState` (`selectedListId`, `tasks`, `addTask(title:)`,
     /// …) forwards here.
@@ -629,6 +645,10 @@ final class AppState {
     /// The clock for the saved task cache: its save time and the offline
     /// message's "today" check. Tests inject a fixed date.
     private let currentDate: @Sendable () -> Date
+    /// Keeps `pendingEdits` and `pendingEditConflicts` across launches.
+    private let pendingEditStore: any PendingEditStoring
+    /// Reports network path changes; nil means "always online".
+    private let networkMonitor: (any NetworkPathMonitoring)?
     /// Read by the app delegate's automatic-check loop to pace re-checks.
     let updateCheckInterval: TimeInterval = 24 * 60 * 60
 
@@ -679,6 +699,8 @@ final class AppState {
         taskCacheStore: any TaskCacheStoring = NoOpTaskCacheStore(),
         taskCacheSaveDelay: Duration = .seconds(1),
         currentDate: @escaping @Sendable () -> Date = { Date() },
+        pendingEditStore: any PendingEditStoring = NoOpPendingEditStore(),
+        networkMonitor: (any NetworkPathMonitoring)? = nil,
         menuBarCountRefreshInterval: Duration = .seconds(5 * 60),
         currentAppVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0",
         currentBuildCommit: String? = Bundle.main.infoDictionary?["GITCommitHash"] as? String
@@ -694,6 +716,8 @@ final class AppState {
         self.taskCacheStore = taskCacheStore
         self.taskCacheSaveDelay = taskCacheSaveDelay
         self.currentDate = currentDate
+        self.pendingEditStore = pendingEditStore
+        self.networkMonitor = networkMonitor
         self.menuBarCountRefreshInterval = menuBarCountRefreshInterval
         self.currentAppVersion = currentAppVersion
         let trimmedBuildCommit = currentBuildCommit?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2250,6 +2274,20 @@ final class AppState {
         let day = savedAt.formatted(date: .abbreviated, time: .omitted)
         return "Offline. Showing tasks saved \(day), \(time)."
     }
+
+    // MARK: - Offline edit replay
+
+    /// Sends the queued edits to Google in order, checking each against
+    /// Google's copy first. Returns when the queue is empty, the connection
+    /// drops again, or the session ends.
+    func syncPendingEdits() async {}
+
+    /// Awaits the replay in flight, if any (tests and the testing window).
+    func waitForPendingEditSync() async {}
+
+    /// Settles a conflict: `keepingMine` sends the queued edit without the
+    /// conflict check; otherwise it is discarded and Google's copy stays.
+    func resolveConflict(_ id: UUID, keepingMine: Bool) async {}
 
     // MARK: - Widget snapshot publishing
 
