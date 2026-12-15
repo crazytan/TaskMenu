@@ -2,10 +2,11 @@ import AppKit
 import XCTest
 @testable import TaskMenu
 
-/// What the list page offers while it shows saved tasks offline (#17
-/// review): no quick add, no completion circles, no editor, with the
-/// "Offline, changes are unavailable" hint; all back after a load succeeds.
-/// And the refresh button comes back after a refresh that fails slowly.
+/// What the list page offers while it shows saved tasks offline: with the
+/// offline edit queue, quick add, the completion circles, the editor and
+/// New List… stay usable and changes queue until Google is back; renaming
+/// and deleting a list wait for its tasks to be fetched. And the refresh
+/// button comes back after a refresh that fails slowly.
 @MainActor
 final class OfflineSavedTasksViewTests: XCTestCase {
     private var window: NSWindow?
@@ -65,53 +66,25 @@ final class OfflineSavedTasksViewTests: XCTestCase {
         }
     }
 
-    func testSavedTasksShownOfflineOfferNoChangesUntilALoadSucceeds() async {
+    func testSavedTasksShownOfflineStayEditable() async {
         let api = FlakyTasksAPI()
         await api.setOffline(true)
         let state = makeState(api: api)
         let list = makeList(state)
         await state.bootstrapSignedInState()
         await wait("the rows") { list.completionTogglesEnabled.count == 2 }
-        await wait("the offline hint") { list.quickAddPlaceholder == AppState.offlineEditingHint }
+        XCTAssertNotNil(state.savedTasksDate, "the saved copy is on screen")
 
-        XCTAssertFalse(list.isQuickAddEnabled)
-        XCTAssertEqual(list.quickAddPlaceholder, AppState.offlineEditingHint)
-        XCTAssertEqual(list.completionTogglesEnabled, [false, false])
-        XCTAssertFalse(list.canOpenTasks())
-
-        await api.setOffline(false)
-        await state.refreshForMenuPresentation()
-        await wait("editing to come back") { list.isQuickAddEnabled }
+        XCTAssertTrue(list.isQuickAddEnabled)
         XCTAssertEqual(list.quickAddPlaceholder, "Add a task to Inbox")
-        XCTAssertTrue(list.completionTogglesEnabled.allSatisfy { $0 })
-        XCTAssertTrue(list.canOpenTasks())
-    }
-
-    /// After reconnecting, pressing Refresh is enough: quick add, the
-    /// completion circles and the editor come back once the tasks load,
-    /// without reopening the popover.
-    func testRefreshAfterReconnectingEndsReadOnly() async {
-        let api = FlakyTasksAPI()
-        await api.setOffline(true)
-        let state = makeState(api: api)
-        let list = makeList(state)
-        await state.bootstrapSignedInState()
-        await wait("the offline hint") { list.quickAddPlaceholder == AppState.offlineEditingHint }
-        XCTAssertFalse(list.isQuickAddEnabled)
-
-        await api.setOffline(false)
-        list.pressRefreshButton()
-        await wait("quick add to come back") { list.isQuickAddEnabled }
-        await wait("the fetched rows") { state.tasks.map(\.id) == ["t1", "t2"] }
-
-        XCTAssertEqual(list.quickAddPlaceholder, "Add a task to Inbox")
-        await wait("the completion circles") { list.completionTogglesEnabled == [true, true] }
+        XCTAssertEqual(list.completionTogglesEnabled, [true, true])
         XCTAssertTrue(list.canOpenTasks())
     }
 
     /// The "…" menu's Rename and Delete are off while the pane's list is
-    /// read-only, and come back with the rest once Refresh loads it.
-    func testRenameAndDeleteListAreOffWhileReadOnly() async {
+    /// still the saved copy (they are never queued), and come back once
+    /// Refresh loads it.
+    func testRenameAndDeleteListAreOffWhileTheListIsTheSavedCopy() async {
         let lists = [
             TaskList(id: "list1", title: "Inbox", selfLink: nil, updated: nil),
             TaskList(id: "list2", title: "Work", selfLink: nil, updated: nil),
@@ -129,29 +102,25 @@ final class OfflineSavedTasksViewTests: XCTestCase {
 
         await api.setOffline(false)
         list.pressRefreshButton()
-        await wait("quick add to come back") { list.isQuickAddEnabled }
+        await wait("the list's tasks to load") { state.canManageTaskList("list2") }
+        await wait("Rename to come back") { self.menuItem(of: list, startingWith: "Rename List")?.isEnabled == true }
         XCTAssertEqual(menuItem(of: list, startingWith: "Rename List")?.isEnabled, true)
         XCTAssertEqual(menuItem(of: list, startingWith: "Delete List")?.isEnabled, true)
     }
 
-    /// The picker's New List… is off, saying why, while read-only, and
-    /// comes back once Refresh reaches Google, before the lists themselves
-    /// are fetched again.
-    func testNewListIsOffWhileReadOnlyAndBackAfterRefresh() async {
+    /// The picker's New List… stays on while the saved copy is shown
+    /// offline: a list created then is queued like any other change.
+    func testNewListStaysOnWhileOffline() async {
         let api = FlakyTasksAPI()
         await api.setOffline(true)
         let state = makeState(api: api)
         let list = makeList(state)
         await state.bootstrapSignedInState()
-        await wait("the offline hint") { list.newListMenuItem?.subtitle == AppState.offlineEditingHint }
+        await wait("the rows") { list.completionTogglesEnabled.count == 2 }
 
-        XCTAssertEqual(list.newListMenuItem?.isEnabled, false)
-
-        await api.setOffline(false)
-        list.pressRefreshButton()
-        await wait("New List… to come back") { list.newListMenuItem?.isEnabled == true }
+        XCTAssertNotNil(state.savedTasksDate)
+        XCTAssertEqual(list.newListMenuItem?.isEnabled, true)
         XCTAssertNil(list.newListMenuItem?.subtitle)
-        XCTAssertNotNil(state.savedTasksDate, "only the tasks were fetched")
     }
 
     private func menuItem(of list: TaskListAppKitViewController, startingWith prefix: String) -> NSMenuItem? {
