@@ -35,7 +35,11 @@ final class TaskListAppKitViewController: NSViewController {
     private var detailPageView: NSView?
     private var listLeadingConstraint: NSLayoutConstraint?
     private var detailLeadingConstraint: NSLayoutConstraint?
-    private var isTransitioningDetail = false
+    /// Internal (read-only) so tests can see a slide in progress.
+    private(set) var isTransitioningDetail = false
+    /// Whether to skip slide motion. Tests replace it; the app follows the
+    /// Reduce Motion accessibility setting.
+    var prefersReducedMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     private var hasPresentedCaptureDetail = false
 
     /// How far the list page parallax-slides behind an incoming detail page.
@@ -385,7 +389,7 @@ final class TaskListAppKitViewController: NSViewController {
     private var shouldAnimateDetailTransition: Bool {
         view.window != nil
             && containerView.bounds.width > 0
-            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            && !prefersReducedMotion()
     }
 
     private func configureContentView(_ contentView: TaskListContentView) {

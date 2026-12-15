@@ -801,7 +801,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
     }
 
-    @objc private func deleteTask() {
+    /// Internal so tests can delete without clicking Delete.
+    @objc func deleteTask() {
         let task = task
         Task { [appState, pane, onDismiss] in
             await appState.deleteTask(task, in: pane)
