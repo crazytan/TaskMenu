@@ -585,6 +585,40 @@ final class AppStateTests: XCTestCase {
 
     // MARK: - Reversed Sorts
 
+    /// Reverse order only flips roots: under every sort, subtasks (also while
+    /// searching) keep Google's sibling order under their parent. The children
+    /// are seeded so that any date sort, either way round, would reorder them.
+    func testSubtasksKeepGoogleOrderUnderEveryReversedSort() {
+        let state = makeState(authService: GoogleAuthService(keychain: keychain))
+        state.tasks = [
+            makeTask(id: "parent", title: "Parent", position: "00000000", dueInDays: 1, updatedHoursAgo: 1),
+            makeTask(id: "other", title: "Other", position: "00000001", dueInDays: 2, updatedHoursAgo: 2),
+            makeTask(id: "child-a", title: "Child", parent: "parent", position: "00000000", dueInDays: 5, updatedHoursAgo: 30),
+            makeTask(id: "child-b", title: "Child", parent: "parent", position: "00000001", dueInDays: -1, updatedHoursAgo: 3),
+            makeTask(id: "child-c", title: "Child", parent: "parent", position: "00000002", dueInDays: 2, updatedHoursAgo: 10),
+        ]
+        state.isTaskSortReversed = true
+
+        for order in TaskSortOrder.allCases {
+            state.taskSortOrder = order
+            XCTAssertEqual(
+                state.subtasks(of: "parent").map(\.id),
+                ["child-a", "child-b", "child-c"],
+                "subtasks keep Google order under reversed \(order)"
+            )
+            state.searchText = "Child"
+            XCTAssertEqual(
+                state.searchFilteredSubtasks(of: "parent").map(\.id),
+                ["child-a", "child-b", "child-c"],
+                "search results keep Google order for subtasks under reversed \(order)"
+            )
+            state.searchText = ""
+        }
+        // The roots, by contrast, did flip.
+        state.taskSortOrder = .myOrder
+        XCTAssertEqual(state.rootTasks.map(\.id), ["other", "parent"])
+    }
+
     func testReversedMyOrderRunsBottomToTop() {
         let tasks = [
             makeTask(id: "second", position: "00000001"),
