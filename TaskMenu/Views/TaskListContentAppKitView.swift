@@ -61,9 +61,12 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// when it is off.
     private var notesPreviewMaxLines = 1
     /// Identifies the list/search/sort context of the last render; a context
-    /// switch (different list, search keystroke, sort change) re-renders
-    /// without row animations.
+    /// switch (different list, search keystroke, sort or reverse change)
+    /// re-renders without row animations.
     private var lastRenderContextKey = ""
+    /// Whether the last `render` took the keyed animated-diff path rather than
+    /// a plain reload. Read by tests; rendering never consults it.
+    private(set) var lastRenderWasAnimated = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -112,13 +115,21 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         notesPreviewMaxLines = appState.notesPreviewEnabled ? 1 : 0
 
         // The preview line count is in the key so turning previews on or off
-        // reloads every row (and its height) instead of diffing.
-        let contextKey = "\(pane.selectedListId ?? "")|\(pane.searchText)|\(pane.sortOrder.rawValue)|\(notesPreviewMaxLines)"
+        // reloads every row (and its height) instead of diffing; so is the
+        // reverse flag, which reorders every root like a sort change does.
+        let contextKey = [
+            pane.selectedListId ?? "",
+            pane.searchText,
+            pane.sortOrder.rawValue,
+            String(pane.isSortReversed),
+            String(notesPreviewMaxLines)
+        ].joined(separator: "|")
         let animated = hasRenderedOnce
             && contextKey == lastRenderContextKey
             && window != nil
             && !emptyStateWillChangeVisibility(appState: appState, pane: pane)
         lastRenderContextKey = contextKey
+        lastRenderWasAnimated = animated
 
         if animated {
             applyAnimatedRender(

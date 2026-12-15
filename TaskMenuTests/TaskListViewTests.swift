@@ -822,6 +822,36 @@ final class TaskListViewTests: XCTestCase {
         XCTAssertNil(content.outlineView(outline, pasteboardWriterForItem: item))
     }
 
+    /// Reversing reorders every root at once, so it takes the plain-reload
+    /// path like a sort change instead of animating a diff.
+    @MainActor
+    func testTogglingReverseOrderTakesThePlainReloadPath() throws {
+        let state = makeIsolatedAppState()
+        state.tasks = [
+            makeTask(id: "first", title: "First", position: "0001"),
+            makeTask(id: "second", title: "Second", position: "0002")
+        ]
+        let content = makeHostedContentView()
+        let render = {
+            content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+        }
+
+        render()
+        render()
+        XCTAssertTrue(content.lastRenderWasAnimated, "an unchanged context re-renders through the animated diff")
+
+        state.isTaskSortReversed = true
+        render()
+        XCTAssertFalse(content.lastRenderWasAnimated, "turning Reverse order on reloads instead of animating")
+        let outline = try XCTUnwrap(findOutlineView(in: content))
+        XCTAssertEqual(rowTitles(in: outline), ["Second", "First"])
+
+        state.isTaskSortReversed = false
+        render()
+        XCTAssertFalse(content.lastRenderWasAnimated, "turning Reverse order off reloads too")
+        XCTAssertEqual(rowTitles(in: outline), ["First", "Second"])
+    }
+
     @MainActor
     func testDueDateSortReordersVisibleRows() throws {
         let state = makeIsolatedAppState()
