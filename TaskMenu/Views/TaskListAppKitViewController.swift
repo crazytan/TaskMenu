@@ -349,6 +349,11 @@ final class TaskListAppKitViewController: NSViewController {
                 await appState.moveTask(task, toParent: newParentID, after: previousTaskID, in: pane)
             }
         }
+        contentView.onMoveTaskCommand = { [appState, pane] task, command in
+            Task {
+                await appState.moveTask(task, by: command, in: pane)
+            }
+        }
         contentView.onBeginAddSubtask = { [weak self] task in
             self?.openAddSubtaskField(for: task)
         }

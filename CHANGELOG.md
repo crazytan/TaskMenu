@@ -12,8 +12,10 @@
 - Task rows show a one-line preview of the task's notes under the title, with a Settings switch to turn it off.
 - Sort by last modified, newest change first.
 - Reverse order option in the Sort menu, for every sort and per side-by-side pane; the widget's sort settings gain both.
+- Move tasks without dragging: right-click an open task in My order for Move Up, Move Down, Move to Top, Move to Bottom, and Make Subtask (or Move Out of Parent on a subtask), or press ⌥⌘↑/⌥⌘↓, ⇧⌥⌘↑/⇧⌥⌘↓, ⌘] and ⌘[ on the selected row. The row moves at once and stays selected; a burst of presses syncs to Google once, after a short pause.
 
 ### Changed
+- Reordering (drag-and-drop and the new Move commands) also works when My order is reversed; up and down always follow the screen.
 - The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
 
 ### Fixed
