@@ -74,6 +74,12 @@ final class TaskTitleField: NSTextField {
         }
         super.textDidChange(notification)
         invalidateIntrinsicContentSize()
+        // Typing keeps the caret in view past the cap on its own; text
+        // inserted another way (dictation, accessibility) does not.
+        DispatchQueue.main.async { [weak self] in
+            guard let editor = self?.currentEditor() as? NSTextView else { return }
+            editor.scrollRangeToVisible(editor.selectedRange())
+        }
     }
 
     override var stringValue: String {
