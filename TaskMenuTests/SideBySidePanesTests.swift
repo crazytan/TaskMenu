@@ -537,7 +537,7 @@ final class SideBySidePanesTests: XCTestCase {
             state.rootTasks(in: state.primaryPane).map(\.id).reversed()
         )
         XCTAssertTrue(state.canReorderTasks(in: state.primaryPane))
-        XCTAssertFalse(state.canReorderTasks(in: state.secondaryPane))
+        XCTAssertTrue(state.canReorderTasks(in: state.secondaryPane), "reversed My order still reorders")
 
         let relaunched = makeState()
         XCTAssertFalse(relaunched.primaryPane.isSortReversed)

@@ -448,7 +448,11 @@ final class TaskListViewTests: XCTestCase {
             (content.contextMenu(forRow: row)?.items ?? []).map(\.title)
         }
         XCTAssertEqual(titles(0), ["Add Subtask", "", "Delete"], "top-level open task")
-        XCTAssertEqual(titles(1), ["Delete"], "subtask row")
+        XCTAssertEqual(
+            titles(1),
+            ["Move Up", "Move Down", "Move to Top", "Move to Bottom", "Move Out of Parent", "", "Delete"],
+            "subtask row"
+        )
         // Row 2 is the completed-section header; row 3 is the completed task.
         XCTAssertNil(content.contextMenu(forRow: 2))
         XCTAssertEqual(titles(3), ["Delete"], "completed task row")
@@ -478,7 +482,11 @@ final class TaskListViewTests: XCTestCase {
             (content.contextMenu(forRow: row)?.items ?? []).map(\.title)
         }
         XCTAssertEqual(titles(0), ["Add Subtask", "Move to", "", "Delete"], "top-level open task")
-        XCTAssertEqual(titles(1), ["Delete"], "subtask row")
+        XCTAssertEqual(
+            titles(1),
+            ["Move Up", "Move Down", "Move to Top", "Move to Bottom", "Move Out of Parent", "", "Delete"],
+            "subtask row"
+        )
         XCTAssertEqual(titles(3), ["Move to", "", "Delete"], "completed top-level task")
 
         let moveItem = try XCTUnwrap(content.contextMenu(forRow: 0)?.items.first { $0.title == "Move to" })
@@ -803,7 +811,7 @@ final class TaskListViewTests: XCTestCase {
     }
 
     @MainActor
-    func testDragIsDisabledWhileSortIsReversed() throws {
+    func testDragStaysEnabledWhileMyOrderIsReversed() throws {
         let state = makeIsolatedAppState()
         state.tasks = [
             makeTask(id: "first", title: "First", position: "0001"),
@@ -819,7 +827,140 @@ final class TaskListViewTests: XCTestCase {
         let outline = try XCTUnwrap(findOutlineView(in: content))
         XCTAssertEqual(rowTitles(in: outline), ["Second", "First"])
         let item = try XCTUnwrap(outline.item(atRow: 0))
-        XCTAssertNil(content.outlineView(outline, pasteboardWriterForItem: item))
+        XCTAssertNotNil(content.outlineView(outline, pasteboardWriterForItem: item))
+    }
+
+    // MARK: - Move commands
+
+    /// Google order: a, b (with subtask b1), c.
+    @MainActor
+    private func makeMoveCommandState() -> AppState {
+        let state = makeIsolatedAppState()
+        state.tasks = [
+            makeTask(id: "a", title: "A", position: "0001"),
+            makeTask(id: "b", title: "B", position: "0002"),
+            makeTask(id: "b1", title: "B1", parent: "b", position: "0001"),
+            makeTask(id: "c", title: "C", position: "0003")
+        ]
+        return state
+    }
+
+    @MainActor
+    func testMoveItemsInTheContextMenuDimWhatCannotApply() throws {
+        let state = makeMoveCommandState()
+        let content = TaskListContentView()
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+        // Rows: A, B, B1, C.
+        let menu = try XCTUnwrap(content.contextMenu(forRow: 0))
+        XCTAssertEqual(
+            menu.items.map(\.title),
+            ["Add Subtask", "", "Move Up", "Move Down", "Move to Top", "Move to Bottom", "Make Subtask", "", "Delete"]
+        )
+        let enabled = { (menu: NSMenu, title: String) in menu.items.first { $0.title == title }?.isEnabled }
+        XCTAssertEqual(enabled(menu, "Move Up"), false)
+        XCTAssertEqual(enabled(menu, "Move to Top"), false)
+        XCTAssertEqual(enabled(menu, "Move Down"), true)
+        XCTAssertEqual(enabled(menu, "Make Subtask"), false, "nothing above")
+
+        let bMenu = try XCTUnwrap(content.contextMenu(forRow: 1))
+        XCTAssertEqual(enabled(bMenu, "Make Subtask"), false, "B has a subtask")
+        let cMenu = try XCTUnwrap(content.contextMenu(forRow: 3))
+        XCTAssertEqual(enabled(cMenu, "Make Subtask"), true)
+        XCTAssertEqual(enabled(cMenu, "Move Down"), false)
+
+        let down = try XCTUnwrap(menu.items.first { $0.title == "Move Down" })
+        XCTAssertEqual(down.keyEquivalent, String(UnicodeScalar(NSDownArrowFunctionKey)!))
+        XCTAssertEqual(down.keyEquivalentModifierMask, [.option, .command])
+        let top = try XCTUnwrap(menu.items.first { $0.title == "Move to Top" })
+        XCTAssertEqual(top.keyEquivalentModifierMask, [.shift, .option, .command])
+        let nest = try XCTUnwrap(cMenu.items.first { $0.title == "Make Subtask" })
+        XCTAssertEqual(nest.keyEquivalent, "]")
+        XCTAssertEqual(nest.keyEquivalentModifierMask, [.command])
+
+        var moves: [(String, TaskMoveCommand)] = []
+        content.onMoveTaskCommand = { task, command in moves.append((task.id, command)) }
+        _ = down.target?.perform(down.action, with: down)
+        XCTAssertEqual(moves.map(\.0), ["a"])
+        XCTAssertEqual(moves.map(\.1), [.down])
+    }
+
+    @MainActor
+    func testMoveItemsAreHiddenUnderOtherSortsAndWhileSearching() throws {
+        let state = makeMoveCommandState()
+        let content = TaskListContentView()
+        let titles = { (content.contextMenu(forRow: 0)?.items ?? []).map(\.title) }
+
+        state.taskSortOrder = .dueDate
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+        XCTAssertFalse(titles().contains("Move Down"))
+
+        state.taskSortOrder = .myOrder
+        state.searchText = "A"
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+        XCTAssertFalse(titles().contains("Move Down"))
+
+        state.searchText = ""
+        state.isTaskSortReversed = true
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+        // Reversed rows: C, B, B1, A; C is on top, so it can only go down.
+        let menu = try XCTUnwrap(content.contextMenu(forRow: 0))
+        XCTAssertEqual(menu.items.first { $0.title == "Move Up" }?.isEnabled, false)
+        XCTAssertEqual(menu.items.first { $0.title == "Move Down" }?.isEnabled, true)
+    }
+
+    @MainActor
+    func testMoveShortcutOnTheSelectedRowRoutesTheCommand() throws {
+        let state = makeMoveCommandState()
+        let content = makeHostedContentView()
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+        let outline = try XCTUnwrap(findOutlineView(in: content) as? TaskListOutlineView)
+        var moves: [(String, TaskMoveCommand)] = []
+        content.onMoveTaskCommand = { task, command in moves.append((task.id, command)) }
+
+        let press = { (keyCode: UInt16, characters: String, flags: NSEvent.ModifierFlags) in
+            let event = try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                windowNumber: outline.window?.windowNumber ?? 0, context: nil,
+                characters: characters, charactersIgnoringModifiers: characters,
+                isARepeat: false, keyCode: keyCode
+            ))
+            outline.keyDown(with: event)
+        }
+
+        outline.selectRowIndexes(IndexSet(integer: 3), byExtendingSelection: false)
+        try press(126, String(UnicodeScalar(NSUpArrowFunctionKey)!), [.option, .command])
+        try press(30, "]", [.command])
+        try press(125, String(UnicodeScalar(NSDownArrowFunctionKey)!), [.option, .command])
+        XCTAssertEqual(moves.map(\.0), ["c", "c"], "C is last, so Move Down does not apply")
+        XCTAssertEqual(moves.map(\.1), [.up, .makeSubtask])
+
+        outline.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
+        try press(33, "[", [.command])
+        XCTAssertEqual(moves.last?.0, "b1")
+        XCTAssertEqual(moves.last?.1, .moveOutOfParent)
+    }
+
+    /// The moved row stays selected after the list re-renders in its new order.
+    @MainActor
+    func testMovedRowStaysSelectedAfterTheReorder() throws {
+        let state = makeMoveCommandState()
+        let content = makeHostedContentView()
+        let render = { content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: []) }
+        render()
+        let outline = try XCTUnwrap(findOutlineView(in: content))
+        content.onMoveTaskCommand = { task, command in
+            let target = taskMoveDestination(for: command, taskID: task.id, in: state.tasks, rootsReversed: false)!
+            state.tasks = tasksReorderedAfterMove(
+                state.tasks, movedTaskID: task.id, newParentID: target.parentID, previousTaskID: target.previousTaskID
+            )!
+        }
+
+        outline.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        XCTAssertTrue(content.performMoveCommand(.down))
+        render()
+
+        XCTAssertEqual(rowTitles(in: outline), ["B", "B1", "A", "C"])
+        XCTAssertEqual(outline.selectedRow, 2)
     }
 
     /// Reversing reorders every root at once, so it takes the plain-reload
