@@ -14,7 +14,7 @@ private enum TaskDetailViewMetrics {
 }
 
 @MainActor
-final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate {
+final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate, NSTextFieldDelegate {
     private let appState: AppState
     /// The pane this editor was pushed from; every read and mutation goes
     /// through it, so the second pane's editor never touches the first's list.
@@ -25,7 +25,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
     private let rootStack = NSStackView()
     /// Internal so tests can type into it before a save or move.
-    let titleField = NSTextField()
+    let titleField = TaskTitleField()
     private let notesTextView = NSTextView()
     private let notesPlaceholderLabel = TaskMenuAppKit.label(
         "Notes",
@@ -765,6 +765,10 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             dueDateState.selection = dueDatePicker.dateValue
         }
         return dueDateState.applying(to: task)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        false
     }
 
     @objc private func saveTask() {
