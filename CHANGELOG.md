@@ -14,6 +14,7 @@
 - Reverse order option in the Sort menu, for every sort and per side-by-side pane; the widget's sort settings gain both.
 
 ### Changed
+- A long task title wraps onto up to three lines in the task editor instead of scrolling sideways. Return in the title saves and closes the editor, and a pasted line break becomes a space.
 - The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
 
 ### Fixed

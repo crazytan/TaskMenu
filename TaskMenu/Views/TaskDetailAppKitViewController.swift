@@ -207,6 +207,10 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         titleField.font = .systemFont(ofSize: 13, weight: .medium)
         titleField.bezelStyle = .roundedBezel
         titleField.translatesAutoresizingMaskIntoConstraints = false
+        titleField.delegate = self
+        // Grows with the title, so it keeps its own height over the stack's.
+        titleField.setContentHuggingPriority(.required, for: .vertical)
+        titleField.setContentCompressionResistancePriority(.required, for: .vertical)
         titleField.widthAnchor.constraint(equalToConstant: TaskDetailViewMetrics.contentWidth).isActive = true
     }
 
@@ -767,8 +771,21 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         return dueDateState.applying(to: task)
     }
 
+    /// The title stays one paragraph (#33): Return is Done, and the
+    /// line-break commands that would put a newline in it do nothing.
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        false
+        guard control === titleField else { return false }
+        switch commandSelector {
+        case #selector(NSResponder.insertNewline(_:)):
+            saveTask()
+            return true
+        case #selector(NSResponder.insertLineBreak(_:)),
+             #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)),
+             #selector(NSResponder.insertParagraphSeparator(_:)):
+            return true
+        default:
+            return false
+        }
     }
 
     @objc private func saveTask() {
