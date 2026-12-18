@@ -183,11 +183,26 @@ final class AppState {
     /// `refreshForMenuPresentation()` still load from Google.
     private(set) var savedTasksDate: Date?
 
-    /// Whether tasks can be changed: not while the lists and tasks on screen
-    /// are the saved copy (`savedTasksDate` set), since every change would
-    /// fail offline and nothing yet queues it. Comes back when
-    /// `loadTaskLists()` succeeds.
-    var canEditTasks: Bool { savedTasksDate == nil }
+    /// Restored lists whose tasks have not been fetched from Google since the
+    /// launch restored them. Their tasks may be days old, so they stay
+    /// read-only until a fetch of that list's own tasks succeeds, even after
+    /// `loadTaskLists()` has fetched the lists themselves: a change sent from
+    /// the saved copy (a toggle PATCHes the whole task) would overwrite newer
+    /// edits made elsewhere.
+    private(set) var savedOnlyListIDs: Set<String> = []
+
+    /// Whether tasks in the primary pane's list can be changed; see
+    /// `canEditTasks(in:)`.
+    var canEditTasks: Bool { canEditTasks(in: primaryPane) }
+
+    /// Whether tasks in `pane`'s list can be changed: not while it shows the
+    /// saved copy of that list (`savedOnlyListIDs`), since every change would
+    /// fail offline or overwrite newer data, and nothing yet queues it.
+    /// Comes back once that list's tasks are fetched.
+    func canEditTasks(in pane: TaskListPane) -> Bool {
+        guard let listId = pane.selectedListId else { return savedTasksDate == nil }
+        return !savedOnlyListIDs.contains(listId)
+    }
     /// Set when a request failed for want of a connection while the saved
     /// copy is shown, so the quick-add field can say why it's disabled.
     private(set) var isOfflineWithSavedTasks = false
@@ -315,7 +330,7 @@ final class AppState {
     /// Whether `pane` currently shows Google's own order, top to bottom, so
     /// its rows can be dragged into new positions.
     func canReorderTasks(in pane: TaskListPane) -> Bool {
-        canEditTasks && pane.sortOrder == .myOrder && !pane.isSortReversed
+        canEditTasks(in: pane) && pane.sortOrder == .myOrder && !pane.isSortReversed
     }
 
     private static func sortOrderKey(for paneID: TaskListPaneID) -> String {
@@ -823,6 +838,7 @@ final class AppState {
         partiallyCachedListIDs = []
         taskStateGeneration += 1
         savedTasksDate = nil
+        savedOnlyListIDs = []
         isOfflineWithSavedTasks = false
         taskSavedAtByListID = [:]
         // A pending save would write the signed-out account's tasks back.
@@ -865,7 +881,10 @@ final class AppState {
             // so stale lists cannot repopulate signed-out state.
             guard isSignedIn else { return }
             taskLists = lists
+            // The lists are fresh; each restored list's tasks stay read-only
+            // (`savedOnlyListIDs`) until they are fetched too.
             savedTasksDate = nil
+            savedOnlyListIDs.formIntersection(lists.map(\.id))
             isOfflineWithSavedTasks = false
             reconcilePaneSelections()
             publishCatalogToWidget()
@@ -1320,7 +1339,7 @@ final class AppState {
     @discardableResult
     func addTask(title: String, in pane: TaskListPane? = nil) async -> TaskItem? {
         let pane = pane ?? primaryPane
-        guard canEditTasks else { return nil }
+        guard canEditTasks(in: pane) else { return nil }
         guard let listId = pane.selectedListId else { return nil }
         do {
             let task = try await api.createTask(listId: listId, title: title)
@@ -1349,7 +1368,7 @@ final class AppState {
     @discardableResult
     func addSubtask(title: String, parentId: String, in pane: TaskListPane? = nil) async -> TaskItem? {
         let pane = pane ?? primaryPane
-        guard canEditTasks else { return nil }
+        guard canEditTasks(in: pane) else { return nil }
         guard let listId = pane.selectedListId else { return nil }
         do {
             let task = try await api.createTask(listId: listId, title: title, parentId: parentId)
@@ -1372,7 +1391,7 @@ final class AppState {
 
     func toggleTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
         let pane = pane ?? primaryPane
-        guard canEditTasks else { return }
+        guard canEditTasks(in: pane) else { return }
         guard let listId = pane.selectedListId else { return }
         // Toggle from the live value so a rapid second click on a stale row
         // snapshot reverses the first toggle instead of repeating it.
@@ -1448,7 +1467,7 @@ final class AppState {
 
     func updateTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
         let pane = pane ?? primaryPane
-        guard canEditTasks else { return }
+        guard canEditTasks(in: pane) else { return }
         guard let listId = pane.selectedListId else { return }
         do {
             let result = try await api.updateTask(listId: listId, taskId: task.id, task: task)
@@ -1467,7 +1486,7 @@ final class AppState {
 
     func deleteTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
         let pane = pane ?? primaryPane
-        guard canEditTasks else { return }
+        guard canEditTasks(in: pane) else { return }
         guard let listId = pane.selectedListId else { return }
         do {
             try await api.deleteTask(listId: listId, taskId: task.id)
@@ -1573,7 +1592,7 @@ final class AppState {
     /// never moved on their own, since that would leave their parent behind.
     func moveTask(_ task: TaskItem, toList destinationListID: String, from pane: TaskListPane? = nil) async {
         let pane = pane ?? primaryPane
-        guard canEditTasks else { return }
+        guard canEditTasks(in: pane) else { return }
         let tasks = pane.tasks
         guard let sourceListID = pane.selectedListId,
               destinationListID != sourceListID,
@@ -1695,12 +1714,15 @@ final class AppState {
                 signOut()
                 errorMessage = GoogleAuthError.missingTasksPermission.localizedDescription
             case .networkError(let underlying):
-                if let savedTasksDate {
+                // Saved tasks are on screen while the lists are the saved
+                // copy, or the lists were fetched but this list's tasks not.
+                let showsSavedTasks = savedTasksDate != nil || !canEditTasks(in: primaryPane)
+                // The time of the list on screen: a list not fetched
+                // since an earlier launch is older than the rest.
+                let shownListSavedAt = primaryPane.selectedListId.flatMap { taskSavedAtByListID[$0] }
+                if showsSavedTasks, let savedAt = shownListSavedAt ?? savedTasksDate {
                     isOfflineWithSavedTasks = true
-                    // The time of the list on screen: a list not fetched
-                    // since an earlier launch is older than the rest.
-                    let shownListSavedAt = primaryPane.selectedListId.flatMap { taskSavedAtByListID[$0] }
-                    errorMessage = Self.offlineMessage(savedAt: shownListSavedAt ?? savedTasksDate, now: currentDate())
+                    errorMessage = Self.offlineMessage(savedAt: savedAt, now: currentDate())
                 } else {
                     errorMessage = "Network error: \(underlying.localizedDescription)"
                 }
@@ -1863,6 +1885,8 @@ final class AppState {
         taskCacheByListID[listId] = fetchedTasks
         taskSavedAtByListID[listId] = currentDate()
         partiallyCachedListIDs.remove(listId)
+        // Fresh from Google: no longer only the saved copy.
+        savedOnlyListIDs.remove(listId)
         publishListToWidget(listId, tasks: fetchedTasks, requestStartedAt: requestStartedAt)
         scheduleTaskCacheSave()
     }
@@ -1893,6 +1917,7 @@ final class AppState {
         taskCacheByListID = snapshot.tasksByListID.filter { knownListIDs.contains($0.key) }
         taskSavedAtByListID = Dictionary(uniqueKeysWithValues: taskCacheByListID.keys.map { ($0, snapshot.savedAt(forList: $0)) })
         savedTasksDate = snapshot.savedAt
+        savedOnlyListIDs = knownListIDs
         reconcilePaneSelections()
         for pane in visiblePanes {
             if let listId = pane.selectedListId {

@@ -188,6 +188,113 @@ final class AppStateTaskCacheTests: XCTestCase {
         XCTAssertTrue(state.canEditTasks)
     }
 
+    /// Fetching the lists is not enough: until a list's own tasks are
+    /// fetched they are the saved copy, so they stay read-only and nothing is
+    /// sent (a toggle would PATCH the saved title, notes and due date over
+    /// newer edits).
+    func testListsLoadingKeepsSavedTasksReadOnlyWhenTheirFetchFails() async {
+        signIn()
+        cacheStore.snapshot = savedSnapshot(savedAt: now.addingTimeInterval(-25 * 60))
+        await api.setTaskFetches(failing: true)
+        let state = makeState()
+
+        await state.bootstrapSignedInState()
+
+        XCTAssertNil(state.savedTasksDate, "the lists themselves were fetched")
+        XCTAssertEqual(state.tasks.map(\.id), ["c1"], "still the saved copy")
+        XCTAssertFalse(state.canEditTasks)
+        XCTAssertFalse(state.canReorderTasks)
+        XCTAssertEqual(state.errorMessage?.hasPrefix("Offline. Showing tasks saved at"), true)
+        if let saved = state.tasks.first {
+            await state.toggleTask(saved)
+            await state.updateTask(saved)
+            await state.deleteTask(saved)
+        }
+        let added = await state.addTask(title: "Buy milk")
+        XCTAssertNil(added)
+        let mutations = await api.mutationCallCount
+        XCTAssertEqual(mutations, 0, "nothing is sent from the saved copy")
+        XCTAssertEqual(state.tasks.first?.isCompleted, false)
+
+        await api.setTaskFetches(failing: false)
+        await state.refreshTasks()
+
+        XCTAssertEqual(state.tasks.map(\.id), ["t1"])
+        XCTAssertTrue(state.canEditTasks)
+    }
+
+    /// While the fetch of a restored list's tasks is still running, the
+    /// list stays read-only; a toggle neither sends anything nor discards
+    /// the fetch.
+    func testSavedTasksStayReadOnlyWhileTheirFetchIsInFlight() async {
+        signIn()
+        cacheStore.snapshot = savedSnapshot()
+        await api.setTaskFetches(delay: .milliseconds(300))
+        let state = makeState()
+
+        let bootstrap = Task { await state.bootstrapSignedInState() }
+        await waitUntil { state.savedTasksDate == nil && state.primaryPane.isLoading }
+
+        XCTAssertFalse(state.canEditTasks)
+        if let saved = state.tasks.first { await state.toggleTask(saved) }
+        let mutations = await api.mutationCallCount
+        XCTAssertEqual(mutations, 0)
+
+        await bootstrap.value
+        XCTAssertEqual(state.tasks.map(\.id), ["t1"], "the fetch was applied")
+        XCTAssertTrue(state.canEditTasks)
+    }
+
+    /// Each restored list unlocks on its own fetch: after reconnecting on one
+    /// list, switching to another restored list whose fetch fails keeps that
+    /// one read-only.
+    func testAnotherRestoredListStaysReadOnlyUntilItsOwnTasksAreFetched() async {
+        signIn()
+        cacheStore.snapshot = TaskCacheSnapshot(
+            accountEmail: nil,
+            savedAt: now.addingTimeInterval(-3_600),
+            taskLists: [makeList("list1", "Inbox"), makeList("list2", "Work")],
+            tasksByListID: ["list1": [makeTask("c1", "Saved task")], "list2": [makeTask("c2", "Old work")]]
+        )
+        let state = makeState()
+        await state.bootstrapSignedInState()
+        XCTAssertTrue(state.canEditTasks, "list1 was fetched")
+
+        await api.setTaskFetches(failing: true)
+        await state.selectList("list2")
+
+        XCTAssertEqual(state.tasks.map(\.id), ["c2"])
+        XCTAssertFalse(state.canEditTasks)
+        if let saved = state.tasks.first { await state.toggleTask(saved) }
+        let mutations = await api.mutationCallCount
+        XCTAssertEqual(mutations, 0)
+
+        await api.setTaskFetches(failing: false)
+        await state.refreshTasks()
+        XCTAssertEqual(state.tasks.map(\.id), ["w1"])
+        XCTAssertTrue(state.canEditTasks)
+    }
+
+    /// In side-by-side mode each pane follows its own list.
+    func testEachPaneIsReadOnlyByItsOwnList() async {
+        signIn()
+        cacheStore.snapshot = TaskCacheSnapshot(
+            accountEmail: nil,
+            savedAt: now.addingTimeInterval(-3_600),
+            taskLists: [makeList("list1", "Inbox"), makeList("list2", "Work")],
+            tasksByListID: ["list1": [makeTask("c1", "Saved task")], "list2": [makeTask("c2", "Old work")]]
+        )
+        let state = makeState()
+        await state.bootstrapSignedInState()
+        await api.setTaskFetches(failing: true)
+        state.sideBySideListsEnabled = true
+        await state.selectList("list2", in: state.secondaryPane)
+
+        XCTAssertTrue(state.canEditTasks(in: state.primaryPane))
+        XCTAssertFalse(state.canEditTasks(in: state.secondaryPane))
+        XCTAssertFalse(state.canReorderTasks(in: state.secondaryPane))
+    }
+
     /// (2) A refresh that fails slowly (a network that drops packets rather
     /// than refusing them) still ends the loading state and says offline.
     func testASlowFailingRefreshEndsLoadingAndSaysOffline() async {
@@ -461,6 +568,10 @@ private actor SwitchableTasksAPI: TasksAPIProtocol {
     private var tasksByListID: [String: [TaskItem]]
     private var isOffline = false
     private var failureDelay: Duration?
+    /// Fails only task fetches, so the lists load but no list's tasks do.
+    private var failsTaskFetches = false
+    /// Holds every task fetch this long before it answers.
+    private var taskFetchDelay: Duration?
     private(set) var listTaskListsCallCount = 0
     /// Creates, updates, deletes and moves asked for, offline or not.
     private(set) var mutationCallCount = 0
@@ -475,6 +586,11 @@ private actor SwitchableTasksAPI: TasksAPIProtocol {
     func setOffline(_ offline: Bool, failureDelay: Duration? = nil) {
         isOffline = offline
         self.failureDelay = failureDelay
+    }
+
+    func setTaskFetches(failing: Bool = false, delay: Duration? = nil) {
+        failsTaskFetches = failing
+        taskFetchDelay = delay
     }
 
     private func failIfOffline() async throws {
@@ -516,7 +632,11 @@ private actor SwitchableTasksAPI: TasksAPIProtocol {
     }
 
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
+        if let taskFetchDelay { try? await Task.sleep(for: taskFetchDelay) }
         try await failIfOffline()
+        if failsTaskFetches {
+            throw APIError.networkError(URLError(.notConnectedToInternet))
+        }
         return tasksByListID[listId] ?? []
     }
 

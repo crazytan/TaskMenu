@@ -121,7 +121,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     ) {
         let pane = pane ?? appState.primaryPane
         isSearching = pane.isSearching
-        isReadOnly = !appState.canEditTasks
+        isReadOnly = !appState.canEditTasks(in: pane)
         canReorder = appState.canReorderTasks(in: pane)
         // Collapse state is ignored while searching so matching subtasks stay visible.
         let newCollapsedTaskIDs = isSearching ? [] : pane.collapsedTaskIDs
