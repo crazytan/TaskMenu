@@ -87,6 +87,28 @@ final class OfflineSavedTasksViewTests: XCTestCase {
         XCTAssertTrue(list.canOpenTasks())
     }
 
+    /// After reconnecting, pressing Refresh is enough: quick add, the
+    /// completion circles and the editor come back once the tasks load,
+    /// without reopening the popover.
+    func testRefreshAfterReconnectingEndsReadOnly() async {
+        let api = FlakyTasksAPI()
+        await api.setOffline(true)
+        let state = makeState(api: api)
+        let list = makeList(state)
+        await state.bootstrapSignedInState()
+        await wait("the offline hint") { list.quickAddPlaceholder == AppState.offlineEditingHint }
+        XCTAssertFalse(list.isQuickAddEnabled)
+
+        await api.setOffline(false)
+        list.pressRefreshButton()
+        await wait("quick add to come back") { list.isQuickAddEnabled }
+        await wait("the fetched rows") { state.tasks.map(\.id) == ["t1", "t2"] }
+
+        XCTAssertEqual(list.quickAddPlaceholder, "Add a task to Inbox")
+        await wait("the completion circles") { list.completionTogglesEnabled == [true, true] }
+        XCTAssertTrue(list.canOpenTasks())
+    }
+
     func testTheRefreshButtonComesBackAfterASlowFailure() async {
         let api = FlakyTasksAPI()
         await api.setOffline(true, failureDelay: .milliseconds(200))

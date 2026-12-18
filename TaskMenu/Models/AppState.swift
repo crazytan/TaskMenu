@@ -885,7 +885,7 @@ final class AppState {
             // (`savedOnlyListIDs`) until they are fetched too.
             savedTasksDate = nil
             savedOnlyListIDs.formIntersection(lists.map(\.id))
-            isOfflineWithSavedTasks = false
+            noteGoogleAnswered()
             reconcilePaneSelections()
             publishCatalogToWidget()
             scheduleTaskCacheSave()
@@ -1887,8 +1887,16 @@ final class AppState {
         partiallyCachedListIDs.remove(listId)
         // Fresh from Google: no longer only the saved copy.
         savedOnlyListIDs.remove(listId)
+        noteGoogleAnswered()
         publishListToWidget(listId, tasks: fetchedTasks, requestStartedAt: requestStartedAt)
         scheduleTaskCacheSave()
+    }
+
+    /// A fetch from Google succeeded, by any path (the lists, the Refresh
+    /// button, a list switch, the widget-change refresh, the menu-bar count
+    /// sweep): the app is back online, so the offline hint goes.
+    private func noteGoogleAnswered() {
+        isOfflineWithSavedTasks = false
     }
 
     private func applyLoadedTasks(_ loadedTasks: [TaskItem], for token: TaskLoadToken) {

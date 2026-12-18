@@ -171,6 +171,8 @@ final class TaskListHeaderView: NSView {
     }
 
     var isRefreshEnabled: Bool { refreshButton.isEnabled }
+    /// For tests: what a click on the Refresh button does.
+    func pressRefresh() { refreshButton.onPress?() }
 
     private func setup() {
         translatesAutoresizingMaskIntoConstraints = false

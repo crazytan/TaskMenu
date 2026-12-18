@@ -295,6 +295,43 @@ final class AppStateTaskCacheTests: XCTestCase {
         XCTAssertFalse(state.canReorderTasks(in: state.secondaryPane))
     }
 
+    /// Refresh (the header's ↻ for a pane, or the all-panes refresh the
+    /// widget-change hook runs) fetches the list's tasks; once they land the
+    /// list is editable again and the offline hint goes, without waiting for
+    /// the lists to be fetched by the next popover presentation.
+    func testASuccessfulRefreshEndsReadOnlyForItsList() async {
+        signIn()
+        cacheStore.snapshot = savedSnapshot()
+        await api.setOffline(true)
+        let state = makeState()
+        await state.bootstrapSignedInState()
+        XCTAssertTrue(state.isOfflineWithSavedTasks)
+        XCTAssertFalse(state.canEditTasks)
+
+        await api.setOffline(false)
+        await state.refreshTasks(in: state.primaryPane)
+
+        XCTAssertEqual(state.tasks.map(\.id), ["t1"])
+        XCTAssertTrue(state.canEditTasks)
+        XCTAssertFalse(state.isOfflineWithSavedTasks)
+        let added = await state.addTask(title: "Buy milk")
+        XCTAssertNotNil(added)
+    }
+
+    func testTheAllPanesRefreshEndsReadOnlyToo() async {
+        signIn()
+        cacheStore.snapshot = savedSnapshot()
+        await api.setOffline(true)
+        let state = makeState()
+        await state.bootstrapSignedInState()
+
+        await api.setOffline(false)
+        await state.refreshTasks()
+
+        XCTAssertTrue(state.canEditTasks)
+        XCTAssertFalse(state.isOfflineWithSavedTasks)
+    }
+
     /// (2) A refresh that fails slowly (a network that drops packets rather
     /// than refusing them) still ends the loading state and says offline.
     func testASlowFailingRefreshEndsLoadingAndSaysOffline() async {

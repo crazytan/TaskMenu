@@ -36,6 +36,8 @@ final class TaskListAppKitViewController: NSViewController {
     var isRefreshButtonEnabled: Bool { headerView.isRefreshEnabled }
     var completionTogglesEnabled: [Bool] { contentView.completionTogglesEnabled }
     func canOpenTasks() -> Bool { contentView.canOpenTasks }
+    /// Presses the header's Refresh button, as a click would.
+    func pressRefreshButton() { headerView.pressRefresh() }
     private let searchBarView = TaskSearchBarView()
     private let quickAddView = TaskQuickAddView()
     private let contentView = TaskListContentView()
@@ -806,10 +808,12 @@ final class TaskListAppKitViewController: NSViewController {
             isDefaultList: selectedListID != nil && selectedListID == appState.defaultTaskListID,
             deleteConfirmation: deleteConfirmation
         )
+        let canEdit = appState.canEditTasks(in: pane)
         quickAddView.render(
             listTitle: listTitle,
-            offlineHint: appState.isOfflineWithSavedTasks ? AppState.offlineEditingHint : nil,
-            isEnabled: appState.canEditTasks(in: pane)
+            // Only a pane that is still read-only says why.
+            offlineHint: appState.isOfflineWithSavedTasks && !canEdit ? AppState.offlineEditingHint : nil,
+            isEnabled: canEdit
         )
         searchBarView.render(
             searchText: pane.searchText,
