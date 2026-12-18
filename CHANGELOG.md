@@ -21,6 +21,8 @@
 - Settings keeps its scroll position when you change a setting instead of jumping back to the top.
 - Links in task titles no longer block dragging a row by its link text, and double-clicking a link no longer opens the task editor.
 - Subtasks shown in a task's edit screen can now be edited: clicking one slides its own editor in, like opening a task, and Back returns to the parent task (#15). A save that lands late closes only its own editor, VoiceOver can open a subtask with VO+Space, and Escape goes back even when no field has focus (clicking empty space in an editor now takes focus off its fields).
+- Going back from a task's edit screen returns keyboard focus to the task list, so the arrow keys, ⌘N and ⌘F work again without clicking first.
+- A task or subtask saved right as its edit screen opened (in demo mode, for example) now closes as it should, instead of staying open and leaving the parent task's subtasks unclickable until Done was pressed again.
 
 ## v1.7.0 (2026-10-19)
 

@@ -49,6 +49,9 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
 
     private let scrollView = NSScrollView()
     private let outlineView = TaskListOutlineView()
+    /// The view that takes keyboard focus for the rows (arrow keys, Return),
+    /// or nil while the empty state replaces them.
+    var rowsFocusView: NSView? { scrollView.isHidden ? nil : outlineView }
     private let emptyStateContainer = NSView()
     private var nodes: [TaskOutlineNode] = []
     private var nodeByKey: [String: TaskOutlineNode] = [:]

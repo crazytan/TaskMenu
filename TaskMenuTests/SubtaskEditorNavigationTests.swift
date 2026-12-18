@@ -155,11 +155,16 @@ final class SubtaskEditorNavigationTests: XCTestCase {
 
     // MARK: 2. The subtask push and pop slide like list to editor
 
+    /// Slides finish when the test says so (`ManualSlides`), so nothing
+    /// here waits on Core Animation.
     func testTheSubtaskPushAndPopSlideAndEndFocused() async throws {
         let state = await makeState(api: SlowEditsTasksAPI())
         let list = makeWindowedList(state, reduceMotion: false)
+        let slides = ManualSlides(on: list)
         list.presentTaskDetail(for: try task(state, "today-review"))
-        await wait("the editor's slide") { !list.isTransitioningDetail }
+        XCTAssertTrue(list.isTransitioningDetail, "the editor slides in")
+        slides.finish()
+        XCTAssertFalse(list.isTransitioningDetail)
         let parentEditor = try XCTUnwrap(list.detailController)
         window?.makeFirstResponder(parentEditor.titleField)
 
@@ -167,8 +172,10 @@ final class SubtaskEditorNavigationTests: XCTestCase {
         XCTAssertTrue(list.isTransitioningDetail, "the subtask editor slides in")
         parentEditor.openSubtask(try task(state, "today-review-tests"))
         XCTAssertEqual(list.subtaskDetailController?.taskID, "today-review-api", "a second push waits for the slide")
+        XCTAssertEqual(slides.count, 1, "the blocked push starts no slide")
 
-        await wait("the push") { !list.isTransitioningDetail }
+        slides.finish()
+        XCTAssertFalse(list.isTransitioningDetail)
         let subtaskEditor = try XCTUnwrap(list.subtaskDetailController)
         XCTAssertFalse(subtaskEditor.view.isHidden)
         XCTAssertTrue(parentEditor.view.isHidden)
@@ -178,10 +185,20 @@ final class SubtaskEditorNavigationTests: XCTestCase {
         XCTAssertTrue(list.isTransitioningDetail, "the subtask editor slides out")
         XCTAssertFalse(parentEditor.view.isHidden, "the parent shows behind the slide")
 
-        await wait("the pop") { !list.isTransitioningDetail }
+        slides.finish()
+        XCTAssertFalse(list.isTransitioningDetail)
         XCTAssertNil(list.subtaskDetailController)
         XCTAssertTrue(list.detailController === parentEditor)
         XCTAssertTrue(hasFocus(parentEditor.titleField))
+    }
+
+    /// The real Core Animation slide marks the transition before it yields;
+    /// nothing waits for it to end.
+    func testARealSlideIsMarkedAsTransitioning() async throws {
+        let state = await makeState(api: SlowEditsTasksAPI())
+        let list = makeWindowedList(state, reduceMotion: false)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        XCTAssertTrue(list.isTransitioningDetail)
     }
 
     func testReduceMotionSkipsTheSubtaskSlide() async throws {
@@ -245,13 +262,16 @@ final class SubtaskEditorNavigationTests: XCTestCase {
         }
     }
 
+    /// What Escape does in a key window: the field editor or the window
+    /// maps it to `cancelOperation:` and sends that up the responder chain
+    /// from the first responder. A test window is never key, so the action
+    /// starts at the first responder directly instead of through a key event.
     private func pressEscape(in window: NSWindow) throws {
-        let event = try XCTUnwrap(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
-            charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53
-        ))
-        window.sendEvent(event)
+        let responder = try XCTUnwrap(window.firstResponder)
+        XCTAssertTrue(
+            responder.tryToPerform(#selector(NSResponder.cancelOperation(_:)), with: nil),
+            "nothing on the responder chain from \(responder) handled Escape"
+        )
     }
 
     func testEscapeWithNoFieldFocusedGoesBackToTheParentThenTheList() async throws {
@@ -292,6 +312,258 @@ final class SubtaskEditorNavigationTests: XCTestCase {
         await wait("Escape to go back to the parent") { list.subtaskDetailController == nil }
         try pressEscape(in: window)
         await wait("Escape to go back to the list") { list.detailController == nil }
+    }
+
+    // MARK: 5. Back on the list, the list has focus
+
+    /// The task rows (the outline view) have focus, inside `list`.
+    private func rowsHaveFocus(_ list: TaskListAppKitViewController) -> Bool {
+        guard let responder = list.view.window?.firstResponder as? NSView else { return false }
+        return responder is TaskListOutlineView && responder.isDescendant(of: list.view)
+    }
+
+    /// The text field being edited, if focus is in one.
+    private func focusedField(in window: NSWindow) -> NSTextField? {
+        guard let editor = window.firstResponder as? NSTextView, editor.isFieldEditor else { return nil }
+        return editor.delegate as? NSTextField
+    }
+
+    /// ⌘N and ⌘F travel the responder chain from the first responder; both
+    /// must reach the list and focus a field on its page (on the next turn
+    /// of the run loop, as the fields focus themselves).
+    private func assertNewTaskAndFilterReachTheList(
+        _ list: TaskListAppKitViewController,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws {
+        let window = try XCTUnwrap(list.view.window, file: file, line: line)
+        let start = try XCTUnwrap(window.firstResponder, file: file, line: line)
+        XCTAssertTrue(start.tryToPerform(#selector(TaskListAppKitViewController.focusQuickAdd(_:)), with: nil), "⌘N", file: file, line: line)
+        await wait("⌘N to focus quick add", file: file, line: line) { focusedField(in: window) != nil }
+        let quickAdd = try XCTUnwrap(focusedField(in: window), file: file, line: line)
+        XCTAssertTrue(quickAdd.isDescendant(of: list.view), file: file, line: line)
+
+        let fromQuickAdd = try XCTUnwrap(window.firstResponder, file: file, line: line)
+        XCTAssertTrue(fromQuickAdd.tryToPerform(#selector(TaskListAppKitViewController.focusFilterField(_:)), with: nil), "⌘F", file: file, line: line)
+        await wait("⌘F to focus the filter", file: file, line: line) {
+            focusedField(in: window).map { $0 !== quickAdd } ?? false
+        }
+        let filter = try XCTUnwrap(focusedField(in: window), file: file, line: line)
+        XCTAssertTrue(filter.isDescendant(of: list.view), file: file, line: line)
+    }
+
+    /// A task opened from its row with nothing else focused: Back (Escape)
+    /// hands focus back to the rows, so arrows and ⌘N/⌘F work at once.
+    func testBackFromAnEditorFocusesTheRows() async throws {
+        let state = await makeState(api: SlowEditsTasksAPI())
+        let list = makeWindowedList(state, reduceMotion: true)
+        let window = try XCTUnwrap(self.window)
+        window.makeFirstResponder(nil)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        let editor = try XCTUnwrap(list.detailController)
+        XCTAssertTrue(window.firstResponder === editor.view, "focus moves into the editor")
+
+        editor.cancelOperation(nil)
+        XCTAssertNil(list.detailController)
+        XCTAssertTrue(rowsHaveFocus(list), "focus: \(String(describing: window.firstResponder))")
+        try await assertNewTaskAndFilterReachTheList(list)
+    }
+
+    /// The rows have focus after a slide too, but only once it ends.
+    func testDoneFocusesTheRowsWhenTheSlideEnds() async throws {
+        let state = await makeState(api: SlowEditsTasksAPI())
+        let list = makeWindowedList(state, reduceMotion: false)
+        let slides = ManualSlides(on: list)
+        let window = try XCTUnwrap(self.window)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        slides.finish()
+        let editor = try XCTUnwrap(list.detailController)
+        window.makeFirstResponder(editor.titleField)
+
+        editor.saveTask()
+        await wait("the save to start the pop") { slides.count == 1 }
+        XCTAssertTrue(hasFocus(editor.titleField), "focus stays put during the slide")
+        slides.finish()
+        XCTAssertNil(list.detailController)
+        XCTAssertTrue(rowsHaveFocus(list), "focus: \(String(describing: window.firstResponder))")
+        try await assertNewTaskAndFilterReachTheList(list)
+    }
+
+    /// Delete and a move to another list close the editor the same way.
+    func testDeleteAndMoveFocusTheRows() async throws {
+        let state = await makeState(api: SlowEditsTasksAPI())
+        let list = makeWindowedList(state, reduceMotion: true)
+        let window = try XCTUnwrap(self.window)
+
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        try XCTUnwrap(list.detailController).deleteTask()
+        await wait("the delete to close the editor") { list.detailController == nil }
+        XCTAssertTrue(rowsHaveFocus(list), "after Delete, focus: \(String(describing: window.firstResponder))")
+
+        let remaining = try XCTUnwrap(state.rootTasks(in: state.primaryPane).first { !$0.isCompleted })
+        list.presentTaskDetail(for: remaining)
+        try XCTUnwrap(list.detailController).moveTask(toList: "demo-work")
+        await wait("the move to close the editor") { list.detailController == nil }
+        XCTAssertTrue(rowsHaveFocus(list), "after a move, focus: \(String(describing: window.firstResponder))")
+    }
+
+    /// Back from a subtask's editor and then its parent's ends on the rows.
+    func testBackThroughASubtaskEditorFocusesTheRows() async throws {
+        let state = await makeState(api: SlowEditsTasksAPI())
+        let list = makeWindowedList(state, reduceMotion: true)
+        let window = try XCTUnwrap(self.window)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        let parentEditor = try XCTUnwrap(list.detailController)
+        parentEditor.openSubtask(try task(state, "today-review-api"))
+
+        try pressEscape(in: window)
+        XCTAssertNil(list.subtaskDetailController)
+        try pressEscape(in: window)
+        XCTAssertNil(list.detailController)
+        XCTAssertTrue(rowsHaveFocus(list), "focus: \(String(describing: window.firstResponder))")
+    }
+
+    /// What had focus on the list page before the push gets it back.
+    func testBackReturnsFocusToTheFieldThatHadIt() async throws {
+        let state = await makeState(api: SlowEditsTasksAPI())
+        let list = makeWindowedList(state, reduceMotion: true)
+        let window = try XCTUnwrap(self.window)
+        list.focusQuickAdd(nil)
+        await wait("quick add to take focus") { focusedField(in: window) != nil }
+        let quickAdd = try XCTUnwrap(focusedField(in: window))
+
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        try XCTUnwrap(list.detailController).cancelOperation(nil)
+        XCTAssertTrue(focusedField(in: window) === quickAdd)
+    }
+
+    /// Focus that left the editor before it closed is not taken back.
+    func testClosingAnEditorWithoutFocusLeavesFocusAlone() async throws {
+        let state = await makeState(api: SlowEditsTasksAPI())
+        let list = makeWindowedList(state, reduceMotion: false)
+        let slides = ManualSlides(on: list)
+        let window = try XCTUnwrap(self.window)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        slides.finish()
+        let editor = try XCTUnwrap(list.detailController)
+
+        editor.cancelOperation(nil)
+        window.makeFirstResponder(nil)
+        slides.finish()
+        XCTAssertNil(list.detailController)
+        XCTAssertTrue(window.firstResponder === window, "focus: \(String(describing: window.firstResponder))")
+    }
+
+    // MARK: 6. A save that lands during a slide still closes the editor
+
+    /// A fast save (demo mode, a cached response) landing while the editor
+    /// is still sliding in closes it once the slide ends.
+    func testASaveDuringTheEditorsSlideClosesItAfterTheSlide() async throws {
+        let state = await makeState(api: SlowEditsTasksAPI())
+        let list = makeWindowedList(state, reduceMotion: false)
+        let slides = ManualSlides(on: list)
+        let window = try XCTUnwrap(self.window)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        let editor = try XCTUnwrap(list.detailController)
+
+        editor.saveTask()
+        await wait("the save to ask to close the editor") { list.pendingDismissalCount == 1 }
+        XCTAssertTrue(list.detailController === editor, "the editor waits for its slide")
+
+        slides.finish()
+        XCTAssertTrue(list.isTransitioningDetail, "the editor slides out after its slide in")
+        XCTAssertEqual(list.pendingDismissalCount, 0)
+        slides.finish()
+        XCTAssertFalse(list.isTransitioningDetail)
+        XCTAssertNil(list.detailController)
+        XCTAssertTrue(rowsHaveFocus(list), "the list shows, focused: \(String(describing: window.firstResponder))")
+    }
+
+    /// The same for a subtask's editor: it returns to its parent, which
+    /// is not left closing, so its subtask rows open again.
+    func testASubtaskSaveDuringItsSlideReturnsToTheParent() async throws {
+        let state = await makeState(api: SlowEditsTasksAPI())
+        let list = makeWindowedList(state, reduceMotion: false)
+        let slides = ManualSlides(on: list)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        slides.finish()
+        let parentEditor = try XCTUnwrap(list.detailController)
+        parentEditor.openSubtask(try task(state, "today-review-api"))
+        let subtaskEditor = try XCTUnwrap(list.subtaskDetailController)
+
+        subtaskEditor.saveTask()
+        await wait("the save to ask to close the subtask editor") { list.pendingDismissalCount == 1 }
+        XCTAssertTrue(list.subtaskDetailController === subtaskEditor)
+
+        slides.finish()
+        XCTAssertTrue(list.isTransitioningDetail, "the subtask editor slides out")
+        slides.finish()
+        XCTAssertNil(list.subtaskDetailController)
+        XCTAssertTrue(list.detailController === parentEditor)
+        XCTAssertFalse(parentEditor.view.isHidden)
+        XCTAssertFalse(parentEditor.isClosing)
+
+        parentEditor.openSubtask(try task(state, "today-review-tests"))
+        XCTAssertEqual(list.subtaskDetailController?.taskID, "today-review-tests", "subtask rows open again")
+    }
+
+    /// Two closes of one subtask editor during its slide (a fast save and
+    /// Escape): the first pops it, the second finds it gone and does
+    /// nothing, rather than popping the parent too.
+    func testAWaitingDismissalForAClosedEditorIsDropped() async throws {
+        let state = await makeState(api: SlowEditsTasksAPI())
+        let list = makeWindowedList(state, reduceMotion: false)
+        let slides = ManualSlides(on: list)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        slides.finish()
+        let parentEditor = try XCTUnwrap(list.detailController)
+        parentEditor.openSubtask(try task(state, "today-review-api"))
+        let subtaskEditor = try XCTUnwrap(list.subtaskDetailController)
+
+        subtaskEditor.saveTask()
+        subtaskEditor.cancelOperation(nil)
+        await wait("both closes to wait for the slide") { list.pendingDismissalCount == 2 }
+
+        slides.finish()
+        XCTAssertEqual(slides.count, 1, "the first close pops the subtask editor")
+        XCTAssertEqual(list.pendingDismissalCount, 1, "the second waits for that slide")
+        slides.finish()
+        XCTAssertEqual(slides.count, 0, "the second close starts nothing")
+        XCTAssertEqual(list.pendingDismissalCount, 0)
+        XCTAssertFalse(list.isTransitioningDetail)
+        XCTAssertNil(list.subtaskDetailController)
+        XCTAssertTrue(list.detailController === parentEditor, "the parent stays open")
+        XCTAssertFalse(parentEditor.view.isHidden)
+    }
+}
+
+/// Stands in for the navigation slide's animation: each slide jumps to its
+/// end state at once but holds its completion until `finish()`, so a test
+/// can act mid-slide and end the slide exactly when it chooses.
+@MainActor
+private final class ManualSlides {
+    private var pending: [@MainActor () -> Void] = []
+
+    init(on list: TaskListAppKitViewController) {
+        list.runDetailSlide = { [unowned self] _, changes, completion in
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                changes()
+            }
+            pending.append(completion)
+        }
+    }
+
+    /// Slides started and not yet finished.
+    var count: Int { pending.count }
+
+    /// Ends the oldest running slide.
+    func finish(file: StaticString = #filePath, line: UInt = #line) {
+        guard !pending.isEmpty else {
+            XCTFail("no slide is running", file: file, line: line)
+            return
+        }
+        pending.removeFirst()()
     }
 }
 
