@@ -38,6 +38,8 @@ final class TaskListAppKitViewController: NSViewController {
     func canOpenTasks() -> Bool { contentView.canOpenTasks }
     /// Presses the header's Refresh button, as a click would.
     func pressRefreshButton() { headerView.pressRefresh() }
+    /// The header's "…" menu as it would pop up now.
+    func overflowMenu() -> NSMenu { headerView.overflowMenu() }
     private let searchBarView = TaskSearchBarView()
     private let quickAddView = TaskQuickAddView()
     private let contentView = TaskListContentView()
@@ -695,7 +697,10 @@ final class TaskListAppKitViewController: NSViewController {
     // MARK: - Rename and Delete
 
     private func openRenameField() {
-        guard !isRenamingList, pane.selectedListId != nil else { return }
+        guard !isRenamingList,
+              let listID = pane.selectedListId,
+              appState.canManageTaskList(listID)
+        else { return }
         isComposingNewList = false
         deleteConfirmation = nil
         isRenamingList = true
@@ -807,6 +812,7 @@ final class TaskListAppKitViewController: NSViewController {
             isLoading: pane.isLoading,
             isComposingNewList: isComposingNewList,
             isRenamingList: isRenamingList,
+            canRenameList: selectedListID.map(appState.canManageTaskList) ?? false,
             canDeleteList: selectedListID.map(appState.canDeleteTaskList) ?? false,
             isDefaultList: selectedListID != nil && selectedListID == appState.defaultTaskListID,
             deleteConfirmation: deleteConfirmation

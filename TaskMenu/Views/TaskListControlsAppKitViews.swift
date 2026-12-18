@@ -66,6 +66,7 @@ final class TaskListHeaderView: NSView {
     private var composerMode = ComposerMode.none
     /// The list the "…" menu's Rename and Delete items name, nil without one.
     private var menuListTitle: String?
+    private var canRenameList = true
     private var canDeleteList = false
     private var isDefaultList = false
     /// Replaces the header row while a delete waits for confirmation.
@@ -121,6 +122,7 @@ final class TaskListHeaderView: NSView {
         isLoading: Bool,
         isComposingNewList: Bool = false,
         isRenamingList: Bool = false,
+        canRenameList: Bool = true,
         canDeleteList: Bool = false,
         isDefaultList: Bool = false,
         deleteConfirmation: TaskListDeletionSummary? = nil
@@ -130,6 +132,7 @@ final class TaskListHeaderView: NSView {
         updateSortButton()
         lastSelectedListID = selectedListID
         menuListTitle = taskLists.first { $0.id == selectedListID }?.title
+        self.canRenameList = canRenameList
         self.canDeleteList = canDeleteList
         self.isDefaultList = isDefaultList
         rebuildListMenu(taskLists: taskLists, selectedListID: selectedListID)
@@ -543,11 +546,14 @@ final class TaskListHeaderView: NSView {
         })
         if let menuListTitle {
             menu.addItem(.separator())
-            menu.addItem(ClosureMenuItem(
+            let renameItem = ClosureMenuItem(
                 title: TaskListManagementPresentation.renameMenuTitle(listTitle: menuListTitle)
             ) { [weak self] in
                 self?.onBeginRenameList?()
-            })
+            }
+            // Off while the list is read-only (saved tasks shown offline).
+            renameItem.isEnabled = canRenameList
+            menu.addItem(renameItem)
             let deleteItem = ClosureMenuItem(
                 title: TaskListManagementPresentation.deleteMenuTitle(listTitle: menuListTitle)
             ) { [weak self] in

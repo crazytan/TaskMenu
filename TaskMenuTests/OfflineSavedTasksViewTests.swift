@@ -17,7 +17,7 @@ final class OfflineSavedTasksViewTests: XCTestCase {
         if let suiteName { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
     }
 
-    private func makeState(api: FlakyTasksAPI) -> AppState {
+    private func makeState(api: FlakyTasksAPI, savedLists: [TaskList] = [TaskList(id: "list1", title: "Inbox", selfLink: nil, updated: nil)]) -> AppState {
         suiteName = "dev.crazytan.TaskMenu.tests.offlineview.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName) ?? .standard
         let keychain = InMemoryKeychainService()
@@ -28,7 +28,7 @@ final class OfflineSavedTasksViewTests: XCTestCase {
         store.snapshot = TaskCacheSnapshot(
             accountEmail: nil,
             savedAt: Date().addingTimeInterval(-25 * 60),
-            taskLists: [TaskList(id: "list1", title: "Inbox", selfLink: nil, updated: nil)],
+            taskLists: savedLists,
             tasksByListID: ["list1": [FlakyTasksAPI.task("c1", "Saved task"), FlakyTasksAPI.task("c2", "Another")]]
         )
         return AppState(
@@ -109,6 +109,35 @@ final class OfflineSavedTasksViewTests: XCTestCase {
         XCTAssertTrue(list.canOpenTasks())
     }
 
+    /// The "…" menu's Rename and Delete are off while the pane's list is
+    /// read-only, and come back with the rest once Refresh loads it.
+    func testRenameAndDeleteListAreOffWhileReadOnly() async {
+        let lists = [
+            TaskList(id: "list1", title: "Inbox", selfLink: nil, updated: nil),
+            TaskList(id: "list2", title: "Work", selfLink: nil, updated: nil),
+        ]
+        let api = FlakyTasksAPI(lists: lists)
+        await api.setOffline(true)
+        let state = makeState(api: api, savedLists: lists)
+        let list = makeList(state)
+        await state.bootstrapSignedInState()
+        await state.selectList("list2")
+        await wait("the Work list") { self.menuItem(of: list, startingWith: "Rename List")?.title.contains("Work") == true }
+
+        XCTAssertEqual(menuItem(of: list, startingWith: "Rename List")?.isEnabled, false)
+        XCTAssertEqual(menuItem(of: list, startingWith: "Delete List")?.isEnabled, false)
+
+        await api.setOffline(false)
+        list.pressRefreshButton()
+        await wait("quick add to come back") { list.isQuickAddEnabled }
+        XCTAssertEqual(menuItem(of: list, startingWith: "Rename List")?.isEnabled, true)
+        XCTAssertEqual(menuItem(of: list, startingWith: "Delete List")?.isEnabled, true)
+    }
+
+    private func menuItem(of list: TaskListAppKitViewController, startingWith prefix: String) -> NSMenuItem? {
+        list.overflowMenu().items.first { $0.title.hasPrefix(prefix) }
+    }
+
     func testTheRefreshButtonComesBackAfterASlowFailure() async {
         let api = FlakyTasksAPI()
         await api.setOffline(true, failureDelay: .milliseconds(200))
@@ -127,12 +156,17 @@ final class OfflineSavedTasksViewTests: XCTestCase {
 /// One list of saved tasks; every call fails with a network error while
 /// offline, after `failureDelay` if set.
 private actor FlakyTasksAPI: TasksAPIProtocol {
+    private let lists: [TaskList]
     private var isOffline = false
     private var failureDelay: Duration?
     private var tasks = [task("t1", "Server task"), task("t2", "Second")]
 
     static func task(_ id: String, _ title: String) -> TaskItem {
         TaskItem(id: id, title: title, notes: nil, status: .needsAction, due: nil, selfLink: nil, parent: nil, position: nil, updated: nil)
+    }
+
+    init(lists: [TaskList] = [TaskList(id: "list1", title: "Inbox", selfLink: nil, updated: nil)]) {
+        self.lists = lists
     }
 
     func setOffline(_ offline: Bool, failureDelay: Duration? = nil) {
@@ -148,7 +182,7 @@ private actor FlakyTasksAPI: TasksAPIProtocol {
 
     func listTaskLists() async throws -> [TaskList] {
         try await failIfOffline()
-        return [TaskList(id: "list1", title: "Inbox", selfLink: nil, updated: nil)]
+        return lists
     }
     func createTaskList(title: String) async throws -> TaskList {
         try await failIfOffline()

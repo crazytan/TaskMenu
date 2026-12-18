@@ -1009,10 +1009,19 @@ final class AppState {
         isSignedIn ? taskLists.first?.id : nil
     }
 
+    /// Whether `listID` can be renamed or deleted: not while it is read-only,
+    /// still the saved copy (`savedOnlyListIDs`), the same per-list gate as
+    /// `canEditTasks(in:)`.
+    func canManageTaskList(_ listID: String) -> Bool {
+        !savedOnlyListIDs.contains(listID)
+    }
+
     /// Whether `listID` can be deleted from the app right now: a known list
-    /// other than the default one, with no delete of it already in flight.
+    /// other than the default one, not read-only (`canManageTaskList`), with
+    /// no delete of it already in flight.
     func canDeleteTaskList(_ listID: String) -> Bool {
         isSignedIn
+            && canManageTaskList(listID)
             && listID != defaultTaskListID
             && taskLists.contains { $0.id == listID }
             && !taskListIDsBeingDeleted.contains(listID)
@@ -1020,13 +1029,14 @@ final class AppState {
 
     /// Renames `listID` to the trimmed `title` once Google confirms; the
     /// picker, the other pane and the widget catalog follow from
-    /// `taskLists`. Blank and unchanged titles are ignored. Failures surface
-    /// through `errorMessage` and leave the old title. Returns whether the
-    /// list was renamed.
+    /// `taskLists`. Blank and unchanged titles are ignored, and so is a
+    /// read-only list (`canManageTaskList`). Failures surface through `errorMessage` and
+    /// leave the old title. Returns whether the list was renamed.
     @discardableResult
     func renameTaskList(_ listID: String, to title: String) async -> Bool {
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard isSignedIn,
+              canManageTaskList(listID),
               !trimmedTitle.isEmpty,
               !taskListIDsBeingDeleted.contains(listID),
               let current = taskLists.first(where: { $0.id == listID }),

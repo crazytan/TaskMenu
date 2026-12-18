@@ -411,6 +411,51 @@ final class AppStateTaskCacheTests: XCTestCase {
         XCTAssertEqual(listsCreated, 0)
     }
 
+    /// Renaming and deleting a list are refused while it is read-only,
+    /// without a request: not even the task fetch that `deletionSummary`
+    /// makes before asking.
+    func testRenamingAndDeletingAListAreBlockedWhileReadOnly() async {
+        signIn()
+        cacheStore.snapshot = savedSnapshot()
+        await api.setOffline(true)
+        let state = makeState()
+        await state.bootstrapSignedInState()
+        await api.setOffline(false)
+        let fetchesBefore = await api.listTasksCallCount
+
+        let renamed = await state.renameTaskList("list2", to: "Projects")
+        let summary = await state.deletionSummary(forList: "list2")
+        let deleted = await state.deleteTaskList("list2")
+
+        XCTAssertFalse(state.canManageTaskList("list2"))
+        XCTAssertFalse(state.canDeleteTaskList("list2"))
+        XCTAssertFalse(renamed)
+        XCTAssertNil(summary)
+        XCTAssertFalse(deleted)
+        XCTAssertEqual(state.taskLists.map(\.title), ["Inbox", "Work"])
+        let mutations = await api.mutationCallCount
+        let fetchesAfter = await api.listTasksCallCount
+        XCTAssertEqual(mutations, 0)
+        XCTAssertEqual(fetchesAfter, fetchesBefore)
+    }
+
+    /// The gate is per list: once the lists load, a list whose tasks were
+    /// fetched can be renamed, one still showing its saved copy cannot.
+    func testRenamingFollowsEachListsReadOnlyState() async {
+        signIn()
+        cacheStore.snapshot = savedSnapshot()
+        let state = makeState()
+        await state.bootstrapSignedInState()
+
+        XCTAssertTrue(state.canManageTaskList("list1"), "its tasks were fetched")
+        XCTAssertFalse(state.canManageTaskList("list2"), "still the saved copy")
+        let refused = await state.renameTaskList("list2", to: "Projects")
+        XCTAssertFalse(refused)
+        let renamed = await state.renameTaskList("list1", to: "Home")
+        XCTAssertTrue(renamed)
+        XCTAssertEqual(state.taskLists.map(\.title), ["Home", "Work"])
+    }
+
     /// (2) A refresh that fails slowly (a network that drops packets rather
     /// than refusing them) still ends the loading state and says offline.
     func testASlowFailingRefreshEndsLoadingAndSaysOffline() async {
@@ -704,6 +749,7 @@ private actor SwitchableTasksAPI: TasksAPIProtocol {
     /// Creates, updates, deletes and moves asked for, offline or not.
     private(set) var mutationCallCount = 0
     private(set) var createTaskListCallCount = 0
+    private(set) var listTasksCallCount = 0
 
     init(taskLists: [TaskList], tasksByListID: [String: [TaskItem]]) {
         self.taskLists = taskLists
@@ -762,6 +808,7 @@ private actor SwitchableTasksAPI: TasksAPIProtocol {
     }
 
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
+        listTasksCallCount += 1
         if let taskFetchDelay { try? await Task.sleep(for: taskFetchDelay) }
         try await failIfOffline()
         if failsTaskFetches {
