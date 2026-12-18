@@ -272,6 +272,21 @@ actor ServerTasksAPI: TasksAPIProtocol {
         tasksByListID[listId]?.removeAll { removed.contains($0.id) }
     }
 
+    /// Status only, like `GoogleTasksAPI`: every other field, notes
+    /// included, stays as Google has it.
+    func setTaskCompleted(listId: String, taskId: String) async throws -> TaskItem {
+        try await write("complete \(taskId)")
+        guard let index = tasksByListID[listId]?.firstIndex(where: { $0.id == taskId }),
+              var stored = tasksByListID[listId]?[index]
+        else {
+            throw APIError.serverError(404, nil)
+        }
+        stored = Self.copy(stored, updated: nextUpdated())
+        stored.isCompleted = true
+        tasksByListID[listId]?[index] = stored
+        return stored
+    }
+
     func moveTask(
         listId: String,
         taskId: String,
@@ -406,6 +421,7 @@ class OfflineEditTestCase: XCTestCase {
         monitor = nil
         editStore = nil
         cacheStore = nil
+        widgetCompletions = nil
     }
 
     static func list(_ id: String, _ title: String) -> TaskList {
@@ -433,6 +449,9 @@ class OfflineEditTestCase: XCTestCase {
         try? keychain.save(key: Constants.Keychain.expirationKey, string: futureExpiration)
     }
 
+    /// The widget's pending-completion file, when a test passes one.
+    var widgetCompletions: (any TaskWidgetPendingCompletionTaking)?
+
     func makeState(
         pendingEditStore: (any PendingEditStoring)? = nil,
         notifications: TestDueDateNotificationService = TestDueDateNotificationService(),
@@ -449,6 +468,7 @@ class OfflineEditTestCase: XCTestCase {
             taskCacheSaveDelay: .zero,
             currentDate: currentDate,
             pendingEditStore: pendingEditStore ?? editStore,
+            widgetPendingCompletions: widgetCompletions ?? NoOpTaskWidgetPendingCompletionStore(),
             networkMonitor: monitor
         )
     }
