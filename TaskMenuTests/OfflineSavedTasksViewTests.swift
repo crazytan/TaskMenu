@@ -132,6 +132,13 @@ private actor FlakyTasksAPI: TasksAPIProtocol {
         try await failIfOffline()
         return TaskList(id: "list2", title: title, selfLink: nil, updated: nil)
     }
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        try await failIfOffline()
+        return TaskList(id: listId, title: title, selfLink: nil, updated: nil)
+    }
+    func deleteTaskList(listId: String) async throws {
+        try await failIfOffline()
+    }
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
         try await failIfOffline()
         return tasks

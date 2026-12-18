@@ -4,6 +4,11 @@ protocol TasksAPIProtocol: Sendable {
     func listTaskLists() async throws -> [TaskList]
     /// Creates a task list titled `title` and returns the server's copy.
     func createTaskList(title: String) async throws -> TaskList
+    /// Renames task list `listId` to `title` and returns the server's copy.
+    func renameTaskList(listId: String, title: String) async throws -> TaskList
+    /// Deletes task list `listId` along with every task in it. Google
+    /// refuses to delete the account's default list.
+    func deleteTaskList(listId: String) async throws
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem]
     func createTask(listId: String, title: String, notes: String?, due: String?, parentId: String?) async throws -> TaskItem
     func updateTask(listId: String, taskId: String, task: TaskItem) async throws -> TaskItem

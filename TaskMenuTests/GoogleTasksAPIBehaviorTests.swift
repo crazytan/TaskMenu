@@ -544,6 +544,82 @@ final class GoogleTasksAPIBehaviorTests: XCTestCase {
         }
     }
 
+    // MARK: - renameTaskList / deleteTaskList
+
+    func testRenameTaskListPatchesTitleOnTheListURL() async throws {
+        Self.capturedRequestBody = nil
+        MockURLProtocol.requestHandler = { request in
+            Self.capturedRequestBody = requestBodyData(from: request)
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, #"{"id":"list-1","title":"Errands"}"#.data(using: .utf8)!)
+        }
+
+        let list = try await api.renameTaskList(listId: "list-1", title: "Errands")
+
+        XCTAssertEqual(list.id, "list-1")
+        XCTAssertEqual(list.title, "Errands")
+        XCTAssertEqual(MockURLProtocol.requestLog.count, 1)
+        let lastRequest = try XCTUnwrap(MockURLProtocol.requestLog.last)
+        XCTAssertEqual(lastRequest.httpMethod, "PATCH")
+        let path = try XCTUnwrap(lastRequest.url?.path)
+        XCTAssertTrue(path.hasSuffix("/users/@me/lists/list-1"), path)
+        XCTAssertEqual(lastRequest.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        XCTAssertEqual(lastRequest.value(forHTTPHeaderField: "Authorization"), "Bearer test-token")
+        let bodyData = try XCTUnwrap(Self.capturedRequestBody)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: bodyData) as? [String: String])
+        XCTAssertEqual(body, ["title": "Errands"], "only the title is sent")
+    }
+
+    func testRenameTaskListThrowsServerErrorOn500() async {
+        MockURLProtocol.requestHandler = { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 500, httpVersion: nil, headerFields: nil)!
+            return (response, Data("boom".utf8))
+        }
+
+        do {
+            _ = try await api.renameTaskList(listId: "list-1", title: "Errands")
+            XCTFail("Expected serverError")
+        } catch let APIError.serverError(code, _) {
+            XCTAssertEqual(code, 500)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    func testDeleteTaskListSendsDeleteToTheListURL() async throws {
+        MockURLProtocol.requestHandler = { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 204, httpVersion: nil, headerFields: nil)!
+            return (response, Data())
+        }
+
+        try await api.deleteTaskList(listId: "list-1")
+
+        XCTAssertEqual(MockURLProtocol.requestLog.count, 1)
+        let lastRequest = try XCTUnwrap(MockURLProtocol.requestLog.last)
+        XCTAssertEqual(lastRequest.httpMethod, "DELETE")
+        let path = try XCTUnwrap(lastRequest.url?.path)
+        XCTAssertTrue(path.hasSuffix("/users/@me/lists/list-1"), path)
+        XCTAssertFalse(path.hasSuffix("/tasks"), "the list itself, not its tasks: \(path)")
+        XCTAssertEqual(lastRequest.value(forHTTPHeaderField: "Authorization"), "Bearer test-token")
+    }
+
+    /// Errors from the delete reach the caller unchanged.
+    func testDeleteTaskListThrowsServerErrorOn400() async {
+        MockURLProtocol.requestHandler = { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!
+            return (response, Data("Invalid Value".utf8))
+        }
+
+        do {
+            try await api.deleteTaskList(listId: "list-1")
+            XCTFail("Expected serverError")
+        } catch let APIError.serverError(code, _) {
+            XCTAssertEqual(code, 400)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
     func testListTaskListsEmptyReturnsEmptyArray() async throws {
         MockURLProtocol.requestHandler = { request in
             let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!

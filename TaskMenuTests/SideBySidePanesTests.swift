@@ -591,6 +591,14 @@ private actor RecordingTasksAPI: TasksAPIProtocol {
         try await wrapped.createTaskList(title: title)
     }
 
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        try await wrapped.renameTaskList(listId: listId, title: title)
+    }
+
+    func deleteTaskList(listId: String) async throws {
+        try await wrapped.deleteTaskList(listId: listId)
+    }
+
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
         listTasksListIDs.append(listId)
         if deletedListIDs.contains(listId) {
