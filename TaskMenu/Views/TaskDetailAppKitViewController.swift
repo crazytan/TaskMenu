@@ -22,8 +22,16 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private var task: TaskItem
     private var dueDateState: TaskDetailDueDateState
     private let onDismiss: () -> Void
+    /// Back button label; defaults to the list title. A subtask editor pushed
+    /// from its parent's editor names the parent instead.
+    private let backTitle: String?
+    /// Set by the host to push a subtask's editor when a subtask row is clicked.
+    var onOpenSubtask: ((TaskItem) -> Void)?
+    /// Set once Done, Delete or a list move has started: the editor closes
+    /// when that lands, so no subtask editor may open over it meanwhile.
+    private(set) var isClosing = false
 
-    private let rootStack = NSStackView()
+    private let rootStack = TaskDetailRootView()
     /// Internal so tests can type into it before a save or move.
     let titleField = TaskTitleField()
     private let notesTextView = NSTextView()
@@ -47,15 +55,24 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private(set) weak var dueDateClearButton: NSButton?
     private weak var dueDateCalendarButton: NSButton?
     private var dueDateCalendarOverlay: NSView?
+    private(set) weak var backButton: NSButton?
     private let appStateObserver = TaskMenuAppStateObserver()
 
+    var taskID: String { task.id }
     var isDueDateCalendarOpen: Bool { dueDateCalendarOverlay != nil }
 
-    init(appState: AppState, pane: TaskListPane? = nil, task: TaskItem, onDismiss: @escaping () -> Void) {
+    init(
+        appState: AppState,
+        pane: TaskListPane? = nil,
+        task: TaskItem,
+        backTitle: String? = nil,
+        onDismiss: @escaping () -> Void
+    ) {
         self.appState = appState
         self.pane = pane ?? appState.primaryPane
         self.task = task
         self.dueDateState = TaskDetailDueDateState(task: task)
+        self.backTitle = backTitle
         self.onDismiss = onDismiss
         super.init(nibName: nil, bundle: nil)
     }
@@ -127,7 +144,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             insets: NSEdgeInsets(top: 9, left: 10, bottom: 8, right: 10)
         )
 
-        let backButton = TaskMenuActionButton(title: appState.selectedList(in: pane)?.title ?? "Tasks", symbolName: "chevron.left", pointSize: 12, weight: .medium, accessibilityDescription: "Back") { [weak self] in
+        let backButton = TaskMenuActionButton(title: backTitle ?? appState.selectedList(in: pane)?.title ?? "Tasks", symbolName: "chevron.left", pointSize: 12, weight: .medium, accessibilityDescription: "Back") { [weak self] in
             self?.onDismiss()
         }
         backButton.imagePosition = .imageLeading
@@ -136,6 +153,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         backButton.cell?.lineBreakMode = .byTruncatingTail
         backButton.widthAnchor.constraint(lessThanOrEqualToConstant: 110).isActive = true
         stack.addArrangedSubview(backButton)
+        self.backButton = backButton
 
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
 
@@ -339,6 +357,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         let hasUnsavedEdits = edited.title != current.title
             || edited.notes != current.notes
             || edited.due != current.due
+        isClosing = true
         Task { [appState, pane, onDismiss] in
             if hasUnsavedEdits {
                 await appState.updateTask(edited, in: pane)
@@ -489,8 +508,19 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
                 guard let self else { return }
                 await self.appState.toggleTask(child, in: self.pane)
             }
+        } onOpen: { [weak self] in
+            self?.openSubtask(child)
         }
         return row
+    }
+
+    /// Opens a subtask's own editor, as clicking it in the task list does.
+    /// This editor stays alive underneath, so unsaved edits here survive the
+    /// round trip.
+    func openSubtask(_ child: TaskItem) {
+        guard !isClosing else { return }
+        closeDueDateCalendar()
+        onOpenSubtask?(child)
     }
 
     private func currentAddSubtaskRow() -> NSView {
@@ -788,16 +818,20 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
     }
 
-    @objc private func saveTask() {
+    /// Internal so tests can save without clicking Done.
+    @objc func saveTask() {
         let updatedTask = editedTaskFromFields()
+        isClosing = true
         Task { [appState, pane, onDismiss] in
             await appState.updateTask(updatedTask, in: pane)
             onDismiss()
         }
     }
 
-    @objc private func deleteTask() {
+    /// Internal so tests can delete without clicking Delete.
+    @objc func deleteTask() {
         let task = task
+        isClosing = true
         Task { [appState, pane, onDismiss] in
             await appState.deleteTask(task, in: pane)
             onDismiss()
@@ -832,9 +866,19 @@ final class TaskDetailCalendarScrimView: NSView {
     }
 }
 
+/// One subtask in the editor. The circle toggles completion; a click
+/// anywhere else on the row opens the subtask's own editor (#15).
 @MainActor
-private final class TaskDetailSubtaskRow: NSView {
-    init(task: TaskItem, onToggle: @escaping () -> Void) {
+final class TaskDetailSubtaskRow: NSView {
+    let taskID: String
+    let title: String
+    private let onOpen: () -> Void
+    private weak var toggle: NSButton?
+
+    init(task: TaskItem, onToggle: @escaping () -> Void, onOpen: @escaping () -> Void) {
+        self.taskID = task.id
+        self.title = task.title
+        self.onOpen = onOpen
         super.init(frame: .zero)
         setup(task: task, onToggle: onToggle)
     }
@@ -844,8 +888,56 @@ private final class TaskDetailSubtaskRow: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    func performOpen() {
+        onOpen()
+    }
+
+    /// VoiceOver's press (VO+Space) opens the subtask, like a click. The row
+    /// stays a group so VoiceOver still reaches its completion toggle.
+    override func accessibilityPerformPress() -> Bool {
+        performOpen()
+        return true
+    }
+
+    /// Clicks on the title or the empty space land on the row itself rather
+    /// than the label, so the whole row reads as one target. The toggle keeps
+    /// its own clicks.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        if let toggle, hit === toggle || hit.isDescendant(of: toggle) {
+            return hit
+        }
+        return self
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        // Handled on mouse up so a press dragged off the row cancels.
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let location = convert(event.locationInWindow, from: nil)
+        guard bounds.contains(location) else { return }
+        performOpen()
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
     private func setup(task: TaskItem, onToggle: @escaping () -> Void) {
         translatesAutoresizingMaskIntoConstraints = false
+        toolTip = "Edit subtask"
+        // A group, so VoiceOver still reaches the toggle; opening the editor
+        // is offered as a custom action on the row.
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel(task.title)
+        setAccessibilityCustomActions([
+            NSAccessibilityCustomAction(name: "Edit subtask") { [weak self] in
+                self?.performOpen()
+                return self != nil
+            }
+        ])
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: TaskDetailViewMetrics.contentWidth),
             heightAnchor.constraint(equalToConstant: TaskDetailViewMetrics.subtaskRowHeight)
@@ -868,6 +960,7 @@ private final class TaskDetailSubtaskRow: NSView {
             accessibilityDescription: task.isCompleted ? "Mark incomplete" : "Mark complete",
             onPress: onToggle
         )
+        self.toggle = toggle
         toggle.contentTintColor = task.isCompleted ? .controlAccentColor : .secondaryLabelColor
         toggle.usesPointingHandCursor = true
         NSLayoutConstraint.activate([
@@ -895,8 +988,17 @@ private final class TaskDetailSubtaskRow: NSView {
             )
             label.attributedStringValue = attributed
         }
+        // The row's label already names the subtask; don't read it twice.
+        label.setAccessibilityElement(false)
         stack.addArrangedSubview(label)
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
+
+        let chevron = NSImageView()
+        chevron.image = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+        chevron.contentTintColor = .tertiaryLabelColor
+        chevron.setAccessibilityElement(false)
+        stack.addArrangedSubview(chevron)
     }
 }
 
@@ -987,5 +1089,17 @@ enum TaskDetailEditing {
     ) -> CGFloat {
         let maxOffset = max(documentHeight - visibleHeight, 0)
         return min(max(offset, 0), maxOffset)
+    }
+}
+
+/// The editor's root view. A click on empty space takes focus here, off any
+/// field, so Escape still reaches the editor (its controller follows this
+/// view in the responder chain) and goes back.
+@MainActor
+final class TaskDetailRootView: NSStackView {
+    override var acceptsFirstResponder: Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
     }
 }

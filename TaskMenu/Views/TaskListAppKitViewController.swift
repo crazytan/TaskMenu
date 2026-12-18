@@ -22,16 +22,53 @@ final class TaskListAppKitViewController: NSViewController {
     private let containerView = NSView()
     private let listPageView = NSStackView()
     private let headerView = TaskListHeaderView()
+
+    // For tests: what the quick-add field, refresh button and rows offer.
+    var quickAddPlaceholder: String { quickAddView.placeholder }
+    var isQuickAddEnabled: Bool { quickAddView.isFieldEnabled }
+    var isRefreshButtonEnabled: Bool { headerView.isRefreshEnabled }
+    var completionTogglesEnabled: [Bool] { contentView.completionTogglesEnabled }
+    func canOpenTasks() -> Bool { contentView.canOpenTasks }
     private let searchBarView = TaskSearchBarView()
     private let quickAddView = TaskQuickAddView()
     private let contentView = TaskListContentView()
 
-    private var detailController: TaskDetailAppKitViewController?
+    /// Internal (read-only) so tests can drive the editor push and pop.
+    private(set) var detailController: TaskDetailAppKitViewController?
+    /// A subtask's editor opened from `detailController`'s subtask section.
+    /// It sits over the task editor, which stays alive (hidden) underneath so
+    /// its unsaved edits survive the round trip.
+    private(set) var subtaskDetailController: TaskDetailAppKitViewController?
     private var detailPageView: NSView?
     private var listLeadingConstraint: NSLayoutConstraint?
     private var detailLeadingConstraint: NSLayoutConstraint?
-    private var isTransitioningDetail = false
+    private var detailContentLeadingConstraint: NSLayoutConstraint?
+    private var subtaskPageView: NSView?
+    private var subtaskLeadingConstraint: NSLayoutConstraint?
+    /// Internal (read-only) so tests can see a slide in progress.
+    private(set) var isTransitioningDetail = false
+    /// Dismissals asked for while a slide ran, run in order once it ends.
+    /// Each re-checks that its editor is still the open one, so one whose
+    /// editor has gone meanwhile does nothing.
+    private var pendingDismissals: [@MainActor () -> Void] = []
+    /// Internal (read-only) so tests can tell how many dismissals wait.
+    var pendingDismissalCount: Int { pendingDismissals.count }
+    /// Whether to skip slide motion. Tests replace it; the app follows the
+    /// Reduce Motion accessibility setting.
+    var prefersReducedMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    /// Runs one navigation slide: applies `changes` (through `animator()`
+    /// proxies) over `duration` and calls `completion` when it ends. Tests
+    /// replace it to finish slides on demand instead of waiting on Core
+    /// Animation.
+    var runDetailSlide: @MainActor (
+        _ duration: TimeInterval,
+        _ changes: @escaping @MainActor () -> Void,
+        _ completion: @escaping @MainActor () -> Void
+    ) -> Void = TaskListAppKitViewController.animateDetailSlide
     private var hasPresentedCaptureDetail = false
+    /// What had focus on the list page when the editor was pushed, given
+    /// focus back when the editor closes while focus is inside it.
+    private weak var listFocusBeforeDetail: NSView?
 
     /// How far the list page parallax-slides behind an incoming detail page.
     private static let listParallaxFactor: CGFloat = 0.3
@@ -210,7 +247,7 @@ final class TaskListAppKitViewController: NSViewController {
     /// Pushes the edit screen over the list with a navigation slide; the list
     /// page parallax-slides behind it. Skips motion when the user prefers
     /// reduced motion.
-    private func presentTaskDetail(for task: TaskItem) {
+    func presentTaskDetail(for task: TaskItem) {
         guard detailController == nil, !isTransitioningDetail else { return }
 
         // The detail screen has its own add-subtask field; leaving the list's
@@ -221,103 +258,286 @@ final class TaskListAppKitViewController: NSViewController {
         }
         // Same for the header's new-list field.
         closeNewListComposer()
+        listFocusBeforeDetail = Self.focusedView(in: listPageView)
 
+        // Only the editor that is still on screen may close itself: a save
+        // landing after a newer editor opened must leave that one alone.
+        weak var openedDetail: TaskDetailAppKitViewController?
         let detail = TaskDetailAppKitViewController(appState: appState, pane: pane, task: task) { [weak self] in
-            self?.dismissTaskDetail()
+            guard let self, let openedDetail, self.detailController === openedDetail else { return }
+            self.dismissTaskDetail(openedDetail)
+        }
+        openedDetail = detail
+        detail.onOpenSubtask = { [weak self] child in
+            self?.presentSubtaskDetail(for: child)
         }
         addChild(detail)
         detailController = detail
 
-        // An opaque-ish backing occludes the list page while the detail page
-        // slides over it, matching the popover material.
-        let pageView = NSVisualEffectView()
-        pageView.material = .popover
-        pageView.blendingMode = .withinWindow
-        pageView.state = .active
-        pageView.translatesAutoresizingMaskIntoConstraints = false
-        let detailView = detail.view
-        detailView.translatesAutoresizingMaskIntoConstraints = false
-        pageView.addSubview(detailView)
-        TaskMenuAppKit.pin(detailView, to: pageView)
-
-        containerView.addSubview(pageView)
-        let leading = pageView.leadingAnchor.constraint(
-            equalTo: containerView.leadingAnchor,
-            constant: containerView.bounds.width
-        )
+        let (pageView, leading) = addPage(holding: detail.view, to: containerView)
+        detailPageView = pageView
         detailLeadingConstraint = leading
+        // The editor follows its own leading constraint so a subtask editor
+        // can parallax it aside.
+        detailContentLeadingConstraint = pin(detail.view, slidingIn: pageView)
+
+        slide(push: true, front: leading, back: listLeadingConstraint) { [weak self] in
+            self?.listPageView.isHidden = true
+        }
+        // Focus moves into the editor (its root, not a field), off the list
+        // page it covers, so Escape reaches the editor and goes back.
+        view.window?.makeFirstResponder(detail.view)
+    }
+
+    /// Pops the edit screen and slides the list page back into place. A
+    /// save can land within a slide (demo mode, a fast response), so a pop
+    /// asked for meanwhile waits for the slide instead of being dropped,
+    /// which would leave the editor stuck in its closing state.
+    private func dismissTaskDetail(_ detail: TaskDetailAppKitViewController) {
+        guard detailController === detail else { return }
+        guard !isTransitioningDetail else {
+            pendingDismissals.append { [weak self, weak detail] in
+                guard let self, let detail else { return }
+                self.dismissTaskDetail(detail)
+            }
+            return
+        }
+        listPageView.isHidden = false
+        slide(push: false, front: detailLeadingConstraint, back: listLeadingConstraint) { [weak self] in
+            guard let self else { return }
+            // Removing the focused editor would leave the window itself as
+            // first responder, off the responder chain ⌘N/⌘F travel, so
+            // focus goes back to the list. Judged once the slide ends, so
+            // a click elsewhere meanwhile (the other pane, a field) stands.
+            let hadFocus = detailPageView.map { Self.firstResponder(in: $0) } ?? false
+            removeDetail(detail)
+            if hadFocus {
+                restoreListFocus()
+            }
+        }
+    }
+
+    /// Back on the list page: what had focus before the push if it is still
+    /// there, else the rows (the quick-add field when the list is empty).
+    private func restoreListFocus() {
+        guard let window = view.window else { return }
+        if let previous = listFocusBeforeDetail,
+           previous.window === window,
+           previous.isDescendant(of: listPageView),
+           window.makeFirstResponder(previous) {
+            return
+        }
+        if let rows = contentView.rowsFocusView, window.makeFirstResponder(rows) {
+            return
+        }
+        quickAddView.focusField()
+    }
+
+    /// Shows a subtask's editor over its parent's editor (#15), with the
+    /// same slide as list to editor. Back or Done on it returns to the
+    /// parent's editor, not the list.
+    private func presentSubtaskDetail(for child: TaskItem) {
+        guard let parentDetail = detailController,
+              let pageView = detailPageView,
+              subtaskDetailController == nil,
+              !isTransitioningDetail,
+              !parentDetail.isClosing
+        else {
+            return
+        }
+
+        weak var openedSubtask: TaskDetailAppKitViewController?
+        let subtaskDetail = TaskDetailAppKitViewController(
+            appState: appState,
+            pane: pane,
+            task: child,
+            backTitle: parentDetail.titleField.stringValue.isEmpty
+                ? nil
+                : parentDetail.titleField.stringValue
+        ) { [weak self] in
+            // A late save or delete closes only its own editor, never a
+            // subtask editor opened after it.
+            guard let self, let openedSubtask, self.subtaskDetailController === openedSubtask else { return }
+            self.dismissSubtaskDetail(openedSubtask)
+        }
+        openedSubtask = subtaskDetail
+        addChild(subtaskDetail)
+        subtaskDetailController = subtaskDetail
+
+        let (subtaskPage, leading) = addPage(holding: subtaskDetail.view, to: pageView)
+        TaskMenuAppKit.pin(subtaskDetail.view, to: subtaskPage)
+        subtaskPageView = subtaskPage
+        subtaskLeadingConstraint = leading
+
+        let hadFocus = Self.firstResponder(in: parentDetail.view)
+        slide(push: true, front: leading, back: detailContentLeadingConstraint) {
+            parentDetail.view.isHidden = true
+        }
+        view.window?.makeFirstResponder(hadFocus ? subtaskDetail.titleField : subtaskDetail.view)
+    }
+
+    /// Waits for a running slide like `dismissTaskDetail(_:)`.
+    private func dismissSubtaskDetail(_ subtaskDetail: TaskDetailAppKitViewController) {
+        guard subtaskDetailController === subtaskDetail else { return }
+        guard !isTransitioningDetail else {
+            pendingDismissals.append { [weak self, weak subtaskDetail] in
+                guard let self, let subtaskDetail else { return }
+                self.dismissSubtaskDetail(subtaskDetail)
+            }
+            return
+        }
+        let hadFocus = Self.firstResponder(in: subtaskDetail.view)
+        guard let parentDetail = detailController else {
+            removeSubtaskDetail()
+            return
+        }
+        parentDetail.view.isHidden = false
+        view.window?.makeFirstResponder(hadFocus ? parentDetail.titleField : parentDetail.view)
+        slide(push: false, front: subtaskLeadingConstraint, back: detailContentLeadingConstraint) { [weak self] in
+            self?.removeSubtaskDetail()
+        }
+    }
+
+    private func removeSubtaskDetail() {
+        guard let subtaskDetail = subtaskDetailController else { return }
+        subtaskDetail.view.removeFromSuperview()
+        subtaskDetail.removeFromParent()
+        subtaskPageView?.removeFromSuperview()
+        subtaskPageView = nil
+        subtaskLeadingConstraint = nil
+        subtaskDetailController = nil
+    }
+
+    // MARK: Slides
+
+    /// An opaque-ish page, matching the popover material, holding `content`
+    /// and laid over `container` one width to the right (off screen) so a
+    /// push can slide it in.
+    private func addPage(holding content: NSView, to container: NSView) -> (NSView, NSLayoutConstraint) {
+        let page = NSVisualEffectView()
+        page.material = .popover
+        page.blendingMode = .withinWindow
+        page.state = .active
+        page.translatesAutoresizingMaskIntoConstraints = false
+        content.translatesAutoresizingMaskIntoConstraints = false
+        page.addSubview(content)
+        container.addSubview(page)
+        let leading = page.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: container.bounds.width)
         NSLayoutConstraint.activate([
             leading,
-            pageView.topAnchor.constraint(equalTo: containerView.topAnchor),
-            pageView.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
-            pageView.widthAnchor.constraint(equalTo: containerView.widthAnchor)
+            page.topAnchor.constraint(equalTo: container.topAnchor),
+            page.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            page.widthAnchor.constraint(equalTo: container.widthAnchor)
         ])
-        detailPageView = pageView
+        return (page, leading)
+    }
 
+    /// Pins `content` to fill `page` through a leading constraint (rather
+    /// than a trailing one) so it can be slid aside.
+    private func pin(_ content: NSView, slidingIn page: NSView) -> NSLayoutConstraint {
+        let leading = content.leadingAnchor.constraint(equalTo: page.leadingAnchor)
+        NSLayoutConstraint.activate([
+            leading,
+            content.topAnchor.constraint(equalTo: page.topAnchor),
+            content.bottomAnchor.constraint(equalTo: page.bottomAnchor),
+            content.widthAnchor.constraint(equalTo: page.widthAnchor)
+        ])
+        return leading
+    }
+
+    /// The one navigation slide, for list to editor and editor to subtask
+    /// editor alike. A push slides the `front` page in from the right while
+    /// the page behind (`back`) parallax-slides left; a pop reverses it.
+    /// Blocks other pushes and pops while it runs; with Reduce Motion (or
+    /// no window to animate in) it jumps to the end at once.
+    private func slide(
+        push: Bool,
+        front: NSLayoutConstraint?,
+        back: NSLayoutConstraint?,
+        completion: @escaping @MainActor () -> Void
+    ) {
+        let width = containerView.bounds.width
         guard shouldAnimateDetailTransition else {
-            leading.constant = 0
-            listPageView.isHidden = true
+            front?.constant = push ? 0 : width
+            back?.constant = 0
+            completion()
             return
         }
 
         containerView.layoutSubtreeIfNeeded()
         isTransitioningDetail = true
-        let parallaxOffset = -containerView.bounds.width * Self.listParallaxFactor
-        NSAnimationContext.runAnimationGroup({ [listLeadingConstraint] context in
-            context.duration = Self.detailTransitionDuration
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            leading.animator().constant = 0
-            listLeadingConstraint?.animator().constant = parallaxOffset
-        }, completionHandler: { [weak self] in
-            Task { @MainActor in
-                guard let self else { return }
-                self.listPageView.isHidden = true
-                self.isTransitioningDetail = false
-            }
+        let parallaxOffset = -width * Self.listParallaxFactor
+        runDetailSlide(Self.detailTransitionDuration, {
+            front?.animator().constant = push ? 0 : width
+            back?.animator().constant = push ? parallaxOffset : 0
+        }, { [weak self] in
+            completion()
+            self?.isTransitioningDetail = false
+            self?.runPendingDismissals()
         })
     }
 
-    /// Pops the edit screen and slides the list page back into place.
-    private func dismissTaskDetail() {
-        guard let detail = detailController, !isTransitioningDetail else { return }
-
-        listPageView.isHidden = false
-
-        guard shouldAnimateDetailTransition else {
-            listLeadingConstraint?.constant = 0
-            removeDetail(detail)
-            return
+    /// Runs the dismissals that waited for a slide. One that starts another
+    /// slide sends the rest back to wait for that one.
+    private func runPendingDismissals() {
+        let pending = pendingDismissals
+        pendingDismissals = []
+        for dismiss in pending {
+            dismiss()
         }
+    }
 
-        isTransitioningDetail = true
-        let offscreenLeading = containerView.bounds.width
-        NSAnimationContext.runAnimationGroup({ [detailLeadingConstraint, listLeadingConstraint] context in
-            context.duration = Self.detailTransitionDuration
+    /// The real slide: an ease-out `NSAnimationContext` group whose
+    /// completion hops back to the main actor.
+    private static func animateDetailSlide(
+        duration: TimeInterval,
+        changes: @escaping @MainActor () -> Void,
+        completion: @escaping @MainActor () -> Void
+    ) {
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = duration
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            detailLeadingConstraint?.animator().constant = offscreenLeading
-            listLeadingConstraint?.animator().constant = 0
-        }, completionHandler: { [weak self] in
-            Task { @MainActor in
-                guard let self else { return }
-                self.removeDetail(detail)
-                self.isTransitioningDetail = false
-            }
+            changes()
+        }, completionHandler: {
+            Task { @MainActor in completion() }
         })
+    }
+
+    /// Whether keyboard focus is inside `container`, so Escape keeps reaching
+    /// whichever editor is on screen after a subtask push or pop.
+    private static func firstResponder(in container: NSView) -> Bool {
+        focusedView(in: container) != nil
+    }
+
+    /// The view inside `container` with keyboard focus, if any; a field
+    /// being edited stands for its field editor.
+    private static func focusedView(in container: NSView) -> NSView? {
+        guard let responder = container.window?.firstResponder else { return nil }
+        let view: NSView?
+        if let textView = responder as? NSTextView, textView.isFieldEditor {
+            view = textView.delegate as? NSView
+        } else {
+            view = responder as? NSView
+        }
+        guard let view, view.isDescendant(of: container) else { return nil }
+        return view
     }
 
     private func removeDetail(_ detail: TaskDetailAppKitViewController) {
+        removeSubtaskDetail()
         detail.view.removeFromSuperview()
         detail.removeFromParent()
         detailPageView?.removeFromSuperview()
         detailPageView = nil
         detailController = nil
         detailLeadingConstraint = nil
+        detailContentLeadingConstraint = nil
     }
 
     private var shouldAnimateDetailTransition: Bool {
         view.window != nil
             && containerView.bounds.width > 0
-            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            && !prefersReducedMotion()
     }
 
     private func configureContentView(_ contentView: TaskListContentView) {
@@ -472,7 +692,11 @@ final class TaskListAppKitViewController: NSViewController {
             isLoading: pane.isLoading,
             isComposingNewList: isComposingNewList
         )
-        quickAddView.render(listTitle: listTitle)
+        quickAddView.render(
+            listTitle: listTitle,
+            offlineHint: appState.isOfflineWithSavedTasks ? AppState.offlineEditingHint : nil,
+            isEnabled: appState.canEditTasks
+        )
         searchBarView.render(
             searchText: pane.searchText,
             isSearching: pane.isSearching,
@@ -505,6 +729,8 @@ final class TaskListAppKitViewController: NSViewController {
     private func observeAppState() {
         appStateObserver.observe { [appState, pane] in
             _ = pane.isLoading
+            _ = appState.savedTasksDate
+            _ = appState.isOfflineWithSavedTasks
             _ = appState.taskLists
             _ = pane.selectedListId
             _ = pane.tasks

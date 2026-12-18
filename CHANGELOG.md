@@ -8,6 +8,7 @@
 ## Unreleased
 
 ### Added
+- **Open with your tasks when offline** — TaskMenu now saves your lists and tasks in its Caches folder and shows them as soon as it launches, before Google answers. With no connection, the saved tasks stay on screen, read-only ("Offline, changes are unavailable"), with a note saying when the list on screen was saved, and everything refreshes from Google once you are back online. Signing out deletes the saved copy. Google requests now give up after 15 seconds without an answer instead of a minute, so on a network that drops packets the refresh button stops spinning sooner.
 - Clickable links in tasks: web addresses (`https://…`, `www.…`) and email addresses in a task's title or notes show as links. Click one in the task list or in the task editor's notes to open it in your browser or mail app; clicking elsewhere on the row still opens the task, and editing shows the plain text.
 - Task rows show a one-line preview of the task's notes under the title, with a Settings switch to turn it off.
 - Sort by last modified, newest change first.
@@ -20,6 +21,9 @@
 ### Fixed
 - Settings keeps its scroll position when you change a setting instead of jumping back to the top.
 - Links in task titles no longer block dragging a row by its link text, and double-clicking a link no longer opens the task editor.
+- Subtasks shown in a task's edit screen can now be edited: clicking one slides its own editor in, like opening a task, and Back returns to the parent task (#15). A save that lands late closes only its own editor, VoiceOver can open a subtask with VO+Space, and Escape goes back even when no field has focus (clicking empty space in an editor now takes focus off its fields).
+- Going back from a task's edit screen returns keyboard focus to the task list, so the arrow keys, ⌘N and ⌘F work again without clicking first.
+- A task or subtask saved right as its edit screen opened (in demo mode, for example) now closes as it should, instead of staying open and leaving the parent task's subtasks unclickable until Done was pressed again.
 
 ## v1.7.0 (2026-10-19)
 

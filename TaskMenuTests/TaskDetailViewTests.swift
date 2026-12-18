@@ -58,6 +58,106 @@ final class TaskDetailViewTests: XCTestCase {
         }
     }
 
+    // MARK: - Subtask editing (#15)
+
+    /// Hosts the list page the way the popover does, without a window, so the
+    /// detail push and the subtask push happen instantly with no animation.
+    @MainActor
+    private func makeListController(state: AppState) -> TaskListAppKitViewController {
+        let controller = TaskListAppKitViewController(
+            appState: state,
+            pane: state.primaryPane,
+            onOpenSettings: {},
+            onRequestClose: {}
+        )
+        _ = controller.view
+        return controller
+    }
+
+    @MainActor
+    func testClickingSubtaskRowInTaskEditorOpensThatSubtask() {
+        let parent = makeTask(id: "p1", title: "Parent")
+        let child = makeTask(id: "c1", title: "Child", parent: "p1")
+        let (_, controller) = makeDetailController(task: parent, tasks: [parent, child])
+        var opened: [String] = []
+        controller.onOpenSubtask = { opened.append($0.id) }
+
+        let rows = controller.subtaskListStack.arrangedSubviews.compactMap { $0 as? TaskDetailSubtaskRow }
+        XCTAssertEqual(rows.map(\.taskID), ["c1"])
+        rows.first?.performOpen()
+
+        XCTAssertEqual(opened, ["c1"])
+    }
+
+    @MainActor
+    func testSubtaskEditorBackButtonNamesTheParentTask() {
+        let parent = makeTask(id: "p1", title: "Parent")
+        let child = makeTask(id: "c1", title: "Child", parent: "p1")
+        let state = AppState()
+        state.tasks = [parent, child]
+        let controller = TaskDetailAppKitViewController(
+            appState: state,
+            task: child,
+            backTitle: "Parent",
+            onDismiss: {}
+        )
+        _ = controller.view
+
+        XCTAssertEqual(controller.backButton?.title, "Parent")
+    }
+
+    @MainActor
+    func testOpeningSubtaskFromTaskEditorShowsSubtaskEditorAndBackKeepsParentEdits() async throws {
+        let state = await makeDemoAppState()
+        let parent = try XCTUnwrap(state.tasks.first { $0.id == "today-review" })
+        let child = try XCTUnwrap(state.tasks.first { $0.id == "today-review-api" })
+        let list = makeListController(state: state)
+
+        list.presentTaskDetail(for: parent)
+        let parentEditor = try XCTUnwrap(list.detailController)
+        parentEditor.titleField.stringValue = "Unsaved parent title"
+
+        parentEditor.openSubtask(child)
+        let subtaskEditor = try XCTUnwrap(list.subtaskDetailController)
+        XCTAssertEqual(subtaskEditor.taskID, "today-review-api")
+        XCTAssertEqual(subtaskEditor.titleField.stringValue, child.title)
+        XCTAssertTrue(parentEditor.view.isHidden, "the subtask editor replaces the task editor on screen")
+
+        subtaskEditor.cancelOperation(nil)
+
+        XCTAssertNil(list.subtaskDetailController)
+        XCTAssertTrue(list.detailController === parentEditor, "Back returns to the same task editor")
+        XCTAssertFalse(parentEditor.view.isHidden)
+        XCTAssertEqual(parentEditor.titleField.stringValue, "Unsaved parent title")
+    }
+
+    @MainActor
+    func testSavingSubtaskEditorUpdatesSubtaskAndReturnsToTaskEditor() async throws {
+        let state = await makeDemoAppState()
+        let parent = try XCTUnwrap(state.tasks.first { $0.id == "today-review" })
+        let child = try XCTUnwrap(state.tasks.first { $0.id == "today-review-api" })
+        let list = makeListController(state: state)
+
+        list.presentTaskDetail(for: parent)
+        let parentEditor = try XCTUnwrap(list.detailController)
+        parentEditor.openSubtask(child)
+        let subtaskEditor = try XCTUnwrap(list.subtaskDetailController)
+        subtaskEditor.titleField.stringValue = "Sync the API client"
+
+        subtaskEditor.saveTask()
+
+        await waitUntil { list.subtaskDetailController == nil }
+        XCTAssertNil(list.subtaskDetailController)
+        XCTAssertTrue(list.detailController === parentEditor)
+        XCTAssertEqual(state.tasks.first { $0.id == "today-review-api" }?.title, "Sync the API client")
+        XCTAssertNil(state.errorMessage)
+
+        let rowTitles = parentEditor.subtaskListStack.arrangedSubviews
+            .compactMap { $0 as? TaskDetailSubtaskRow }
+            .map(\.title)
+        XCTAssertTrue(rowTitles.contains("Sync the API client"), "the task editor shows the edited subtask")
+    }
+
     // MARK: - List picker
 
     @MainActor
