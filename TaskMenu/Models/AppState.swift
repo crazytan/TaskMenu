@@ -212,6 +212,10 @@ final class AppState {
     /// Shown in place of the quick-add prompt while saved tasks are shown
     /// offline.
     static let offlineEditingHint = "Offline, changes are unavailable"
+    /// The "Offline. Showing tasks saved at …" text last put in
+    /// `errorMessage`, so a later successful fetch clears that message and
+    /// no other.
+    private var shownOfflineMessage: String?
 
     /// The pane the popover always shows. Every single-pane accessor and
     /// mutation on `AppState` (`selectedListId`, `tasks`, `addTask(title:)`,
@@ -1722,7 +1726,9 @@ final class AppState {
                 let shownListSavedAt = primaryPane.selectedListId.flatMap { taskSavedAtByListID[$0] }
                 if showsSavedTasks, let savedAt = shownListSavedAt ?? savedTasksDate {
                     isOfflineWithSavedTasks = true
-                    errorMessage = Self.offlineMessage(savedAt: savedAt, now: currentDate())
+                    let message = Self.offlineMessage(savedAt: savedAt, now: currentDate())
+                    errorMessage = message
+                    shownOfflineMessage = message
                 } else {
                     errorMessage = "Network error: \(underlying.localizedDescription)"
                 }
@@ -1894,9 +1900,15 @@ final class AppState {
 
     /// A fetch from Google succeeded, by any path (the lists, the Refresh
     /// button, a list switch, the widget-change refresh, the menu-bar count
-    /// sweep): the app is back online, so the offline hint goes.
+    /// sweep): the app is back online, so the offline hint and the
+    /// "Offline. Showing tasks saved at …" message go.
     private func noteGoogleAnswered() {
         isOfflineWithSavedTasks = false
+        // Only the offline message: an unrelated error stays until dismissed.
+        if let shownOfflineMessage, errorMessage == shownOfflineMessage {
+            errorMessage = nil
+        }
+        shownOfflineMessage = nil
     }
 
     private func applyLoadedTasks(_ loadedTasks: [TaskItem], for token: TaskLoadToken) {

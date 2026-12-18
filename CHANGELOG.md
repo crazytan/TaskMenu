@@ -22,6 +22,7 @@
 ### Fixed
 - Offline saved tasks stay read-only until each list's own tasks have been fetched again. Before, reconnecting made every saved list editable as soon as the list names loaded, so changing a task whose fresh copy hadn't arrived yet could send its days-old title, notes and due date back to Google over newer edits.
 - Refresh now ends offline read-only mode once a list's tasks load, so after reconnecting, pressing ↻ (or a change made from the widget) brings back quick add and editing without reopening the popover.
+- The "Offline. Showing tasks saved at …" message goes away once Google answers again, instead of staying until another error replaced it.
 - Settings keeps its scroll position when you change a setting instead of jumping back to the top.
 - Links in task titles no longer block dragging a row by its link text, and double-clicking a link no longer opens the task editor.
 - The widget shows a list's new name after it is renamed, in the app or on the web, instead of keeping the old one until the list's tasks next refresh.

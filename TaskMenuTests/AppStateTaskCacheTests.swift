@@ -332,6 +332,49 @@ final class AppStateTaskCacheTests: XCTestCase {
         XCTAssertFalse(state.isOfflineWithSavedTasks)
     }
 
+    /// The offline message goes once Google answers, whether through the
+    /// lists (popover presentation) or a refresh of the tasks.
+    func testTheOfflineMessageClearsOnceALoadSucceeds() async {
+        signIn()
+        cacheStore.snapshot = savedSnapshot(savedAt: now.addingTimeInterval(-25 * 60))
+        await api.setOffline(true)
+        let state = makeState()
+        await state.bootstrapSignedInState()
+        XCTAssertEqual(state.errorMessage?.hasPrefix("Offline. Showing tasks saved at"), true)
+
+        await api.setOffline(false)
+        await state.refreshForMenuPresentation()
+        XCTAssertNil(state.errorMessage)
+    }
+
+    func testARefreshClearsTheOfflineMessage() async {
+        signIn()
+        cacheStore.snapshot = savedSnapshot(savedAt: now.addingTimeInterval(-25 * 60))
+        await api.setOffline(true)
+        let state = makeState()
+        await state.bootstrapSignedInState()
+        XCTAssertNotNil(state.errorMessage)
+
+        await api.setOffline(false)
+        await state.refreshTasks(in: state.primaryPane)
+        XCTAssertNil(state.errorMessage)
+    }
+
+    /// Any other error is left for the user to read.
+    func testASuccessfulLoadLeavesOtherErrorsAlone() async {
+        signIn()
+        cacheStore.snapshot = savedSnapshot()
+        await api.setOffline(true)
+        let state = makeState()
+        await state.bootstrapSignedInState()
+        state.errorMessage = "Server error 500: Backend Error"
+
+        await api.setOffline(false)
+        await state.refreshForMenuPresentation()
+
+        XCTAssertEqual(state.errorMessage, "Server error 500: Backend Error")
+    }
+
     /// (2) A refresh that fails slowly (a network that drops packets rather
     /// than refusing them) still ends the loading state and says offline.
     func testASlowFailingRefreshEndsLoadingAndSaysOffline() async {
