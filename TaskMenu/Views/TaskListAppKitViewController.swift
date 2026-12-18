@@ -53,6 +53,9 @@ final class TaskListAppKitViewController: NSViewController {
         _ completion: @escaping @MainActor () -> Void
     ) -> Void = TaskListAppKitViewController.animateDetailSlide
     private var hasPresentedCaptureDetail = false
+    /// What had focus on the list page when the editor was pushed, given
+    /// focus back when the editor closes while focus is inside it.
+    private weak var listFocusBeforeDetail: NSView?
 
     /// How far the list page parallax-slides behind an incoming detail page.
     private static let listParallaxFactor: CGFloat = 0.3
@@ -242,6 +245,7 @@ final class TaskListAppKitViewController: NSViewController {
         }
         // Same for the header's new-list field.
         closeNewListComposer()
+        listFocusBeforeDetail = Self.focusedView(in: listPageView)
 
         // Only the editor that is still on screen may close itself: a save
         // landing after a newer editor opened must leave that one alone.
@@ -277,8 +281,33 @@ final class TaskListAppKitViewController: NSViewController {
         guard let detail = detailController, !isTransitioningDetail else { return }
         listPageView.isHidden = false
         slide(push: false, front: detailLeadingConstraint, back: listLeadingConstraint) { [weak self] in
-            self?.removeDetail(detail)
+            guard let self else { return }
+            // Removing the focused editor would leave the window itself as
+            // first responder, off the responder chain ⌘N/⌘F travel, so
+            // focus goes back to the list. Judged once the slide ends, so
+            // a click elsewhere meanwhile (the other pane, a field) stands.
+            let hadFocus = detailPageView.map { Self.firstResponder(in: $0) } ?? false
+            removeDetail(detail)
+            if hadFocus {
+                restoreListFocus()
+            }
         }
+    }
+
+    /// Back on the list page: what had focus before the push if it is still
+    /// there, else the rows (the quick-add field when the list is empty).
+    private func restoreListFocus() {
+        guard let window = view.window else { return }
+        if let previous = listFocusBeforeDetail,
+           previous.window === window,
+           previous.isDescendant(of: listPageView),
+           window.makeFirstResponder(previous) {
+            return
+        }
+        if let rows = contentView.rowsFocusView, window.makeFirstResponder(rows) {
+            return
+        }
+        quickAddView.focusField()
     }
 
     /// Shows a subtask's editor over its parent's editor (#15), with the
@@ -435,12 +464,21 @@ final class TaskListAppKitViewController: NSViewController {
     /// Whether keyboard focus is inside `container`, so Escape keeps reaching
     /// whichever editor is on screen after a subtask push or pop.
     private static func firstResponder(in container: NSView) -> Bool {
-        guard let responder = container.window?.firstResponder else { return false }
-        if let textView = responder as? NSTextView, textView.isFieldEditor,
-           let field = textView.delegate as? NSView {
-            return field.isDescendant(of: container)
+        focusedView(in: container) != nil
+    }
+
+    /// The view inside `container` with keyboard focus, if any; a field
+    /// being edited stands for its field editor.
+    private static func focusedView(in container: NSView) -> NSView? {
+        guard let responder = container.window?.firstResponder else { return nil }
+        let view: NSView?
+        if let textView = responder as? NSTextView, textView.isFieldEditor {
+            view = textView.delegate as? NSView
+        } else {
+            view = responder as? NSView
         }
-        return (responder as? NSView)?.isDescendant(of: container) ?? false
+        guard let view, view.isDescendant(of: container) else { return nil }
+        return view
     }
 
     private func removeDetail(_ detail: TaskDetailAppKitViewController) {

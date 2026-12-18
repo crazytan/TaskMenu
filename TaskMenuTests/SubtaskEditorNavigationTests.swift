@@ -313,6 +313,146 @@ final class SubtaskEditorNavigationTests: XCTestCase {
         try pressEscape(in: window)
         await wait("Escape to go back to the list") { list.detailController == nil }
     }
+
+    // MARK: 5. Back on the list, the list has focus
+
+    /// The task rows (the outline view) have focus, inside `list`.
+    private func rowsHaveFocus(_ list: TaskListAppKitViewController) -> Bool {
+        guard let responder = list.view.window?.firstResponder as? NSView else { return false }
+        return responder is TaskListOutlineView && responder.isDescendant(of: list.view)
+    }
+
+    /// The text field being edited, if focus is in one.
+    private func focusedField(in window: NSWindow) -> NSTextField? {
+        guard let editor = window.firstResponder as? NSTextView, editor.isFieldEditor else { return nil }
+        return editor.delegate as? NSTextField
+    }
+
+    /// ⌘N and ⌘F travel the responder chain from the first responder; both
+    /// must reach the list and focus a field on its page (on the next turn
+    /// of the run loop, as the fields focus themselves).
+    private func assertNewTaskAndFilterReachTheList(
+        _ list: TaskListAppKitViewController,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws {
+        let window = try XCTUnwrap(list.view.window, file: file, line: line)
+        let start = try XCTUnwrap(window.firstResponder, file: file, line: line)
+        XCTAssertTrue(start.tryToPerform(#selector(TaskListAppKitViewController.focusQuickAdd(_:)), with: nil), "⌘N", file: file, line: line)
+        await wait("⌘N to focus quick add", file: file, line: line) { focusedField(in: window) != nil }
+        let quickAdd = try XCTUnwrap(focusedField(in: window), file: file, line: line)
+        XCTAssertTrue(quickAdd.isDescendant(of: list.view), file: file, line: line)
+
+        let fromQuickAdd = try XCTUnwrap(window.firstResponder, file: file, line: line)
+        XCTAssertTrue(fromQuickAdd.tryToPerform(#selector(TaskListAppKitViewController.focusFilterField(_:)), with: nil), "⌘F", file: file, line: line)
+        await wait("⌘F to focus the filter", file: file, line: line) {
+            focusedField(in: window).map { $0 !== quickAdd } ?? false
+        }
+        let filter = try XCTUnwrap(focusedField(in: window), file: file, line: line)
+        XCTAssertTrue(filter.isDescendant(of: list.view), file: file, line: line)
+    }
+
+    /// A task opened from its row with nothing else focused: Back (Escape)
+    /// hands focus back to the rows, so arrows and ⌘N/⌘F work at once.
+    func testBackFromAnEditorFocusesTheRows() async throws {
+        let state = await makeState(api: SlowEditsTasksAPI())
+        let list = makeWindowedList(state, reduceMotion: true)
+        let window = try XCTUnwrap(self.window)
+        window.makeFirstResponder(nil)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        let editor = try XCTUnwrap(list.detailController)
+        XCTAssertTrue(window.firstResponder === editor.view, "focus moves into the editor")
+
+        editor.cancelOperation(nil)
+        XCTAssertNil(list.detailController)
+        XCTAssertTrue(rowsHaveFocus(list), "focus: \(String(describing: window.firstResponder))")
+        try await assertNewTaskAndFilterReachTheList(list)
+    }
+
+    /// The rows have focus after a slide too, but only once it ends.
+    func testDoneFocusesTheRowsWhenTheSlideEnds() async throws {
+        let state = await makeState(api: SlowEditsTasksAPI())
+        let list = makeWindowedList(state, reduceMotion: false)
+        let slides = ManualSlides(on: list)
+        let window = try XCTUnwrap(self.window)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        slides.finish()
+        let editor = try XCTUnwrap(list.detailController)
+        window.makeFirstResponder(editor.titleField)
+
+        editor.saveTask()
+        await wait("the save to start the pop") { slides.count == 1 }
+        XCTAssertTrue(hasFocus(editor.titleField), "focus stays put during the slide")
+        slides.finish()
+        XCTAssertNil(list.detailController)
+        XCTAssertTrue(rowsHaveFocus(list), "focus: \(String(describing: window.firstResponder))")
+        try await assertNewTaskAndFilterReachTheList(list)
+    }
+
+    /// Delete and a move to another list close the editor the same way.
+    func testDeleteAndMoveFocusTheRows() async throws {
+        let state = await makeState(api: SlowEditsTasksAPI())
+        let list = makeWindowedList(state, reduceMotion: true)
+        let window = try XCTUnwrap(self.window)
+
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        try XCTUnwrap(list.detailController).deleteTask()
+        await wait("the delete to close the editor") { list.detailController == nil }
+        XCTAssertTrue(rowsHaveFocus(list), "after Delete, focus: \(String(describing: window.firstResponder))")
+
+        let remaining = try XCTUnwrap(state.rootTasks(in: state.primaryPane).first { !$0.isCompleted })
+        list.presentTaskDetail(for: remaining)
+        try XCTUnwrap(list.detailController).moveTask(toList: "demo-work")
+        await wait("the move to close the editor") { list.detailController == nil }
+        XCTAssertTrue(rowsHaveFocus(list), "after a move, focus: \(String(describing: window.firstResponder))")
+    }
+
+    /// Back from a subtask's editor and then its parent's ends on the rows.
+    func testBackThroughASubtaskEditorFocusesTheRows() async throws {
+        let state = await makeState(api: SlowEditsTasksAPI())
+        let list = makeWindowedList(state, reduceMotion: true)
+        let window = try XCTUnwrap(self.window)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        let parentEditor = try XCTUnwrap(list.detailController)
+        parentEditor.openSubtask(try task(state, "today-review-api"))
+
+        try pressEscape(in: window)
+        XCTAssertNil(list.subtaskDetailController)
+        try pressEscape(in: window)
+        XCTAssertNil(list.detailController)
+        XCTAssertTrue(rowsHaveFocus(list), "focus: \(String(describing: window.firstResponder))")
+    }
+
+    /// What had focus on the list page before the push gets it back.
+    func testBackReturnsFocusToTheFieldThatHadIt() async throws {
+        let state = await makeState(api: SlowEditsTasksAPI())
+        let list = makeWindowedList(state, reduceMotion: true)
+        let window = try XCTUnwrap(self.window)
+        list.focusQuickAdd(nil)
+        await wait("quick add to take focus") { focusedField(in: window) != nil }
+        let quickAdd = try XCTUnwrap(focusedField(in: window))
+
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        try XCTUnwrap(list.detailController).cancelOperation(nil)
+        XCTAssertTrue(focusedField(in: window) === quickAdd)
+    }
+
+    /// Focus that left the editor before it closed is not taken back.
+    func testClosingAnEditorWithoutFocusLeavesFocusAlone() async throws {
+        let state = await makeState(api: SlowEditsTasksAPI())
+        let list = makeWindowedList(state, reduceMotion: false)
+        let slides = ManualSlides(on: list)
+        let window = try XCTUnwrap(self.window)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        slides.finish()
+        let editor = try XCTUnwrap(list.detailController)
+
+        editor.cancelOperation(nil)
+        window.makeFirstResponder(nil)
+        slides.finish()
+        XCTAssertNil(list.detailController)
+        XCTAssertTrue(window.firstResponder === window, "focus: \(String(describing: window.firstResponder))")
+    }
 }
 
 /// Stands in for the navigation slide's animation: each slide jumps to its
