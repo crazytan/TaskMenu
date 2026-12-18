@@ -1029,8 +1029,9 @@ final class AppState {
 
     /// Renames `listID` to the trimmed `title` once Google confirms; the
     /// picker, the other pane and the widget catalog follow from
-    /// `taskLists`. Blank and unchanged titles are ignored, and so is a
-    /// read-only list (`canManageTaskList`). Failures surface through `errorMessage` and
+    /// `taskLists`, and the saved offline copy is saved again. Blank and
+    /// unchanged titles are ignored, and so is a read-only list
+    /// (`canManageTaskList`). Failures surface through `errorMessage` and
     /// leave the old title. Returns whether the list was renamed.
     @discardableResult
     func renameTaskList(_ listID: String, to title: String) async -> Bool {
@@ -1049,6 +1050,8 @@ final class AppState {
             guard isSignedIn, let index = taskLists.firstIndex(where: { $0.id == listID }) else { return false }
             taskLists[index].title = renamed.title
             publishCatalogToWidget()
+            // Or the next offline launch shows the old name.
+            scheduleTaskCacheSave()
             return true
         } catch {
             guard isSignedIn else { return false }
@@ -1087,8 +1090,9 @@ final class AppState {
     /// list, its cached tasks and its reminders go, every pane showing it
     /// moves to the next list (the previous one for the last), and the
     /// widget catalog is republished. A hidden secondary pane holding it is
-    /// cleared, so turning side by side on picks a list that exists. On an
-    /// error nothing changes and the error shows in the strip. The default
+    /// cleared, so turning side by side on picks a list that exists, and the
+    /// saved offline copy is saved again without it. On an error nothing
+    /// changes and the error shows in the strip. The default
     /// list is refused without asking Google. Returns whether the list was
     /// deleted.
     @discardableResult
@@ -1111,6 +1115,8 @@ final class AppState {
         taskLists.remove(at: index)
         taskCacheByListID[listID] = nil
         partiallyCachedListIDs.remove(listID)
+        taskSavedAtByListID[listID] = nil
+        savedOnlyListIDs.remove(listID)
         let nextListID = taskLists.isEmpty ? nil : taskLists[min(index, taskLists.count - 1)].id
 
         var listsToLoad: [(listID: String, pane: TaskListPane)] = []
@@ -1130,6 +1136,8 @@ final class AppState {
         }
         isLoading = primaryPane.isLoading || secondaryPane.isLoading
         publishCatalogToWidget()
+        // Or the next offline launch brings the deleted list back.
+        scheduleTaskCacheSave()
 
         let dueDateNotificationService = dueDateNotificationService
         await enqueueNotificationWork {

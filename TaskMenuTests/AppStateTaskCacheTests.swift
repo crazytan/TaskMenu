@@ -456,6 +456,39 @@ final class AppStateTaskCacheTests: XCTestCase {
         XCTAssertEqual(state.taskLists.map(\.title), ["Home", "Work"])
     }
 
+    /// Renaming and deleting a list save the offline copy again, so the next
+    /// offline launch shows the new name and not the deleted list. The
+    /// deleted list is shown in no pane, so no reload saves it for them.
+    func testRenamingAndDeletingAListKeepTheSavedCopyInStep() async {
+        signIn()
+        api = SwitchableTasksAPI(
+            taskLists: [makeList("list1", "Inbox"), makeList("list2", "Work"), makeList("list3", "Errands")],
+            tasksByListID: [
+                "list1": [makeTask("t1", "Server task")],
+                "list3": [makeTask("e1", "Errand")],
+            ]
+        )
+        let state = makeState()
+        await state.loadTaskLists()
+        await state.selectList("list3")
+        await state.selectList("list1")
+        await waitUntil { self.cacheStore.snapshot?.tasksByListID["list3"] != nil }
+
+        let renamed = await state.renameTaskList("list2", to: "Projects")
+        let deleted = await state.deleteTaskList("list3")
+        XCTAssertTrue(renamed)
+        XCTAssertTrue(deleted)
+        await waitUntil { self.cacheStore.snapshot?.taskLists.map(\.id) == ["list1", "list2"] }
+
+        XCTAssertEqual(cacheStore.snapshot?.taskLists.map(\.title), ["Inbox", "Projects"])
+        XCTAssertNil(cacheStore.snapshot?.tasksByListID["list3"])
+        XCTAssertNil(cacheStore.snapshot?.savedAtByListID?["list3"])
+
+        await api.setOffline(true)
+        let relaunched = makeState()
+        XCTAssertEqual(relaunched.taskLists.map(\.title), ["Inbox", "Projects"])
+    }
+
     /// (2) A refresh that fails slowly (a network that drops packets rather
     /// than refusing them) still ends the loading state and says offline.
     func testASlowFailingRefreshEndsLoadingAndSaysOffline() async {
