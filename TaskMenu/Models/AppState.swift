@@ -754,6 +754,9 @@ final class AppState {
     private let currentDate: @Sendable () -> Date
     /// Keeps `pendingEdits` and `pendingEditConflicts` across launches.
     private let pendingEditStore: any PendingEditStoring
+    /// Completions tapped in the widget while offline, waiting in the App
+    /// Group for this app to queue them (`importWidgetCompletions()`).
+    private let widgetPendingCompletions: any TaskWidgetPendingCompletionTaking
     /// Reports network path changes; nil means "always online".
     private let networkMonitor: (any NetworkPathMonitoring)?
     /// Read by the app delegate's automatic-check loop to pace re-checks.
@@ -807,6 +810,7 @@ final class AppState {
         taskCacheSaveDelay: Duration = .seconds(1),
         currentDate: @escaping @Sendable () -> Date = { Date() },
         pendingEditStore: any PendingEditStoring = NoOpPendingEditStore(),
+        widgetPendingCompletions: any TaskWidgetPendingCompletionTaking = NoOpTaskWidgetPendingCompletionStore(),
         networkMonitor: (any NetworkPathMonitoring)? = nil,
         menuBarCountRefreshInterval: Duration = .seconds(5 * 60),
         currentAppVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0",
@@ -824,6 +828,7 @@ final class AppState {
         self.taskCacheSaveDelay = taskCacheSaveDelay
         self.currentDate = currentDate
         self.pendingEditStore = pendingEditStore
+        self.widgetPendingCompletions = widgetPendingCompletions
         self.networkMonitor = networkMonitor
         self.menuBarCountRefreshInterval = menuBarCountRefreshInterval
         self.currentAppVersion = currentAppVersion
@@ -866,6 +871,7 @@ final class AppState {
         if isSignedIn {
             restoreSavedTasks()
             restorePendingEdits()
+            importWidgetCompletions()
         } else {
             // The widget can sign the app out by deleting the shared
             // credentials after Google rejects them; the signed-out
@@ -1070,6 +1076,7 @@ final class AppState {
                     kept: keptEdits
                 ))
             }
+            widgetPendingCompletions.clear()
         }
         keptEdits = []
         // Unconditional: sign-out, disconnect, and demo exit all funnel
@@ -2965,6 +2972,54 @@ final class AppState {
         pendingEditConflicts = snapshot.conflicts
     }
 
+    // MARK: - Widget completions made offline
+
+    /// Moves completions the widget saved while offline into the queue, and
+    /// shows them as completed. A task this app has loaded is queued as an
+    /// ordinary update (merging with any edit already queued for it); one
+    /// it has not is queued as a status-only completion, since the widget
+    /// never has a task's notes. Called at launch, when the widget signals a
+    /// change, and before "Sync and Sign Out".
+    func importWidgetCompletions() {
+        guard isSignedIn, !isDemoMode else { return }
+        let completions = widgetPendingCompletions.takeAll()
+        guard !completions.isEmpty else { return }
+        let modifiedAt = currentDate()
+        for completion in completions {
+            let listID = completion.listID
+            let shown = visiblePanes.first(where: { $0.selectedListId == listID })?.tasks
+                ?? taskCacheByListID[listID]
+            if let original = shown?.first(where: { $0.id == completion.task.id }) {
+                guard !original.isCompleted else { continue }
+                var completed = original.stampedAsModified(at: modifiedAt)
+                completed.isCompleted = true
+                commitTaskChange(to: listID) { tasks in
+                    if let index = tasks.firstIndex(where: { $0.id == completed.id }) {
+                        tasks[index] = completed
+                    }
+                }
+                pendingEdits.enqueue(.update(listID: listID, before: original, after: completed))
+            } else {
+                let seen = completion.task
+                let task = TaskItem(
+                    id: seen.id,
+                    title: seen.title,
+                    notes: nil,
+                    status: seen.status,
+                    due: seen.due,
+                    selfLink: nil,
+                    parent: seen.parent,
+                    position: seen.position,
+                    updated: seen.updated
+                )
+                pendingEdits.enqueue(.complete(listID: listID, task: task))
+            }
+        }
+        // Sent by the next load or refresh, which syncs the queue first.
+        savePendingEdits()
+        scheduleTaskCacheSave()
+    }
+
     // MARK: - Pending markers
 
     /// Whether a queued edit still has to reach Google for this task: the
@@ -2977,6 +3032,7 @@ final class AppState {
             case let .createTask(_, task): task.id == taskID
             case let .update(_, _, after): after.id == taskID
             case let .move(_, task, _, _, _): task.id == taskID
+            case let .complete(_, task): task.id == taskID
             // A deleted task has no row; a list creation has no task.
             case .delete, .createList: false
             }
@@ -3002,6 +3058,8 @@ final class AppState {
     /// as a surprise at some later sync.
     func signOutAfterSync(disconnecting: Bool = false) async {
         let kind: PendingSignOut = disconnecting ? .disconnect : .signOut
+        // Completions the widget saved while offline are synced too.
+        importWidgetCompletions()
         guard isSignedIn, !isDemoMode else {
             await performSignOut(kind)
             return
@@ -3061,6 +3119,13 @@ final class AppState {
             own.kept = nil
             keptEdits = (saved.kept ?? []) + [own].filter { !$0.isEmpty }
             claimKeptEdits()
+        }
+        if pendingEdits.isEmpty, pendingEditConflicts.isEmpty {
+            // Widget completions waiting from before belong to the account
+            // that left, like its queue.
+            widgetPendingCompletions.clear()
+        } else {
+            importWidgetCompletions()
         }
         await loadTaskLists()
     }
@@ -3393,6 +3458,13 @@ final class AppState {
                 guard isSignedIn else { return .stopped }
                 return .sent
 
+            case let .complete(listID, task):
+                // Status only: the widget never had the task's notes.
+                let result = try await api.setTaskCompleted(listId: listID, taskId: task.id)
+                guard isSignedIn else { return .stopped }
+                recordWrite(result)
+                return .sent
+
             case let .move(listID, task, parentID, previousID, destinationListID):
                 let result = try await api.moveTask(
                     listId: listID,
@@ -3412,7 +3484,8 @@ final class AppState {
                 return .sent
             }
         } catch {
-            if case APIError.serverError(404, _) = error, edit.updatesTask(edit.taskID ?? "") {
+            if case APIError.serverError(404, _) = error,
+               edit.updatesTask(edit.taskID ?? "") || edit.completesTask(edit.taskID ?? "") {
                 return .conflict(.deletedElsewhere, serverTask: nil)
             }
             return outcome(for: error)
