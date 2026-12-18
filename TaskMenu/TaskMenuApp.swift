@@ -776,6 +776,8 @@ private actor OfflineTestingWindowTasksAPI: TasksAPIProtocol {
 
     func listTaskLists() async throws -> [TaskList] { throw offline() }
     func createTaskList(title: String) async throws -> TaskList { throw offline() }
+    func renameTaskList(listId: String, title: String) async throws -> TaskList { throw offline() }
+    func deleteTaskList(listId: String) async throws { throw offline() }
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] { throw offline() }
     func createTask(listId: String, title: String, notes: String?, due: String?, parentId: String?) async throws -> TaskItem {
         throw offline()

@@ -497,6 +497,24 @@ private actor SwitchableTasksAPI: TasksAPIProtocol {
         return list
     }
 
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        mutationCallCount += 1
+        try await failIfOffline()
+        guard let index = taskLists.firstIndex(where: { $0.id == listId }) else {
+            throw APIError.serverError(404, nil)
+        }
+        let renamed = TaskList(id: listId, title: title, selfLink: nil, updated: nil)
+        taskLists[index] = renamed
+        return renamed
+    }
+
+    func deleteTaskList(listId: String) async throws {
+        mutationCallCount += 1
+        try await failIfOffline()
+        taskLists.removeAll { $0.id == listId }
+        tasksByListID[listId] = nil
+    }
+
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
         try await failIfOffline()
         return tasksByListID[listId] ?? []
