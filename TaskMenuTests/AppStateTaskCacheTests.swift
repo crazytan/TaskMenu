@@ -50,6 +50,13 @@ final class AppStateTaskCacheTests: XCTestCase {
 
     // MARK: - Helpers
 
+    /// The temporary folders `--testing-window` launches create.
+    private nonisolated static func testingWindowFolders() -> Set<URL> {
+        let directory = FileManager.default.temporaryDirectory
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        return Set(names.filter { $0.hasPrefix("TaskMenu.TestingWindow.") }.map { directory.appendingPathComponent($0) })
+    }
+
     private func makeList(_ id: String, _ title: String) -> TaskList {
         TaskList(id: id, title: title, selfLink: nil, updated: nil)
     }
@@ -492,6 +499,14 @@ final class AppStateTaskCacheTests: XCTestCase {
     /// session in after `init`; the saved copy must survive the signed-out
     /// `init` clearing the store, so the launch opens on it.
     func testTheOfflineTestingWindowOpensOnItsSavedTasks() {
+        // The launch makes its own temporary cache and widget folders; remove
+        // them afterwards rather than leave two behind on every run.
+        let foldersBefore = Self.testingWindowFolders()
+        addTeardownBlock {
+            for folder in Self.testingWindowFolders().subtracting(foldersBefore) {
+                try? FileManager.default.removeItem(at: folder)
+            }
+        }
         let state = TaskMenuAppDelegate.makeTestingWindowAppState(
             arguments: ["TaskMenu", "--testing-window", "--offline"]
         )
