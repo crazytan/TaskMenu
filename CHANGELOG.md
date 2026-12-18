@@ -24,6 +24,7 @@
 - Refresh now ends offline read-only mode once a list's tasks load, so after reconnecting, pressing ↻ (or a change made from the widget) brings back quick add and editing without reopening the popover.
 - The "Offline. Showing tasks saved at …" message goes away once Google answers again, instead of staying until another error replaced it.
 - Renaming and deleting a list now respect offline read-only mode: the "…" menu's Rename and Delete are off while a list shows its saved copy, and a rename or delete updates the saved copy, so the next offline launch shows the new name and no deleted list.
+- The list picker's "New List…" is turned off, with "Offline, changes are unavailable" under it, while saved tasks are shown offline, instead of opening a field whose new list was silently refused. It comes back once Refresh succeeds.
 - Settings keeps its scroll position when you change a setting instead of jumping back to the top.
 - Links in task titles no longer block dragging a row by its link text, and double-clicking a link no longer opens the task editor.
 - The widget shows a list's new name after it is renamed, in the app or on the web, instead of keeping the old one until the list's tasks next refresh.

@@ -191,6 +191,15 @@ final class AppState {
     /// edits made elsewhere.
     private(set) var savedOnlyListIDs: Set<String> = []
 
+    /// Whether a list can be created: not while the lists are the saved copy
+    /// (`savedTasksDate`) and Google hasn't answered since they were restored.
+    /// A successful fetch of any list's tasks (Refresh, say) counts, so New
+    /// List… comes back with the rest of the page instead of waiting for the
+    /// lists to be fetched on the next popover presentation.
+    var canCreateTaskList: Bool { savedTasksDate == nil || hasReachedGoogleSinceRestore }
+    /// Set by any successful fetch, cleared when saved tasks are restored.
+    private var hasReachedGoogleSinceRestore = false
+
     /// Whether tasks in the primary pane's list can be changed; see
     /// `canEditTasks(in:)`.
     var canEditTasks: Bool { canEditTasks(in: primaryPane) }
@@ -843,6 +852,7 @@ final class AppState {
         taskStateGeneration += 1
         savedTasksDate = nil
         savedOnlyListIDs = []
+        hasReachedGoogleSinceRestore = false
         isOfflineWithSavedTasks = false
         taskSavedAtByListID = [:]
         // A pending save would write the signed-out account's tasks back.
@@ -973,13 +983,13 @@ final class AppState {
     /// `taskLists`, and selects it in `pane` (the primary when nil). Blank
     /// titles are ignored. Failures surface through `errorMessage`; nothing is
     /// added optimistically, so there is no rollback. Returns the created
-    /// list, or nil when nothing was created. Ignored while the lists are the
-    /// saved copy (`savedTasksDate` set), like the task mutations.
+    /// list, or nil when nothing was created. Ignored while read-only
+    /// (`canCreateTaskList`), like the task mutations.
     @discardableResult
     func createTaskList(title: String, in pane: TaskListPane? = nil) async -> TaskList? {
         let pane = pane ?? primaryPane
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedTitle.isEmpty, isSignedIn, savedTasksDate == nil else { return nil }
+        guard !trimmedTitle.isEmpty, isSignedIn, canCreateTaskList else { return nil }
         do {
             let list = try await api.createTaskList(title: trimmedTitle)
             // Sign-out (or leaving the demo) during the request cleared the
@@ -1926,6 +1936,7 @@ final class AppState {
     /// "Offline. Showing tasks saved at …" message go.
     private func noteGoogleAnswered() {
         isOfflineWithSavedTasks = false
+        hasReachedGoogleSinceRestore = true
         // Only the offline message: an unrelated error stays until dismissed.
         if let shownOfflineMessage, errorMessage == shownOfflineMessage {
             errorMessage = nil
@@ -1960,6 +1971,7 @@ final class AppState {
         taskSavedAtByListID = Dictionary(uniqueKeysWithValues: taskCacheByListID.keys.map { ($0, snapshot.savedAt(forList: $0)) })
         savedTasksDate = snapshot.savedAt
         savedOnlyListIDs = knownListIDs
+        hasReachedGoogleSinceRestore = false
         reconcilePaneSelections()
         for pane in visiblePanes {
             if let listId = pane.selectedListId {

@@ -134,6 +134,26 @@ final class OfflineSavedTasksViewTests: XCTestCase {
         XCTAssertEqual(menuItem(of: list, startingWith: "Delete List")?.isEnabled, true)
     }
 
+    /// The picker's New List… is off, saying why, while read-only, and
+    /// comes back once Refresh reaches Google, before the lists themselves
+    /// are fetched again.
+    func testNewListIsOffWhileReadOnlyAndBackAfterRefresh() async {
+        let api = FlakyTasksAPI()
+        await api.setOffline(true)
+        let state = makeState(api: api)
+        let list = makeList(state)
+        await state.bootstrapSignedInState()
+        await wait("the offline hint") { list.newListMenuItem?.subtitle == AppState.offlineEditingHint }
+
+        XCTAssertEqual(list.newListMenuItem?.isEnabled, false)
+
+        await api.setOffline(false)
+        list.pressRefreshButton()
+        await wait("New List… to come back") { list.newListMenuItem?.isEnabled == true }
+        XCTAssertNil(list.newListMenuItem?.subtitle)
+        XCTAssertNotNil(state.savedTasksDate, "only the tasks were fetched")
+    }
+
     private func menuItem(of list: TaskListAppKitViewController, startingWith prefix: String) -> NSMenuItem? {
         list.overflowMenu().items.first { $0.title.hasPrefix(prefix) }
     }

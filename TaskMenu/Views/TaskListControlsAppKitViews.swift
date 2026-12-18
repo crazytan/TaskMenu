@@ -67,6 +67,9 @@ final class TaskListHeaderView: NSView {
     /// The list the "…" menu's Rename and Delete items name, nil without one.
     private var menuListTitle: String?
     private var canRenameList = true
+    /// Off while lists can't be created (read-only); `newListNote` says why.
+    private var canCreateList = true
+    private var newListNote: String?
     private var canDeleteList = false
     private var isDefaultList = false
     /// Replaces the header row while a delete waits for confirmation.
@@ -122,6 +125,8 @@ final class TaskListHeaderView: NSView {
         isLoading: Bool,
         isComposingNewList: Bool = false,
         isRenamingList: Bool = false,
+        canCreateList: Bool = true,
+        newListNote: String? = nil,
         canRenameList: Bool = true,
         canDeleteList: Bool = false,
         isDefaultList: Bool = false,
@@ -133,6 +138,8 @@ final class TaskListHeaderView: NSView {
         lastSelectedListID = selectedListID
         menuListTitle = taskLists.first { $0.id == selectedListID }?.title
         self.canRenameList = canRenameList
+        self.canCreateList = canCreateList
+        self.newListNote = newListNote
         self.canDeleteList = canDeleteList
         self.isDefaultList = isDefaultList
         rebuildListMenu(taskLists: taskLists, selectedListID: selectedListID)
@@ -174,6 +181,8 @@ final class TaskListHeaderView: NSView {
     }
 
     var isRefreshEnabled: Bool { refreshButton.isEnabled }
+    /// For tests: the list picker's "New List…" item.
+    var newListMenuItemForTesting: NSMenuItem? { newListMenuItem }
     /// For tests: what a click on the Refresh button does.
     func pressRefresh() { refreshButton.onPress?() }
 
@@ -436,7 +445,10 @@ final class TaskListHeaderView: NSView {
         // treats it as a list; it is matched by identity instead.
         let newListItem = NSMenuItem(title: "New List…", action: #selector(newListMenuItemSelected(_:)), keyEquivalent: "")
         newListItem.target = self
-        newListItem.isEnabled = true
+        newListItem.isEnabled = canCreateList
+        if !canCreateList {
+            newListItem.subtitle = newListNote
+        }
         menu.addItem(newListItem)
         newListMenuItem = newListItem
 
@@ -608,6 +620,7 @@ final class TaskListHeaderView: NSView {
         } else {
             listPopup.select(nil)
         }
+        guard canCreateList else { return }
         onBeginNewList?()
     }
 }

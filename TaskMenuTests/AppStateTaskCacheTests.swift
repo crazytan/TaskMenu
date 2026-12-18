@@ -401,6 +401,7 @@ final class AppStateTaskCacheTests: XCTestCase {
         await state.moveTask(makeTask("c2", "Second"), toParent: nil, after: nil)
         await state.moveTask(makeTask("c1", "First"), toParent: "c2", after: nil)
 
+        XCTAssertFalse(state.canCreateTaskList)
         XCTAssertNil(created)
         XCTAssertEqual(state.taskLists.map(\.id), ["list1", "list2"])
         XCTAssertEqual(state.tasks.map(\.id), ["c1", "c2"])
@@ -487,6 +488,25 @@ final class AppStateTaskCacheTests: XCTestCase {
         await api.setOffline(true)
         let relaunched = makeState()
         XCTAssertEqual(relaunched.taskLists.map(\.title), ["Inbox", "Projects"])
+    }
+
+    /// Creating a list comes back once Google answers a refresh, even
+    /// though the lists themselves are still the saved copy.
+    func testCreatingAListComesBackAfterARefreshSucceeds() async {
+        signIn()
+        cacheStore.snapshot = savedSnapshot()
+        await api.setOffline(true)
+        let state = makeState()
+        await state.bootstrapSignedInState()
+        XCTAssertFalse(state.canCreateTaskList)
+
+        await api.setOffline(false)
+        await state.refreshTasks(in: state.primaryPane)
+
+        XCTAssertNotNil(state.savedTasksDate)
+        XCTAssertTrue(state.canCreateTaskList)
+        let created = await state.createTaskList(title: "Groceries")
+        XCTAssertNotNil(created)
     }
 
     /// (2) A refresh that fails slowly (a network that drops packets rather

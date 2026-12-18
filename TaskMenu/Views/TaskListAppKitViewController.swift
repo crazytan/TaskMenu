@@ -38,6 +38,8 @@ final class TaskListAppKitViewController: NSViewController {
     func canOpenTasks() -> Bool { contentView.canOpenTasks }
     /// Presses the header's Refresh button, as a click would.
     func pressRefreshButton() { headerView.pressRefresh() }
+    /// The list picker's "New List…" item as it would pop up now.
+    var newListMenuItem: NSMenuItem? { headerView.newListMenuItemForTesting }
     /// The header's "…" menu as it would pop up now.
     func overflowMenu() -> NSMenu { headerView.overflowMenu() }
     private let searchBarView = TaskSearchBarView()
@@ -667,7 +669,7 @@ final class TaskListAppKitViewController: NSViewController {
     /// Idempotent: the popup can dispatch "New List…" through both the item's
     /// action and its own, so a double fire must not re-render twice.
     private func openNewListComposer() {
-        guard !isComposingNewList else { return }
+        guard !isComposingNewList, appState.canCreateTaskList else { return }
         isRenamingList = false
         deleteConfirmation = nil
         isComposingNewList = true
@@ -812,6 +814,8 @@ final class TaskListAppKitViewController: NSViewController {
             isLoading: pane.isLoading,
             isComposingNewList: isComposingNewList,
             isRenamingList: isRenamingList,
+            canCreateList: appState.canCreateTaskList,
+            newListNote: appState.isOfflineWithSavedTasks ? AppState.offlineEditingHint : nil,
             canRenameList: selectedListID.map(appState.canManageTaskList) ?? false,
             canDeleteList: selectedListID.map(appState.canDeleteTaskList) ?? false,
             isDefaultList: selectedListID != nil && selectedListID == appState.defaultTaskListID,
@@ -860,6 +864,7 @@ final class TaskListAppKitViewController: NSViewController {
             _ = pane.isLoading
             _ = appState.savedTasksDate
             _ = appState.savedOnlyListIDs
+            _ = appState.canCreateTaskList
             _ = appState.isOfflineWithSavedTasks
             _ = appState.taskLists
             _ = pane.selectedListId
