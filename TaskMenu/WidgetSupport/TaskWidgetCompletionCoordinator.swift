@@ -9,13 +9,18 @@ enum TaskWidgetCompletionResult: Sendable, Equatable {
     /// not; the authoritative refetch was still attempted/published so the
     /// shared cache reflects server truth rather than a false "all done".
     case partialFailure
-    /// The task-completion request itself failed transiently (network/
-    /// server/decode). Nothing was written; the cached task remains visible.
+    /// The task-completion request itself failed for a reason other than
+    /// being offline (server/decode), or an offline completion could not be
+    /// saved for later. Nothing was written; the cached task remains visible.
     case transientFailure
     /// Google definitively rejected the credentials, or there were none to
     /// begin with. Shared credentials and the entire cached snapshot are
     /// cleared when there was something to clear.
     case authFailure
+    /// Google could not be reached. The task (and its open direct
+    /// children) was saved to the pending-completion file for TaskMenu to
+    /// send once it is back online, and hidden from the cached list.
+    case queued
     /// `taskID` was not found under `listID` in the shared cache. Treated as
     /// untrusted input: refuse to mutate anything Google-side on the word of
     /// a persisted id/title the widget itself never confirmed.
@@ -70,6 +75,13 @@ enum TaskWidgetCompletionCoordinator {
         // fetch that happens to finish (i.e. get published) after this
         // completion commits.
         let requestStartedAt = Date()
+        let openChildren = cachedList.tasks.filter { $0.parent == taskID }
+
+        // A task TaskMenu created offline has no Google id yet; only the app
+        // can send it, so it waits in the queue like an offline tap.
+        if taskID.hasPrefix(Self.temporaryIDPrefix) {
+            return queue(taskIDs: [taskID] + openChildren.map(\.id), in: cachedList, store: store)
+        }
 
         do {
             _ = try await api.setTaskCompleted(listId: listID, taskId: taskID)
@@ -78,6 +90,9 @@ enum TaskWidgetCompletionCoordinator {
             let cleared = (try? store.clear()) != nil
             return TaskWidgetCompletionOutcome(result: .authFailure, sharedStateChanged: cleared)
         } catch {
+            if TaskWidgetPendingCompletionStore.isOfflineError(error) {
+                return queue(taskIDs: [taskID] + openChildren.map(\.id), in: cachedList, store: store)
+            }
             return TaskWidgetCompletionOutcome(result: .transientFailure, sharedStateChanged: false)
         }
 
@@ -88,10 +103,28 @@ enum TaskWidgetCompletionCoordinator {
         // open tasks (the snapshot invariant), so an already-completed
         // child is never present here to begin with.
         var anyChildFailed = false
-        for child in cachedList.tasks where child.parent == taskID {
+        var offlineChildIDs: [String] = []
+        for child in openChildren {
             do {
                 _ = try await api.setTaskCompleted(listId: listID, taskId: child.id)
             } catch {
+                if TaskWidgetPendingCompletionStore.isOfflineError(error) {
+                    offlineChildIDs.append(child.id)
+                } else {
+                    anyChildFailed = true
+                }
+            }
+        }
+
+        // A child the connection dropped on waits in the queue, so it is
+        // neither lost nor reported as a failure. Queued before the refetch
+        // so the refetch's publish leaves it out.
+        var sharedStateChanged = false
+        if !offlineChildIDs.isEmpty {
+            let queued = queue(taskIDs: offlineChildIDs, in: cachedList, store: store)
+            if queued.result == .queued {
+                sharedStateChanged = true
+            } else {
                 anyChildFailed = true
             }
         }
@@ -99,14 +132,13 @@ enum TaskWidgetCompletionCoordinator {
         // Always attempt the authoritative refetch/publish, whether or not
         // every child succeeded, so the shared cache never claims a
         // completion Google did not actually record.
-        var sharedStateChanged = false
         if let refreshed = try? await api.listTasks(listId: listID, showCompleted: false, showHidden: false) {
             let minimized = TaskWidgetTimelineLoader.minimize(refreshed)
             let listSnapshot = TaskWidgetListSnapshot(
                 id: listID, title: cachedList.title, refreshedAt: Date(), refreshStartedAt: requestStartedAt, tasks: minimized
             )
-            if let accepted = try? store.replaceList(listSnapshot, requestStartedAt: requestStartedAt) {
-                sharedStateChanged = accepted
+            if let accepted = try? store.replaceList(listSnapshot, requestStartedAt: requestStartedAt), accepted {
+                sharedStateChanged = true
             }
         }
 
@@ -114,5 +146,32 @@ enum TaskWidgetCompletionCoordinator {
             result: anyChildFailed ? .partialFailure : .success,
             sharedStateChanged: sharedStateChanged
         )
+    }
+
+    /// Matches `PendingEditQueue.temporaryIDPrefix` (app-only), the prefix
+    /// of ids TaskMenu gives tasks it created offline.
+    static let temporaryIDPrefix = "local-"
+
+    /// Saves completions of `taskIDs` (in `list`) for TaskMenu to send, and
+    /// hides those tasks from the cached list. `.transientFailure` when the
+    /// file can't be written (no App Group): then nothing changed.
+    private static func queue(
+        taskIDs: [String],
+        in list: TaskWidgetListSnapshot,
+        store: TaskWidgetSnapshotStore
+    ) -> TaskWidgetCompletionOutcome {
+        let now = Date()
+        let completions = taskIDs.compactMap { id in
+            list.tasks.first(where: { $0.id == id }).map {
+                TaskWidgetPendingCompletion(listID: list.id, task: $0, queuedAt: now)
+            }
+        }
+        do {
+            try store.pendingCompletions.append(completions)
+        } catch {
+            return TaskWidgetCompletionOutcome(result: .transientFailure, sharedStateChanged: false)
+        }
+        _ = try? store.removeTasks(Set(taskIDs), fromList: list.id)
+        return TaskWidgetCompletionOutcome(result: .queued, sharedStateChanged: true)
     }
 }
