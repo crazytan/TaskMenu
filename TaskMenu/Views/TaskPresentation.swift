@@ -149,6 +149,8 @@ struct TaskListTaskEntry {
     let task: TaskItem
     let indentLevel: Int
     let section: TaskRowSection
+    /// A queued edit of this task has not reached Google yet.
+    var isPending = false
 }
 
 /// Pure read helpers over one pane's tasks and filter (the primary pane when

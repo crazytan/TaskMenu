@@ -1,0 +1,420 @@
+import XCTest
+@testable import TaskMenu
+
+/// A Google Tasks stand-in for the offline edit queue tests: it keeps server
+/// state, stamps `updated` on every write, records writes in order, and can
+/// go offline, fail one write, change a task "on another device", or pause
+/// before a write so a test can look at the replay mid-way.
+actor ServerTasksAPI: TasksAPIProtocol {
+    static let baseUpdated = "2026-12-10T10:00:00.000Z"
+    static let elsewhereUpdated = "2026-12-11T10:00:00.000Z"
+
+    private var taskLists: [TaskList]
+    private var tasksByListID: [String: [TaskItem]]
+    private var isOffline = false
+    private var nextID = 1
+    private var writeStamp = 0
+    /// Writes in the order Google received them, e.g. "update t1 Buy oat milk".
+    private(set) var writes: [String] = []
+    private var failures: [String: Error] = [:]
+    private var pauseBeforeWrite: Int?
+    private var pausedContinuation: CheckedContinuation<Void, Never>?
+    private(set) var isPaused = false
+
+    init(taskLists: [TaskList], tasksByListID: [String: [TaskItem]]) {
+        self.taskLists = taskLists
+        self.tasksByListID = tasksByListID
+    }
+
+    // MARK: Test controls
+
+    func setOffline(_ offline: Bool) {
+        isOffline = offline
+    }
+
+    /// The next write whose log line starts with `prefix` throws `error`.
+    func failWrite(startingWith prefix: String, with error: Error) {
+        failures[prefix] = error
+    }
+
+    /// Suspends before the write numbered `index` (1-based) until `resume()`.
+    func pause(beforeWrite index: Int) {
+        pauseBeforeWrite = index
+    }
+
+    func resume() {
+        isPaused = false
+        pausedContinuation?.resume()
+        pausedContinuation = nil
+    }
+
+    /// Changes a task the way another device would.
+    func editElsewhere(_ taskID: String, in listID: String, title: String) {
+        guard let index = tasksByListID[listID]?.firstIndex(where: { $0.id == taskID }),
+              let task = tasksByListID[listID]?[index]
+        else { return }
+        tasksByListID[listID]?[index] = Self.copy(task, title: title, updated: Self.elsewhereUpdated)
+    }
+
+    /// Deletes a task the way another device would.
+    func deleteElsewhere(_ taskID: String, in listID: String) {
+        tasksByListID[listID]?.removeAll { $0.id == taskID }
+    }
+
+    func serverTasks(in listID: String) -> [TaskItem] {
+        tasksByListID[listID] ?? []
+    }
+
+    func serverLists() -> [TaskList] {
+        taskLists
+    }
+
+    // MARK: Helpers
+
+    static func copy(
+        _ task: TaskItem,
+        id: String? = nil,
+        title: String? = nil,
+        parent: String?? = nil,
+        updated: String?
+    ) -> TaskItem {
+        TaskItem(
+            id: id ?? task.id,
+            title: title ?? task.title,
+            notes: task.notes,
+            status: task.status,
+            due: task.due,
+            selfLink: task.selfLink,
+            parent: parent ?? task.parent,
+            position: task.position,
+            updated: updated
+        )
+    }
+
+    private func failIfOffline() throws {
+        if isOffline {
+            throw APIError.networkError(URLError(.notConnectedToInternet))
+        }
+    }
+
+    private func write(_ line: String) async throws {
+        try failIfOffline()
+        if let pauseBeforeWrite, pauseBeforeWrite == writes.count + 1 {
+            self.pauseBeforeWrite = nil
+            isPaused = true
+            await withCheckedContinuation { continuation in
+                pausedContinuation = continuation
+            }
+            try failIfOffline()
+        }
+        if let prefix = failures.keys.first(where: { line.hasPrefix($0) }), let error = failures[prefix] {
+            failures[prefix] = nil
+            throw error
+        }
+        writes.append(line)
+    }
+
+    private func nextUpdated() -> String {
+        writeStamp += 1
+        return String(format: "2026-12-12T10:%02d:00.000Z", writeStamp)
+    }
+
+    // MARK: TasksAPIProtocol
+
+    func listTaskLists() async throws -> [TaskList] {
+        try failIfOffline()
+        return taskLists
+    }
+
+    func createTaskList(title: String) async throws -> TaskList {
+        try await write("createList \(title)")
+        let list = TaskList(id: "srv-list-\(nextID)", title: title, selfLink: nil, updated: nil)
+        nextID += 1
+        taskLists.append(list)
+        tasksByListID[list.id] = []
+        return list
+    }
+
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        try await write("renameList \(listId) \(title)")
+        guard let index = taskLists.firstIndex(where: { $0.id == listId }) else {
+            throw APIError.serverError(404, nil)
+        }
+        let renamed = TaskList(id: listId, title: title, selfLink: taskLists[index].selfLink, updated: nil)
+        taskLists[index] = renamed
+        return renamed
+    }
+
+    func deleteTaskList(listId: String) async throws {
+        try await write("deleteList \(listId)")
+        guard taskLists.contains(where: { $0.id == listId }) else {
+            throw APIError.serverError(404, nil)
+        }
+        taskLists.removeAll { $0.id == listId }
+        tasksByListID[listId] = nil
+    }
+
+    func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
+        try failIfOffline()
+        guard taskLists.contains(where: { $0.id == listId }) else {
+            throw APIError.serverError(404, nil)
+        }
+        return tasksByListID[listId] ?? []
+    }
+
+    func createTask(listId: String, title: String, notes: String?, due: String?, parentId: String?) async throws -> TaskItem {
+        try await write("create \(listId) \(title)" + (parentId.map { " under \($0)" } ?? ""))
+        guard taskLists.contains(where: { $0.id == listId }) else {
+            throw APIError.serverError(404, nil)
+        }
+        let task = TaskItem(
+            id: "srv-\(nextID)",
+            title: title,
+            notes: notes,
+            status: .needsAction,
+            due: due,
+            selfLink: nil,
+            parent: parentId,
+            position: nil,
+            updated: nextUpdated()
+        )
+        nextID += 1
+        tasksByListID[listId, default: []].insert(task, at: 0)
+        return task
+    }
+
+    func updateTask(listId: String, taskId: String, task: TaskItem) async throws -> TaskItem {
+        try await write("update \(taskId) \(task.title)" + (task.isCompleted ? " completed" : ""))
+        guard let index = tasksByListID[listId]?.firstIndex(where: { $0.id == taskId }) else {
+            throw APIError.serverError(404, nil)
+        }
+        let stored = Self.copy(task, id: taskId, updated: nextUpdated())
+        tasksByListID[listId]?[index] = stored
+        return stored
+    }
+
+    func deleteTask(listId: String, taskId: String) async throws {
+        try await write("delete \(taskId)")
+        guard tasksByListID[listId]?.contains(where: { $0.id == taskId }) == true else {
+            throw APIError.serverError(404, nil)
+        }
+        let removed = Set(taskIDsIncludingDescendants(of: taskId, in: tasksByListID[listId] ?? []))
+        tasksByListID[listId]?.removeAll { removed.contains($0.id) }
+    }
+
+    /// Status only, like `GoogleTasksAPI`: every other field, notes
+    /// included, stays as Google has it.
+    func setTaskCompleted(listId: String, taskId: String) async throws -> TaskItem {
+        try await write("complete \(taskId)")
+        guard let index = tasksByListID[listId]?.firstIndex(where: { $0.id == taskId }),
+              var stored = tasksByListID[listId]?[index]
+        else {
+            throw APIError.serverError(404, nil)
+        }
+        stored = Self.copy(stored, updated: nextUpdated())
+        stored.isCompleted = true
+        tasksByListID[listId]?[index] = stored
+        return stored
+    }
+
+    func moveTask(
+        listId: String,
+        taskId: String,
+        parentId: String?,
+        previousTaskId: String?,
+        destinationListId: String?
+    ) async throws -> TaskItem {
+        var line = "move \(taskId)"
+        if let destinationListId { line += " to \(destinationListId)" }
+        if let parentId { line += " under \(parentId)" }
+        if let previousTaskId { line += " after \(previousTaskId)" }
+        try await write(line)
+        let source = tasksByListID[listId] ?? []
+        guard source.contains(where: { $0.id == taskId }) else {
+            throw APIError.serverError(404, nil)
+        }
+        if let destinationListId {
+            guard let result = tasksMovingTaskTree(
+                taskId,
+                from: source,
+                to: tasksByListID[destinationListId] ?? [],
+                parentId: parentId,
+                previousTaskId: previousTaskId
+            ) else { throw APIError.serverError(400, nil) }
+            tasksByListID[listId] = result.source
+            tasksByListID[destinationListId] = result.destination
+            return result.movedTask
+        }
+        guard let reordered = tasksReorderedAfterMove(
+            source,
+            movedTaskID: taskId,
+            newParentID: parentId,
+            previousTaskID: previousTaskId
+        ) else { throw APIError.serverError(400, nil) }
+        tasksByListID[listId] = reordered
+        return reordered.first { $0.id == taskId } ?? source[0]
+    }
+}
+
+/// A network path the test flips by hand.
+@MainActor
+final class FakeNetworkMonitor: NetworkPathMonitoring {
+    private var onChange: (@MainActor (Bool) -> Void)?
+    private var isSatisfied: Bool
+
+    init(isSatisfied: Bool = true) {
+        self.isSatisfied = isSatisfied
+    }
+
+    func start(onChange: @escaping @MainActor (Bool) -> Void) {
+        self.onChange = onChange
+        onChange(isSatisfied)
+    }
+
+    func stop() {
+        onChange = nil
+    }
+
+    func send(_ satisfied: Bool) {
+        isSatisfied = satisfied
+        onChange?(satisfied)
+    }
+}
+
+/// Records what `AppState` saves for the offline edit queue, without disk.
+final class InMemoryPendingEditStore: PendingEditStoring, @unchecked Sendable {
+    var snapshot: PendingEditSnapshot?
+    private(set) var clearCount = 0
+
+    func load() -> PendingEditSnapshot? { snapshot }
+
+    func save(_ snapshot: PendingEditSnapshot) {
+        self.snapshot = snapshot
+    }
+
+    func clear() {
+        clearCount += 1
+        snapshot = nil
+    }
+}
+
+/// Shared setup for the offline edit tests: a signed-in account with two
+/// lists, Google's copy of every task stamped `ServerTasksAPI.baseUpdated`.
+@MainActor
+class OfflineEditTestCase: XCTestCase {
+    var keychain: InMemoryKeychainService!
+    var userDefaults: UserDefaults!
+    var userDefaultsSuiteName: String!
+    var api: ServerTasksAPI!
+    var monitor: FakeNetworkMonitor!
+    var editStore: InMemoryPendingEditStore!
+    var cacheStore: InMemoryTaskCacheStore!
+
+    override func setUp() async throws {
+        keychain = InMemoryKeychainService()
+        userDefaultsSuiteName = "dev.crazytan.TaskMenu.tests.offlineedits.\(UUID().uuidString)"
+        userDefaults = UserDefaults(suiteName: userDefaultsSuiteName)
+        userDefaults.removePersistentDomain(forName: userDefaultsSuiteName)
+        monitor = FakeNetworkMonitor()
+        editStore = InMemoryPendingEditStore()
+        cacheStore = InMemoryTaskCacheStore()
+        api = ServerTasksAPI(
+            taskLists: [Self.list("list1", "Inbox"), Self.list("list2", "Work")],
+            tasksByListID: [
+                "list1": [
+                    Self.task("t1", "Buy milk", position: 0),
+                    Self.task("t1a", "Whole milk", parent: "t1", position: 0),
+                    Self.task("t2", "Call Sam", position: 1),
+                    Self.task("t3", "Book flights", position: 2),
+                ],
+                "list2": [Self.task("w1", "Write report", position: 0)],
+            ]
+        )
+        signIn()
+    }
+
+    override func tearDown() async throws {
+        try? keychain.deleteAll()
+        if let userDefaultsSuiteName {
+            userDefaults.removePersistentDomain(forName: userDefaultsSuiteName)
+        }
+        userDefaults = nil
+        api = nil
+        monitor = nil
+        editStore = nil
+        cacheStore = nil
+        widgetCompletions = nil
+    }
+
+    static func list(_ id: String, _ title: String) -> TaskList {
+        TaskList(id: id, title: title, selfLink: nil, updated: nil)
+    }
+
+    static func task(_ id: String, _ title: String, parent: String? = nil, position: Int = 0) -> TaskItem {
+        TaskItem(
+            id: id,
+            title: title,
+            notes: nil,
+            status: .needsAction,
+            due: nil,
+            selfLink: nil,
+            parent: parent,
+            position: String(format: "%020d", position),
+            updated: ServerTasksAPI.baseUpdated
+        )
+    }
+
+    func signIn() {
+        try? keychain.save(key: Constants.Keychain.accessTokenKey, string: "test-access-token")
+        try? keychain.save(key: Constants.Keychain.refreshTokenKey, string: "test-refresh-token")
+        let futureExpiration = String(Date().addingTimeInterval(3600).timeIntervalSince1970)
+        try? keychain.save(key: Constants.Keychain.expirationKey, string: futureExpiration)
+    }
+
+    /// The widget's pending-completion file, when a test passes one.
+    var widgetCompletions: (any TaskWidgetPendingCompletionTaking)?
+
+    func makeState() -> AppState {
+        AppState(
+            authService: GoogleAuthService(keychain: keychain, session: MockURLProtocol.mockSession()),
+            api: api,
+            userDefaults: userDefaults,
+            dueDateNotificationService: TestDueDateNotificationService(),
+            updateChecker: DisabledUpdateChecker(),
+            widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher(),
+            taskCacheStore: cacheStore,
+            taskCacheSaveDelay: .zero,
+            pendingEditStore: editStore,
+            widgetPendingCompletions: widgetCompletions ?? NoOpTaskWidgetPendingCompletionStore(),
+            networkMonitor: monitor
+        )
+    }
+
+    /// A signed-in state with list1 loaded from Google, then cut off: the
+    /// path is unusable and every request fails.
+    func makeOfflineState() async -> AppState {
+        let state = makeState()
+        await state.loadTaskLists()
+        await api.setOffline(true)
+        monitor.send(false)
+        return state
+    }
+
+    /// Restores the connection and waits for the replay it starts.
+    func goOnline(_ state: AppState) async {
+        await api.setOffline(false)
+        monitor.send(true)
+        await state.waitForPendingEditSync()
+    }
+
+    func waitUntil(_ condition: @escaping () async -> Bool) async {
+        for _ in 0..<200 {
+            if await condition() { return }
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+    }
+
+    func liveTask(_ id: String, in state: AppState) -> TaskItem? {
+        state.tasks.first { $0.id == id }
+    }
+}

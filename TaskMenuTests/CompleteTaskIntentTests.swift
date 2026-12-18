@@ -131,7 +131,7 @@ final class CompleteTaskIntentTests: XCTestCase {
         let store = makeStore()
         seedSignedInList(store, tasks: [TaskWidgetTaskSnapshot(id: "t1", title: "Buy milk", position: "1")])
         let api = FakeTasksAPI()
-        api.setTaskCompletedResults["t1"] = .failure(APIError.networkError(URLError(.notConnectedToInternet)))
+        api.setTaskCompletedResults["t1"] = .failure(APIError.serverError(500, nil))
 
         let outcome = await TaskWidgetCompletionCoordinator.complete(
             listID: "list-1", taskID: "t1", store: store, keychain: InMemoryKeychainService(), api: api
@@ -237,5 +237,103 @@ final class CompleteTaskIntentTests: XCTestCase {
         XCTAssertEqual(outcome.result, .authFailure)
         XCTAssertFalse(outcome.sharedStateChanged)
         XCTAssertTrue(api.completedTaskIDs.isEmpty)
+    }
+
+    // MARK: Offline queue
+
+    func testOfflineCompletionIsQueuedAndHidden() async {
+        let store = makeStore()
+        seedSignedInList(store, tasks: [
+            TaskWidgetTaskSnapshot(id: "t1", title: "Buy milk", position: "1", updated: "2026-12-10T10:00:00.000Z"),
+            TaskWidgetTaskSnapshot(id: "t2", title: "Buy eggs", position: "2"),
+        ])
+        let api = FakeTasksAPI()
+        api.setTaskCompletedResults["t1"] = .failure(APIError.networkError(URLError(.notConnectedToInternet)))
+
+        let outcome = await TaskWidgetCompletionCoordinator.complete(
+            listID: "list-1", taskID: "t1", store: store, keychain: InMemoryKeychainService(), api: api
+        )
+
+        XCTAssertEqual(outcome.result, .queued)
+        XCTAssertTrue(outcome.sharedStateChanged, "the app must be told so it can take the completion")
+        XCTAssertEqual(store.read().lists.first?.tasks.map(\.id), ["t2"])
+        let waiting = store.pendingCompletions.read()
+        XCTAssertEqual(waiting.map(\.task.id), ["t1"])
+        XCTAssertEqual(waiting.first?.listID, "list-1")
+        XCTAssertEqual(waiting.first?.task.updated, "2026-12-10T10:00:00.000Z", "the replay's conflict check needs Google's stamp")
+    }
+
+    func testOfflineParentQueuesItsOpenChildrenToo() async {
+        let store = makeStore()
+        seedSignedInList(store, tasks: [
+            TaskWidgetTaskSnapshot(id: "parent", title: "Plan trip", position: "1"),
+            TaskWidgetTaskSnapshot(id: "child1", title: "Book flight", parent: "parent", position: "1"),
+            TaskWidgetTaskSnapshot(id: "sibling", title: "Unrelated", position: "2"),
+        ])
+        let api = FakeTasksAPI()
+        api.setTaskCompletedResults["parent"] = .failure(URLError(.notConnectedToInternet))
+
+        let outcome = await TaskWidgetCompletionCoordinator.complete(
+            listID: "list-1", taskID: "parent", store: store, keychain: InMemoryKeychainService(), api: api
+        )
+
+        XCTAssertEqual(outcome.result, .queued)
+        XCTAssertEqual(api.completedTaskIDs, ["parent"], "no child request once Google is unreachable")
+        XCTAssertEqual(store.pendingCompletions.read().map(\.task.id), ["parent", "child1"])
+        XCTAssertEqual(store.read().lists.first?.tasks.map(\.id), ["sibling"])
+    }
+
+    func testAChildTheConnectionDroppedOnIsQueuedNotReported() async {
+        let store = makeStore()
+        seedSignedInList(store, tasks: [
+            TaskWidgetTaskSnapshot(id: "parent", title: "Plan trip", position: "1"),
+            TaskWidgetTaskSnapshot(id: "child1", title: "Book flight", parent: "parent", position: "1"),
+        ])
+        let api = FakeTasksAPI()
+        api.setTaskCompletedResults["child1"] = .failure(URLError(.networkConnectionLost))
+        // The refetch still sees child1 open; it must stay hidden.
+        api.listTasksResult = .success([
+            TaskItem(id: "child1", title: "Book flight", notes: nil, status: .needsAction, due: nil, selfLink: nil, parent: "parent", position: "1", updated: nil),
+        ])
+
+        let outcome = await TaskWidgetCompletionCoordinator.complete(
+            listID: "list-1", taskID: "parent", store: store, keychain: InMemoryKeychainService(), api: api
+        )
+
+        XCTAssertEqual(outcome.result, .success)
+        XCTAssertTrue(outcome.sharedStateChanged)
+        XCTAssertEqual(store.pendingCompletions.read().map(\.task.id), ["child1"])
+        XCTAssertEqual(store.read().lists.first?.tasks.map(\.id), [])
+    }
+
+    func testATaskCreatedOfflineInTheAppIsQueuedWithoutAskingGoogle() async {
+        let store = makeStore()
+        seedSignedInList(store, tasks: [TaskWidgetTaskSnapshot(id: "local-123", title: "Water plants", position: "1")])
+        let api = FakeTasksAPI()
+
+        let outcome = await TaskWidgetCompletionCoordinator.complete(
+            listID: "list-1", taskID: "local-123", store: store, keychain: InMemoryKeychainService(), api: api
+        )
+
+        XCTAssertEqual(outcome.result, .queued)
+        XCTAssertEqual(api.completedTaskIDs, [])
+        XCTAssertEqual(store.pendingCompletions.read().map(\.task.id), ["local-123"])
+        XCTAssertTrue(PendingEditQueue.isTemporaryID("local-123"), "the widget's prefix must match the app's")
+    }
+
+    func testAnAuthFailureKeepsCompletionsAlreadyWaiting() async {
+        let store = makeStore()
+        seedSignedInList(store, tasks: [TaskWidgetTaskSnapshot(id: "t1", title: "Buy milk", position: "1")])
+        try? store.pendingCompletions.append([
+            TaskWidgetPendingCompletion(listID: "list-1", task: TaskWidgetTaskSnapshot(id: "t0", title: "Earlier")),
+        ])
+        let api = FakeTasksAPI()
+        api.setTaskCompletedResults["t1"] = .failure(APIError.unauthorized)
+
+        _ = await TaskWidgetCompletionCoordinator.complete(
+            listID: "list-1", taskID: "t1", store: store, keychain: InMemoryKeychainService(), api: api
+        )
+
+        XCTAssertEqual(store.pendingCompletions.read().map(\.task.id), ["t0"], "a user's offline taps are only dropped by sign-out")
     }
 }
