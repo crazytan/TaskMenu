@@ -221,3 +221,69 @@ final class PendingEditQueueTests: XCTestCase {
         XCTAssertEqual(deletion.title, "Buy milk")
     }
 }
+
+/// The status-only completion a widget tap queues for a task the app had not
+/// loaded.
+final class PendingEditQueueWidgetCompletionTests: XCTestCase {
+    private func task(_ id: String, updated: String? = "2026-12-10T10:00:00.000Z") -> TaskItem {
+        TaskItem(
+            id: id, title: "Task \(id)", notes: nil, status: .needsAction, due: nil,
+            selfLink: nil, parent: nil, position: nil, updated: updated
+        )
+    }
+
+    func testTappingTwiceQueuesOneCompletion() {
+        var queue = PendingEditQueue()
+        queue.enqueue(.complete(listID: "l1", task: task("t1")))
+        queue.enqueue(.complete(listID: "l1", task: task("t1")))
+
+        XCTAssertEqual(queue.count, 1)
+    }
+
+    func testACompletionKeepsGooglesCopyAsTheConflictBase() throws {
+        var queue = PendingEditQueue()
+        queue.enqueue(.complete(listID: "l1", task: task("t1")))
+
+        let edit = try XCTUnwrap(queue.edits.first)
+        XCTAssertEqual(edit.taskID, "t1")
+        XCTAssertEqual(edit.listID, "l1")
+        XCTAssertEqual(edit.serverBase?.updated, "2026-12-10T10:00:00.000Z")
+    }
+
+    func testDeletingReplacesTheCompletionAndKeepsItsBase() throws {
+        var queue = PendingEditQueue()
+        queue.enqueue(.complete(listID: "l1", task: task("t1")))
+        queue.enqueue(.delete(listID: "l1", task: task("t1", updated: "local-stamp")))
+
+        XCTAssertEqual(queue.count, 1)
+        guard case let .delete(_, base) = try XCTUnwrap(queue.edits.first).kind else {
+            return XCTFail("expected a delete")
+        }
+        XCTAssertEqual(base.updated, "2026-12-10T10:00:00.000Z")
+    }
+
+    func testIDSwapsAndRebasesReachTheCompletion() throws {
+        var queue = PendingEditQueue()
+        queue.enqueue(.complete(listID: "local-list", task: task("local-task")))
+        queue.replaceTaskID("local-task", with: "srv-1")
+        queue.replaceListID("local-list", with: "srv-list")
+        queue.rebase(taskID: "srv-1", updated: "2026-12-12T10:00:00.000Z")
+
+        let edit = try XCTUnwrap(queue.edits.first)
+        guard case let .complete(listID, completed) = edit.kind else { return XCTFail("expected a completion") }
+        XCTAssertEqual(listID, "srv-list")
+        XCTAssertEqual(completed.id, "srv-1")
+        XCTAssertEqual(completed.updated, "2026-12-12T10:00:00.000Z")
+    }
+
+    func testConflictDescribesAWidgetCompletion() {
+        let conflict = PendingEditConflict(
+            edit: PendingEdit(kind: .complete(listID: "l1", task: task("t1"))),
+            serverTask: nil,
+            reason: .deletedElsewhere
+        )
+
+        XCTAssertEqual(conflict.title, "Task t1")
+        XCTAssertEqual(conflict.changeDescription, "Marked completed from the widget")
+    }
+}
