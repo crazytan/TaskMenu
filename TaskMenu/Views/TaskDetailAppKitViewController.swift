@@ -5,9 +5,16 @@ private enum TaskDetailViewMetrics {
     static let horizontalInset: CGFloat = 12
     static let subtaskRowHeight: CGFloat = 32
     static let maxVisibleSubtaskRows: CGFloat = 5
+    /// Rows the subtask list keeps when the editor runs short of height (a
+    /// wrapped title, the demo banner or error strip): it scrolls instead.
+    static let minVisibleSubtaskRows: CGFloat = 2
     static var subtaskScrollMaxHeight: CGFloat {
         subtaskRowHeight * maxVisibleSubtaskRows
     }
+    /// The subtask list's wanted height gives way below this, under the
+    /// buttons' compression resistance (750), so a tall title takes its
+    /// rows rather than squashing Delete Task out of the popover.
+    static let subtaskPreferredHeightPriority = NSLayoutConstraint.Priority(rawValue: 740)
     static var contentWidth: CGFloat {
         TaskMenuMetrics.popoverWidth - horizontalInset * 2
     }
@@ -46,7 +53,11 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private let subtaskScrollView = NSScrollView()
     private let subtaskDocumentView = TaskDetailFlippedDocumentView()
     let subtaskListStack = NSStackView()
+    /// The subtask list's wanted height (up to five rows), its floor (up to
+    /// two rows) and its cap (all of its rows); see `updateSubtaskScrollMetrics`.
     private var subtaskScrollHeightConstraint: NSLayoutConstraint?
+    private var subtaskScrollMinHeightConstraint: NSLayoutConstraint?
+    private var subtaskScrollMaxHeightConstraint: NSLayoutConstraint?
     private(set) var addSubtaskField: TaskMenuTextField?
     private(set) var addSubtaskRowView: NSView?
     private var addSubtaskFieldNeedsInitialFocus = false
@@ -213,9 +224,12 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
         stack.addArrangedSubview(detailContentSpacer())
 
-        NSLayoutConstraint.activate([
-            container.heightAnchor.constraint(greaterThanOrEqualToConstant: 386)
-        ])
+        // Fills the editor when nothing else sets its height. In the popover
+        // the pane's height wins, so a wrapped title or a strip above the
+        // list never pushes the footer out of view.
+        let minimumHeight = container.heightAnchor.constraint(greaterThanOrEqualToConstant: 386)
+        minimumHeight.priority = .defaultLow
+        minimumHeight.isActive = true
         return container
     }
 
@@ -310,6 +324,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         spacer.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         spacer.translatesAutoresizingMaskIntoConstraints = false
         spacer.widthAnchor.constraint(equalToConstant: TaskDetailViewMetrics.contentWidth).isActive = true
+        // Short of height, the subtask list gives way, not this (it would go negative).
+        spacer.heightAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
         return spacer
     }
 
@@ -446,11 +462,22 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         TaskMenuAppKit.pin(subtaskListStack, to: subtaskDocumentView)
         subtaskScrollView.documentView = subtaskDocumentView
 
-        let heightConstraint = subtaskScrollView.heightAnchor.constraint(equalToConstant: TaskDetailViewMetrics.subtaskRowHeight)
+        // Up to five rows when there is room. The title grows to three lines
+        // and the panes can lose a strip's height, so the list may shrink to
+        // two rows and scroll, keeping the footer's Delete Task in view.
+        let rowHeight = TaskDetailViewMetrics.subtaskRowHeight
+        let heightConstraint = subtaskScrollView.heightAnchor.constraint(equalToConstant: rowHeight)
+        heightConstraint.priority = TaskDetailViewMetrics.subtaskPreferredHeightPriority
+        let minHeightConstraint = subtaskScrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: rowHeight)
+        let maxHeightConstraint = subtaskScrollView.heightAnchor.constraint(lessThanOrEqualToConstant: rowHeight)
         subtaskScrollHeightConstraint = heightConstraint
+        subtaskScrollMinHeightConstraint = minHeightConstraint
+        subtaskScrollMaxHeightConstraint = maxHeightConstraint
         NSLayoutConstraint.activate([
             subtaskScrollView.widthAnchor.constraint(equalToConstant: TaskDetailViewMetrics.contentWidth),
-            heightConstraint
+            heightConstraint,
+            minHeightConstraint,
+            maxHeightConstraint
         ])
         return subtaskScrollView
     }
@@ -481,22 +508,32 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         let rowCount = max(subtaskListStack.arrangedSubviews.count, 1)
         let documentHeight = CGFloat(rowCount) * TaskDetailViewMetrics.subtaskRowHeight
         let visibleHeight = min(documentHeight, TaskDetailViewMetrics.subtaskScrollMaxHeight)
+        let minimumHeight = min(
+            documentHeight,
+            TaskDetailViewMetrics.subtaskRowHeight * TaskDetailViewMetrics.minVisibleSubtaskRows
+        )
 
         let previousOffset = subtaskScrollView.contentView.bounds.origin.y
+        // The list may be laid out shorter than it wants (see `subtaskSection`).
+        let shownHeight = subtaskScrollView.contentView.bounds.height
+        let clampHeight = shownHeight > 0 ? min(shownHeight, visibleHeight) : visibleHeight
 
         subtaskScrollHeightConstraint?.constant = visibleHeight
+        subtaskScrollMinHeightConstraint?.constant = minimumHeight
+        subtaskScrollMaxHeightConstraint?.constant = visibleHeight
         subtaskDocumentView.frame = NSRect(
             x: 0,
             y: 0,
             width: TaskDetailViewMetrics.contentWidth,
             height: documentHeight
         )
-        subtaskScrollView.hasVerticalScroller = documentHeight > visibleHeight
+        // The scroller stays on and hides itself (`autohidesScrollers`)
+        // whenever the rows fit the height the list was actually given.
 
         let restoredOffset = TaskDetailEditing.clampedScrollOffset(
             previousOffset,
             documentHeight: documentHeight,
-            visibleHeight: visibleHeight
+            visibleHeight: clampHeight
         )
         subtaskScrollView.contentView.scroll(to: NSPoint(x: 0, y: restoredOffset))
         subtaskScrollView.reflectScrolledClipView(subtaskScrollView.contentView)

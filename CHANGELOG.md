@@ -29,6 +29,7 @@
 - Subtasks shown in a task's edit screen can now be edited: clicking one slides its own editor in, like opening a task, and Back returns to the parent task (#15). A save that lands late closes only its own editor, VoiceOver can open a subtask with VO+Space, and Escape goes back even when no field has focus (clicking empty space in an editor now takes focus off its fields).
 - Going back from a task's edit screen returns keyboard focus to the task list, so the arrow keys, ⌘N and ⌘F work again without clicking first.
 - A task or subtask saved right as its edit screen opened (in demo mode, for example) now closes as it should, instead of staying open and leaving the parent task's subtasks unclickable until Done was pressed again.
+- A task title wrapped onto two or three lines no longer pushes Delete Task off the bottom of the task editor when the task has several subtasks; the subtask list gives up the height and scrolls instead, down to two rows. This also keeps Delete Task in view with the demo banner or an error message showing.
 
 ## v1.7.0 (2026-10-19)
 

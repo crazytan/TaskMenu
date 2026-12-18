@@ -531,4 +531,196 @@ final class TaskDetailViewTests: XCTestCase {
         XCTAssertEqual(footer.layer?.backgroundColor, expectedBackground)
         XCTAssertNotEqual(footer.layer?.backgroundColor, lightBackground)
     }
+
+    // MARK: - A wrapped title in the popover (#33 follow-up)
+
+    private static let threeLineTitle = String(
+        repeating: "Call the insurance company about the windshield claim ",
+        count: 6
+    )
+
+    /// A signed-in popover on a list whose first task has `subtaskCount`
+    /// subtasks and a title long enough to wrap onto three lines, hosted in a
+    /// window at the popover's size so the editor lays out as it does on screen.
+    @MainActor
+    private func makeHostedPopover(
+        subtaskCount: Int = 7,
+        title: String = threeLineTitle,
+        errorMessage: String? = nil,
+        sideBySide: Bool = false
+    ) throws -> (window: NSWindow, popover: TaskPopoverViewController, panes: [TaskListAppKitViewController]) {
+        let suiteName = "dev.crazytan.TaskMenu.tests.taskdetailfit.\(UUID().uuidString)"
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { userDefaults.removePersistentDomain(forName: suiteName) }
+        let state = AppState(
+            authService: GoogleAuthService(keychain: InMemoryKeychainService()),
+            api: DemoTasksAPI(),
+            userDefaults: userDefaults
+        )
+        state.isSignedIn = true
+        state.hasCompletedInitialTaskLoad = true
+        state.taskLists = [
+            TaskList(id: "one", title: "One", selfLink: nil, updated: nil),
+            TaskList(id: "two", title: "Two", selfLink: nil, updated: nil)
+        ]
+        state.selectedListId = "one"
+        let parent = makeTask(id: "p1", title: title)
+        let children = (1...subtaskCount).map {
+            makeTask(id: "c\($0)", title: "Subtask \($0)", parent: "p1")
+        }
+        state.tasks = [parent] + children
+        state.errorMessage = errorMessage
+        state.sideBySideListsEnabled = sideBySide
+
+        let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
+        _ = popover.view
+        let panes = popover.children.compactMap { $0 as? TaskListAppKitViewController }
+        panes.forEach { $0.prefersReducedMotion = { true } }
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: popover.preferredContentSize),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentViewController = popover
+        window.setContentSize(popover.preferredContentSize)
+        window.layoutIfNeeded()
+        addTeardownBlock { @MainActor in window.close() }
+        return (window, popover, panes)
+    }
+
+    @MainActor
+    private func findButton(titled title: String, in view: NSView) -> NSButton? {
+        if let button = view as? NSButton, button.title == title { return button }
+        for subview in view.subviews {
+            if let found = findButton(titled: title, in: subview) { return found }
+        }
+        return nil
+    }
+
+    /// The editor's title field at its height for `text`, measured on a
+    /// field set up like the editor's.
+    @MainActor
+    private func titleHeight(_ text: String, width: CGFloat) -> CGFloat {
+        let field = TaskTitleField()
+        field.font = .systemFont(ofSize: 13, weight: .medium)
+        field.bezelStyle = .roundedBezel
+        field.stringValue = text
+        field.frame = NSRect(x: 0, y: 0, width: width, height: 22)
+        return field.intrinsicContentSize.height
+    }
+
+    /// Delete Task sits wholly inside the window at its full height, and the
+    /// title shows all three of its lines.
+    @MainActor
+    private func assertEditorFits(
+        _ editor: TaskDetailAppKitViewController,
+        in window: NSWindow,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        window.layoutIfNeeded()
+        let contentBounds = try XCTUnwrap(window.contentView?.bounds, file: file, line: line)
+        let delete = try XCTUnwrap(findButton(titled: "Delete Task", in: editor.view), file: file, line: line)
+        let deleteFrame = delete.convert(delete.bounds, to: nil)
+        XCTAssertGreaterThanOrEqual(
+            delete.frame.height, delete.intrinsicContentSize.height - 0.5,
+            "Delete Task is squashed", file: file, line: line
+        )
+        XCTAssertTrue(
+            contentBounds.insetBy(dx: -0.5, dy: -0.5).contains(deleteFrame),
+            "Delete Task at \(deleteFrame) is clipped by the window \(contentBounds)", file: file, line: line
+        )
+        let title = editor.titleField
+        let oneLine = titleHeight("Walk", width: title.frame.width)
+        let threeLines = titleHeight(Self.threeLineTitle, width: title.frame.width)
+        XCTAssertGreaterThan(threeLines, oneLine + 20, "the reference title wraps onto three lines", file: file, line: line)
+        XCTAssertEqual(title.frame.height, threeLines, accuracy: 0.5, "the title shows three lines", file: file, line: line)
+        let titleFrame = title.convert(title.bounds, to: nil)
+        XCTAssertLessThan(deleteFrame.maxY, titleFrame.minY, "Delete Task sits below the title", file: file, line: line)
+    }
+
+    @MainActor
+    func testAThreeLineTitleLeavesDeleteTaskVisibleInThePopover() throws {
+        for errorMessage in [nil, "Couldn't reach Google."] {
+            let (window, _, panes) = try makeHostedPopover(errorMessage: errorMessage)
+            let pane = try XCTUnwrap(panes.first)
+            pane.presentTaskDetail(for: makeTask(id: "p1", title: Self.threeLineTitle))
+            let editor = try XCTUnwrap(pane.detailController)
+            try assertEditorFits(editor, in: window)
+            // The subtasks give up the height, but still show two rows and scroll.
+            let subtaskScroll = try XCTUnwrap(editor.subtaskListStack.enclosingScrollView)
+            XCTAssertGreaterThanOrEqual(subtaskScroll.frame.height, 64 - 0.5, "error strip: \(errorMessage ?? "none")")
+        }
+    }
+
+    /// The editor alone at each pane height the popover gives it: the full
+    /// 480, less the demo banner or the error strip, and less both.
+    @MainActor
+    func testAThreeLineTitleFitsEveryPaneHeight() throws {
+        let strips = TaskMenuMetrics.demoBannerHeight + TaskMenuMetrics.errorStripHeight
+        for height in [TaskMenuMetrics.signedInPopoverHeight,
+                       TaskMenuMetrics.signedInPopoverHeight - TaskMenuMetrics.errorStripHeight,
+                       TaskMenuMetrics.signedInPopoverHeight - strips] {
+            let parent = makeTask(id: "p1", title: Self.threeLineTitle)
+            let children = (1...7).map { makeTask(id: "c\($0)", title: "Subtask \($0)", parent: "p1") }
+            let (_, editor) = makeDetailController(task: parent, tasks: [parent] + children)
+            let size = NSSize(width: TaskMenuMetrics.popoverWidth, height: height)
+            // Held at the pane's size by required constraints, as the
+            // popover's pane row is.
+            let host = NSViewController()
+            host.view = NSView(frame: NSRect(origin: .zero, size: size))
+            host.view.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                host.view.widthAnchor.constraint(equalToConstant: size.width),
+                host.view.heightAnchor.constraint(equalToConstant: size.height)
+            ])
+            host.addChild(editor)
+            host.view.addSubview(editor.view)
+            TaskMenuAppKit.pin(editor.view, to: host.view)
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentViewController = host
+            window.setContentSize(size)
+            defer { window.close() }
+            try assertEditorFits(editor, in: window)
+            XCTAssertEqual(window.contentView?.bounds.height ?? 0, height, accuracy: 0.5, "the editor kept the pane's height")
+            let subtaskScroll = try XCTUnwrap(editor.subtaskListStack.enclosingScrollView)
+            XCTAssertGreaterThanOrEqual(subtaskScroll.frame.height, 2 * 32 - 0.5, "pane height \(height)")
+        }
+    }
+
+    @MainActor
+    func testAShortTitleKeepsFiveSubtaskRowsInThePopover() throws {
+        let (window, _, panes) = try makeHostedPopover(title: "Walk")
+        let pane = try XCTUnwrap(panes.first)
+        pane.presentTaskDetail(for: makeTask(id: "p1", title: "Walk"))
+        let editor = try XCTUnwrap(pane.detailController)
+        window.layoutIfNeeded()
+        let subtaskScroll = try XCTUnwrap(editor.subtaskListStack.enclosingScrollView)
+        XCTAssertEqual(subtaskScroll.frame.height, 5 * 32, accuracy: 0.5)
+        let delete = try XCTUnwrap(findButton(titled: "Delete Task", in: editor.view))
+        XCTAssertGreaterThanOrEqual(delete.frame.height, delete.intrinsicContentSize.height - 0.5)
+    }
+
+    @MainActor
+    func testAThreeLineTitleLeavesDeleteTaskVisibleInBothSideBySidePanes() throws {
+        let (window, _, panes) = try makeHostedPopover(errorMessage: "Couldn't reach Google.", sideBySide: true)
+        XCTAssertEqual(panes.count, 2)
+        for pane in panes {
+            pane.presentTaskDetail(for: makeTask(id: "p1", title: Self.threeLineTitle))
+            try assertEditorFits(try XCTUnwrap(pane.detailController), in: window)
+        }
+    }
+
+    @MainActor
+    func testAThreeLineSubtaskTitleLeavesDeleteTaskVisibleInThePopover() throws {
+        let (window, _, panes) = try makeHostedPopover(errorMessage: "Couldn't reach Google.")
+        let pane = try XCTUnwrap(panes.first)
+        pane.presentTaskDetail(for: makeTask(id: "p1", title: Self.threeLineTitle))
+        let parentEditor = try XCTUnwrap(pane.detailController)
+        parentEditor.openSubtask(makeTask(id: "c1", title: Self.threeLineTitle, parent: "p1"))
+        try assertEditorFits(try XCTUnwrap(pane.subtaskDetailController), in: window)
+    }
 }
