@@ -24,6 +24,11 @@ struct PendingEdit: Codable, Sendable, Equatable, Identifiable {
             previousID: String?,
             destinationListID: String?
         )
+        /// A completion made from the widget for a task the app had not
+        /// loaded, so it has no full copy to send as an update. Replayed as a
+        /// status-only change, which leaves the task's notes alone. `task` is
+        /// the task as the widget last saw it (no notes).
+        case complete(listID: String, task: TaskItem)
     }
 
     let id: UUID
@@ -43,7 +48,8 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
     var isEmpty: Bool { edits.isEmpty }
     var count: Int { edits.count }
 
-    static let temporaryIDPrefix = "local-"
+    /// Shared with the widget, which hands completions of these tasks to the queue.
+    static let temporaryIDPrefix = TaskWidgetCompletionCoordinator.temporaryIDPrefix
 
     static func makeTemporaryID() -> String {
         temporaryIDPrefix + UUID().uuidString
@@ -97,12 +103,19 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
             } else if let firstMove = edits.first(where: { $0.movesTask(task.id) }),
                       case let .move(_, moved, _, _, _) = firstMove.kind {
                 base = moved
+            } else if let firstCompletion = edits.first(where: { $0.completesTask(task.id) }),
+                      case let .complete(_, completed) = firstCompletion.kind {
+                base = completed
             }
             edits.removeAll { edit in
-                edit.updatesTask(task.id) || edit.movesTask(task.id)
+                edit.updatesTask(task.id) || edit.movesTask(task.id) || edit.completesTask(task.id)
                     || offlineIDs.contains { edit.refersToTask($0) }
             }
             edits.append(PendingEdit(id: id, kind: .delete(listID: listID, task: base)))
+        case let .complete(_, task):
+            // Tapped twice before it synced: one completion is enough.
+            if edits.contains(where: { $0.completesTask(task.id) }) { return }
+            edits.append(PendingEdit(id: id, kind: kind))
         case .createList, .createTask, .move:
             edits.append(PendingEdit(id: id, kind: kind))
         }
@@ -176,6 +189,8 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                 edits[index].kind = .update(listID: listID, before: swapTask(before), after: swapTask(after))
             case let .delete(listID, task):
                 edits[index].kind = .delete(listID: listID, task: swapTask(task))
+            case let .complete(listID, task):
+                edits[index].kind = .complete(listID: listID, task: swapTask(task))
             case let .move(listID, task, parentID, previousID, destinationListID):
                 edits[index].kind = .move(
                     listID: listID,
@@ -205,6 +220,8 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                 edits[index].kind = .update(listID: listID, before: rebased(before), after: after)
             case let .delete(listID, task):
                 edits[index].kind = .delete(listID: listID, task: rebased(task))
+            case let .complete(listID, task):
+                edits[index].kind = .complete(listID: listID, task: rebased(task))
             case let .move(listID, task, parentID, previousID, destinationListID):
                 edits[index].kind = .move(
                     listID: listID,
@@ -229,6 +246,8 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                 edits[index].kind = .update(listID: swap(listID), before: before, after: after)
             case let .delete(listID, task):
                 edits[index].kind = .delete(listID: swap(listID), task: task)
+            case let .complete(listID, task):
+                edits[index].kind = .complete(listID: swap(listID), task: task)
             case let .move(listID, task, parentID, previousID, destinationListID):
                 edits[index].kind = .move(
                     listID: swap(listID),
@@ -268,6 +287,7 @@ extension PendingEdit {
         case let .update(_, _, after): after.id
         case let .delete(_, task): task.id
         case let .move(_, task, _, _, _): task.id
+        case let .complete(_, task): task.id
         }
     }
 
@@ -279,6 +299,7 @@ extension PendingEdit {
         case let .update(listID, _, _): listID
         case let .delete(listID, _): listID
         case let .move(listID, _, _, _, _): listID
+        case let .complete(listID, _): listID
         }
     }
 
@@ -291,6 +312,7 @@ extension PendingEdit {
         case let .update(_, before, _): base = before
         case let .delete(_, task): base = task
         case let .move(_, task, _, _, _): base = task
+        case let .complete(_, task): base = task
         }
         return PendingEditQueue.isTemporaryID(base.id) ? nil : base
     }
@@ -310,6 +332,11 @@ extension PendingEdit {
         return false
     }
 
+    func completesTask(_ id: String) -> Bool {
+        if case let .complete(_, task) = kind { return task.id == id }
+        return false
+    }
+
     /// Whether the edit acts on `id` or places a task next to or under it.
     func refersToTask(_ id: String) -> Bool {
         switch kind {
@@ -319,6 +346,7 @@ extension PendingEdit {
         case let .delete(_, task): return task.id == id
         case let .move(_, task, parentID, previousID, _):
             return task.id == id || parentID == id || previousID == id
+        case let .complete(_, task): return task.id == id
         }
     }
 }
@@ -349,6 +377,7 @@ struct PendingEditConflict: Codable, Sendable, Equatable, Identifiable {
         case let .update(_, _, after): after.title
         case let .delete(_, task): task.title
         case let .move(_, task, _, _, _): task.title
+        case let .complete(_, task): task.title
         }
     }
 
@@ -379,6 +408,8 @@ struct PendingEditConflict: Codable, Sendable, Equatable, Identifiable {
             return "Deleted"
         case let .move(_, _, _, _, destinationListID):
             return destinationListID == nil ? "Reordered" : "Moved to another list"
+        case .complete:
+            return "Marked completed from the widget"
         }
     }
 }
