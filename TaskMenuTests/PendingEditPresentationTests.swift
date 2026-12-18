@@ -1,0 +1,160 @@
+import XCTest
+@testable import TaskMenu
+
+final class PendingEditPresentationTests: XCTestCase {
+    private func task(_ title: String, completed: Bool = false) -> TaskItem {
+        var task = TaskItem(
+            id: "t1",
+            title: title,
+            notes: nil,
+            status: .needsAction,
+            due: nil,
+            selfLink: nil,
+            parent: nil,
+            position: nil,
+            updated: "2026-12-10T10:00:00.000Z"
+        )
+        task.isCompleted = completed
+        return task
+    }
+
+    // MARK: Strip
+
+    func testNoStripWithNothingQueuedOrInConflict() {
+        XCTAssertNil(PendingEditPresentation.stripStyle(progress: nil, queuedCount: 0, conflictCount: 0))
+    }
+
+    func testQueuedEditsShowTheOfflineStrip() {
+        XCTAssertEqual(
+            PendingEditPresentation.stripStyle(progress: nil, queuedCount: 2, conflictCount: 1),
+            .offline
+        )
+    }
+
+    func testAReplayShowsProgressAheadOfEverythingElse() {
+        XCTAssertEqual(
+            PendingEditPresentation.stripStyle(
+                progress: PendingEditSyncProgress(completed: 1, total: 4),
+                queuedCount: 3,
+                conflictCount: 2
+            ),
+            .syncing(fractionCompleted: 0.25)
+        )
+    }
+
+    func testConflictsAloneShowTheReviewStrip() {
+        XCTAssertEqual(
+            PendingEditPresentation.stripStyle(progress: nil, queuedCount: 0, conflictCount: 1),
+            .conflicts
+        )
+    }
+
+    // MARK: Conflict alerts
+
+    func testChangedElsewhereOffersKeepMineAndShowsGooglesVersion() {
+        let conflict = PendingEditConflict(
+            edit: PendingEdit(kind: .update(listID: "l", before: task("Buy milk"), after: task("Buy oat milk"))),
+            serverTask: task("Buy soy milk"),
+            reason: .changedElsewhere
+        )
+
+        let alert = PendingEditPresentation.conflictAlert(for: conflict)
+
+        XCTAssertEqual(alert.messageText, "“Buy oat milk” was changed on another device")
+        XCTAssertEqual(
+            alert.informativeText,
+            "Your change: Title: Buy milk → Buy oat milk.\nGoogle Tasks now has: “Buy soy milk”."
+        )
+        XCTAssertEqual(alert.keepMineTitle, "Keep Mine")
+        XCTAssertEqual(alert.keepGooglesTitle, "Keep Google's")
+        XCTAssertEqual(alert.laterTitle, "Later")
+    }
+
+    func testAnEditOfATaskDeletedElsewhereCanRecreateIt() {
+        let conflict = PendingEditConflict(
+            edit: PendingEdit(kind: .update(listID: "l", before: task("Call Sam"), after: task("Call Sam", completed: true))),
+            serverTask: nil,
+            reason: .deletedElsewhere
+        )
+
+        let alert = PendingEditPresentation.conflictAlert(for: conflict)
+
+        XCTAssertEqual(alert.messageText, "“Call Sam” was deleted on another device")
+        XCTAssertEqual(
+            alert.informativeText,
+            "Your change: Marked completed.\nKeep Mine adds the task back with your change."
+        )
+        XCTAssertEqual(alert.keepMineTitle, "Keep Mine")
+        XCTAssertEqual(alert.keepGooglesTitle, "Keep Google's")
+    }
+
+    func testAMoveOfATaskDeletedElsewhereCanOnlyBeDiscarded() {
+        let conflict = PendingEditConflict(
+            edit: PendingEdit(kind: .move(
+                listID: "l",
+                task: task("Call Sam"),
+                parentID: nil,
+                previousID: nil,
+                destinationListID: nil
+            )),
+            serverTask: nil,
+            reason: .deletedElsewhere
+        )
+
+        let alert = PendingEditPresentation.conflictAlert(for: conflict)
+
+        XCTAssertEqual(alert.messageText, "“Call Sam” was deleted on another device")
+        XCTAssertEqual(alert.informativeText, "Your change: Reordered.\nThe task no longer exists, so this change can't be saved.")
+        XCTAssertNil(alert.keepMineTitle)
+        XCTAssertEqual(alert.keepGooglesTitle, "Discard")
+    }
+
+    func testAFailedEditOffersToTryAgain() {
+        let conflict = PendingEditConflict(
+            edit: PendingEdit(kind: .delete(listID: "l", task: task("Call Sam"))),
+            serverTask: nil,
+            reason: .failed(message: "Server error 500: Backend error")
+        )
+
+        let alert = PendingEditPresentation.conflictAlert(for: conflict)
+
+        XCTAssertEqual(alert.messageText, "“Call Sam” could not be saved")
+        XCTAssertEqual(alert.informativeText, "Your change: Deleted.\nGoogle Tasks said: Server error 500: Backend error")
+        XCTAssertEqual(alert.keepMineTitle, "Try Again")
+        XCTAssertEqual(alert.keepGooglesTitle, "Discard")
+    }
+
+    // MARK: Sign-out confirmation
+
+    func testSignOutConfirmationOffersToSyncFirst() {
+        let one = PendingEditPresentation.signOutConfirmation(queuedCount: 1, conflictCount: 0, action: "Sign Out")
+        XCTAssertEqual(one.messageText, "Sign out and discard 1 unsynced change?")
+        XCTAssertEqual(
+            one.informativeText,
+            "It hasn't reached Google Tasks yet. Sync and Sign Out sends it first; Sign Out Anyway deletes it from this Mac."
+        )
+        XCTAssertEqual(one.syncFirstTitle, "Sync and Sign Out")
+        XCTAssertEqual(one.discardTitle, "Sign Out Anyway")
+        XCTAssertEqual(one.cancelTitle, "Cancel")
+
+        let three = PendingEditPresentation.signOutConfirmation(queuedCount: 2, conflictCount: 1, action: "Disconnect")
+        XCTAssertEqual(three.messageText, "Disconnect and discard 3 unsynced changes?")
+        XCTAssertEqual(
+            three.informativeText,
+            "They haven't reached Google Tasks yet. Sync and Disconnect sends them first; Disconnect Anyway deletes them from this Mac."
+        )
+        XCTAssertEqual(three.syncFirstTitle, "Sync and Disconnect")
+        XCTAssertEqual(three.discardTitle, "Disconnect Anyway")
+    }
+
+    func testWithOnlyConflictsThereIsNothingToSyncFirst() {
+        let conflictsOnly = PendingEditPresentation.signOutConfirmation(queuedCount: 0, conflictCount: 2, action: "Sign Out")
+        XCTAssertEqual(conflictsOnly.messageText, "Sign out and discard 2 unsynced changes?")
+        XCTAssertEqual(
+            conflictsOnly.informativeText,
+            "They conflict with edits made elsewhere. Review them first, or Sign Out Anyway to delete them from this Mac."
+        )
+        XCTAssertNil(conflictsOnly.syncFirstTitle)
+        XCTAssertEqual(conflictsOnly.discardTitle, "Sign Out Anyway")
+    }
+}

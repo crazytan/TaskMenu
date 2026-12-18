@@ -13,6 +13,7 @@ enum TaskMenuMetrics {
     static let signedOutPopoverHeight: CGFloat = 324
     static let loadingPopoverHeight: CGFloat = 180
     static let errorStripHeight: CGFloat = 34
+    static let syncStripHeight: CGFloat = 36
     static let demoBannerHeight: CGFloat = 34
     static let taskIndentWidth: CGFloat = 20
 }
@@ -311,5 +312,47 @@ final class ClosureMenuItem: NSMenuItem {
 
     @objc private func run() {
         closure()
+    }
+}
+
+/// The sign-out / disconnect alert shown while changes are unsynced:
+/// Sync and Sign Out, Sign Out Anyway, or Cancel. Acts on the choice.
+@MainActor
+enum UnsyncedSignOutPrompt {
+    /// Returns false when the user cancelled.
+    @discardableResult
+    static func run(appState: AppState, disconnecting: Bool) -> Bool {
+        let content = PendingEditPresentation.signOutConfirmation(
+            queuedCount: appState.pendingEditCount,
+            conflictCount: appState.pendingEditConflicts.count,
+            action: disconnecting ? "Disconnect" : "Sign Out"
+        )
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = content.messageText
+        alert.informativeText = content.informativeText
+        var choices: [Bool?] = []
+        if let syncFirst = content.syncFirstTitle {
+            alert.addButton(withTitle: syncFirst)
+            choices.append(true)
+        }
+        alert.addButton(withTitle: content.discardTitle)
+        choices.append(false)
+        alert.addButton(withTitle: content.cancelTitle)
+        choices.append(nil)
+
+        NSApp.activate(ignoringOtherApps: true)
+        let index = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        guard choices.indices.contains(index), let syncFirst = choices[index] else { return false }
+        Task {
+            if syncFirst {
+                await appState.signOutAfterSync(disconnecting: disconnecting)
+            } else if disconnecting {
+                await appState.disconnectGoogleAccount()
+            } else {
+                appState.signOut()
+            }
+        }
+        return true
     }
 }

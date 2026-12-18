@@ -21,6 +21,9 @@ final class TaskPopoverViewController: NSViewController {
     private var signedInContentHeightConstraint: NSLayoutConstraint?
     private var errorSeparator: NSView?
     private var errorStrip: NSView?
+    private var syncSeparator: NSView?
+    private var syncStrip: NSView?
+    private var isReviewingConflicts = false
     private var signInButton: NSButton?
     private var signInErrorLabel: NSTextField?
     private let appStateObserver = TaskMenuAppStateObserver()
@@ -112,6 +115,13 @@ final class TaskPopoverViewController: NSViewController {
         signedInContentHeightConstraint = nil
         signInButton = nil
         signInErrorLabel = nil
+        // The stack is emptied below; forget its strips so `updateErrorStrip`
+        // does not ask the stack to remove them a second time, which
+        // NSStackView raises on.
+        errorStrip = nil
+        errorSeparator = nil
+        syncStrip = nil
+        syncSeparator = nil
         children.forEach { child in
             child.view.removeFromSuperview()
             child.removeFromParent()
@@ -364,6 +374,13 @@ final class TaskPopoverViewController: NSViewController {
             errorSeparator.removeFromSuperview()
             self.errorSeparator = nil
         }
+        for view in [syncSeparator, syncStrip].compactMap({ $0 }) {
+            rootStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        syncSeparator = nil
+        syncStrip = nil
+        defer { addSyncStripIfNeeded() }
 
         guard let error = appState.errorMessage else { return }
 
@@ -409,12 +426,150 @@ final class TaskPopoverViewController: NSViewController {
         self.errorStrip = strip
     }
 
+    private var syncStripStyle: PendingEditPresentation.StripStyle? {
+        guard !appState.isDemoMode else { return nil }
+        return PendingEditPresentation.stripStyle(
+            progress: appState.pendingEditSyncProgress,
+            queuedCount: appState.pendingEditCount,
+            conflictCount: appState.pendingEditConflicts.count
+        )
+    }
+
+    /// The offline edit queue's strip, under the error strip: changes waiting
+    /// while offline, a determinate bar while they sync, or conflicts to
+    /// review.
+    private func addSyncStripIfNeeded() {
+        guard let style = syncStripStyle, let message = appState.pendingEditStatusMessage else { return }
+
+        let separator = NSBox()
+        separator.boxType = .separator
+        rootStack.addArrangedSubview(separator)
+        syncSeparator = separator
+
+        let strip = NSView()
+        strip.translatesAutoresizingMaskIntoConstraints = false
+        strip.heightAnchor.constraint(equalToConstant: TaskMenuMetrics.syncStripHeight).isActive = true
+        let stack = NSStackView()
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 6
+        strip.addSubview(stack)
+        TaskMenuAppKit.pin(stack, to: strip, insets: NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 10))
+
+        let symbolName: String
+        let tint: NSColor
+        switch style {
+        case .offline:
+            symbolName = "icloud.slash"
+            tint = .secondaryLabelColor
+        case .syncing:
+            symbolName = "arrow.triangle.2.circlepath"
+            tint = .secondaryLabelColor
+        case .conflicts:
+            symbolName = "exclamationmark.triangle.fill"
+            tint = .systemOrange
+        }
+        let icon = NSImageView(image: TaskMenuAppKit.symbol(symbolName, pointSize: 11) ?? NSImage())
+        icon.contentTintColor = tint
+        icon.setContentCompressionResistancePriority(.required, for: .horizontal)
+        stack.addArrangedSubview(icon)
+
+        let label = TaskMenuAppKit.label(
+            message,
+            font: .systemFont(ofSize: NSFont.smallSystemFontSize),
+            color: style == .conflicts ? .labelColor : .secondaryLabelColor,
+            lines: 2
+        )
+        label.toolTip = message
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        stack.addArrangedSubview(label)
+        stack.addArrangedSubview(TaskMenuAppKit.spacer())
+
+        var isSyncing = false
+        if case let .syncing(fraction) = style {
+            isSyncing = true
+            let bar = NSProgressIndicator()
+            bar.style = .bar
+            bar.isIndeterminate = false
+            bar.controlSize = .small
+            bar.minValue = 0
+            bar.maxValue = 1
+            bar.doubleValue = fraction
+            bar.translatesAutoresizingMaskIntoConstraints = false
+            bar.widthAnchor.constraint(equalToConstant: 64).isActive = true
+            bar.setAccessibilityLabel("Sync progress")
+            stack.addArrangedSubview(bar)
+        }
+        if appState.pendingSignOut != nil {
+            // "Sync and Sign Out" is waiting on this queue.
+            let cancel = NSButton(title: "Cancel Sign Out", target: self, action: #selector(cancelPendingSignOut))
+            cancel.bezelStyle = .rounded
+            cancel.controlSize = .small
+            cancel.setContentCompressionResistancePriority(.required, for: .horizontal)
+            stack.addArrangedSubview(cancel)
+        } else if !isSyncing, !appState.pendingEditConflicts.isEmpty {
+            let review = NSButton(title: "Review", target: self, action: #selector(reviewConflicts))
+            review.bezelStyle = .rounded
+            review.controlSize = .small
+            review.setContentCompressionResistancePriority(.required, for: .horizontal)
+            stack.addArrangedSubview(review)
+        }
+
+        rootStack.addArrangedSubview(strip)
+        syncStrip = strip
+    }
+
+    @objc private func cancelPendingSignOut() {
+        appState.cancelPendingSignOut()
+    }
+
+    /// Shows the conflicts one alert at a time, oldest first, until the user
+    /// picks Later or none are left.
+    @objc private func reviewConflicts() {
+        guard !isReviewingConflicts else { return }
+        isReviewingConflicts = true
+        Task { [weak self] in
+            await self?.reviewNextConflict()
+            self?.isReviewingConflicts = false
+        }
+    }
+
+    private func reviewNextConflict() async {
+        while let conflict = appState.pendingEditConflicts.first {
+            let content = PendingEditPresentation.conflictAlert(for: conflict)
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = content.messageText
+            alert.informativeText = content.informativeText
+            var choices: [Bool?] = []
+            if let keepMine = content.keepMineTitle {
+                alert.addButton(withTitle: keepMine)
+                choices.append(true)
+            }
+            alert.addButton(withTitle: content.keepGooglesTitle)
+            choices.append(false)
+            alert.addButton(withTitle: content.laterTitle)
+            choices.append(nil)
+
+            NSApp.activate(ignoringOtherApps: true)
+            let index = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+            guard choices.indices.contains(index), let keepingMine = choices[index] else { return }
+            await appState.resolveConflict(conflict.id, keepingMine: keepingMine)
+            // A failed Keep Mine leaves the conflict in place: stop rather
+            // than show the same alert again.
+            if appState.pendingEditConflicts.first?.id == conflict.id { return }
+        }
+    }
+
     /// The popover total is fixed, so each strip around the list takes its
     /// space out of the list.
     private func signedInContentHeight() -> CGFloat {
         var height = TaskMenuMetrics.signedInPopoverHeight
         if appState.errorMessage != nil {
             height -= TaskMenuMetrics.errorStripHeight
+        }
+        if syncStripStyle != nil, appState.pendingEditStatusMessage != nil {
+            height -= TaskMenuMetrics.syncStripHeight
         }
         if appState.isDemoMode {
             height -= TaskMenuMetrics.demoBannerHeight
@@ -451,6 +606,10 @@ final class TaskPopoverViewController: NSViewController {
             _ = appState.reduceTransparency
             _ = appState.isLoading
             _ = appState.errorMessage
+            _ = appState.pendingEditStatusMessage
+            _ = appState.pendingEditSyncProgress
+            _ = appState.pendingEditConflicts.count
+            _ = appState.pendingSignOut
         } onChange: { [weak self] in
             self?.renderIfNeeded()
         }
