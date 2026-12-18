@@ -580,6 +580,10 @@ private actor SlowEditsTasksAPI: TasksAPIProtocol {
 
     func listTaskLists() async throws -> [TaskList] { try await demo.listTaskLists() }
     func createTaskList(title: String) async throws -> TaskList { try await demo.createTaskList(title: title) }
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        try await demo.renameTaskList(listId: listId, title: title)
+    }
+    func deleteTaskList(listId: String) async throws { try await demo.deleteTaskList(listId: listId) }
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
         try await demo.listTasks(listId: listId, showCompleted: showCompleted, showHidden: showHidden)
     }

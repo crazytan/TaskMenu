@@ -145,7 +145,7 @@ Consequences:
   `requestStartedAt` predates the stored list's last refresh, so a slow
   request that started before a widget completion cannot overwrite it just
   by finishing later. Whole-snapshot writes (`write(_:)`, `clear()`,
-  `pruneLists(keeping:)`, `setDefaultListID(_:)`,
+  `pruneLists(keeping:)`, `retitleLists(_:)`, `setDefaultListID(_:)`,
   `setAuthentication(_:)`) do not carry that protection and should only be
   used for catalog-level/sign-out changes, not per-list task refreshes.
 - Never log serialized snapshot contents. Metadata-only logging (operation

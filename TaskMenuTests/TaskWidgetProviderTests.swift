@@ -276,6 +276,12 @@ final class FakeTasksAPI: TasksAPIProtocol, @unchecked Sendable {
         TaskList(id: "unused", title: title, selfLink: nil, updated: nil)
     }
 
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        TaskList(id: listId, title: title, selfLink: nil, updated: nil)
+    }
+
+    func deleteTaskList(listId: String) async throws {}
+
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
         listTasksCallCount += 1
         switch listTasksResult {

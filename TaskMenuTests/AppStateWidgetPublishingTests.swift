@@ -535,6 +535,56 @@ final class AppStateWidgetPublishingTests: XCTestCase {
         XCTAssertFalse(rawContents.lowercased().contains("notes"))
     }
 
+    // MARK: - Renamed and deleted lists (real store)
+
+    /// A rename reaches installed widgets at once: the catalog retitles the
+    /// stored list and keeps its tasks.
+    func testRenamingAListRetitlesItInTheWidgetSnapshotAndKeepsItsTasks() async throws {
+        let (store, directory) = makeTempDirectoryStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let renameAPI = WidgetPublishingFakeTasksAPI(taskLists: [listA, listB])
+        await renameAPI.setTasks([makeTask(id: "open1")], for: listA.id)
+        let renameState = AppState(
+            authService: GoogleAuthService(keychain: InMemoryKeychainService()),
+            api: renameAPI,
+            userDefaults: userDefaults,
+            dueDateNotificationService: dueDateNotificationService,
+            widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(store: store)
+        )
+        renameState.isSignedIn = true
+        await renameState.loadTaskLists()
+        XCTAssertEqual(store.read().lists.first { $0.id == listA.id }?.tasks.map(\.id), ["open1"])
+
+        let renamed = await renameState.renameTaskList(listA.id, to: "Errands")
+
+        XCTAssertTrue(renamed)
+        let storedList = try XCTUnwrap(store.read().lists.first { $0.id == listA.id })
+        XCTAssertEqual(storedList.title, "Errands")
+        XCTAssertEqual(storedList.tasks.map(\.id), ["open1"], "renaming keeps the list's tasks")
+        XCTAssertEqual(store.read().lists.first { $0.id == listB.id }?.title, listB.title)
+    }
+
+    /// The catalog published after a delete no longer names the list, and a
+    /// pane that showed it moves to the next one, which becomes the default.
+    func testDeletingAListRepublishesTheCatalogWithoutIt() async {
+        await signInAndLoad()
+        await state.selectList(listB.id)
+        publisher.reset()
+
+        let deleted = await state.deleteTaskList(listB.id)
+
+        XCTAssertTrue(deleted)
+        let catalogs = publisher.calls.compactMap { call -> [String]? in
+            if case let .catalog(_, listIDs, _) = call { return listIDs }
+            return nil
+        }
+        XCTAssertEqual(catalogs.last, [listA.id])
+        XCTAssertFalse(publisher.calls.contains { call in
+            if case let .list(id, _, _, _) = call { return id == listB.id }
+            return false
+        }, "nothing is published for the deleted list")
+    }
+
     // MARK: - Default publisher safety (no test touches the real App Group)
 
     /// The primary, unconditional guarantee: `TaskWidgetSnapshotPublisher()`
@@ -669,6 +719,12 @@ private actor WidgetPublishingFakeTasksAPI: TasksAPIProtocol {
         tasksByListID[list.id] = []
         return list
     }
+
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        TaskList(id: listId, title: title, selfLink: nil, updated: nil)
+    }
+
+    func deleteTaskList(listId: String) async throws {}
 
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
         let tasks = tasksByListID[listId] ?? []
