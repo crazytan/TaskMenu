@@ -973,12 +973,13 @@ final class AppState {
     /// `taskLists`, and selects it in `pane` (the primary when nil). Blank
     /// titles are ignored. Failures surface through `errorMessage`; nothing is
     /// added optimistically, so there is no rollback. Returns the created
-    /// list, or nil when nothing was created.
+    /// list, or nil when nothing was created. Ignored while the lists are the
+    /// saved copy (`savedTasksDate` set), like the task mutations.
     @discardableResult
     func createTaskList(title: String, in pane: TaskListPane? = nil) async -> TaskList? {
         let pane = pane ?? primaryPane
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedTitle.isEmpty, isSignedIn else { return nil }
+        guard !trimmedTitle.isEmpty, isSignedIn, savedTasksDate == nil else { return nil }
         do {
             let list = try await api.createTaskList(title: trimmedTitle)
             // Sign-out (or leaving the demo) during the request cleared the
@@ -1527,7 +1528,10 @@ final class AppState {
     ) async {
         let pane = pane ?? primaryPane
         let tasks = pane.tasks
-        guard canReorderTasks(in: pane),
+        // `canReorderTasks(in:)` checks this too; stated here like every
+        // other mutation so read-only mode never depends on the sort.
+        guard canEditTasks(in: pane),
+              canReorderTasks(in: pane),
               let listId = pane.selectedListId,
               let reordered = tasksReorderedAfterMove(
                 tasks,

@@ -375,6 +375,35 @@ final class AppStateTaskCacheTests: XCTestCase {
         XCTAssertEqual(state.errorMessage, "Server error 500: Backend Error")
     }
 
+    /// Creating a list and moving a task within its list are blocked in
+    /// read-only mode at the state level too, not only by the view.
+    func testCreatingAListAndMovingATaskAreBlockedWhileReadOnly() async {
+        signIn()
+        cacheStore.snapshot = TaskCacheSnapshot(
+            accountEmail: nil,
+            savedAt: now.addingTimeInterval(-3_600),
+            taskLists: [makeList("list1", "Inbox"), makeList("list2", "Work")],
+            tasksByListID: ["list1": [makeTask("c1", "First"), makeTask("c2", "Second")]]
+        )
+        await api.setOffline(true)
+        let state = makeState()
+        await state.bootstrapSignedInState()
+        await api.setOffline(false)
+
+        let created = await state.createTaskList(title: "Groceries")
+        await state.moveTask(makeTask("c2", "Second"), toParent: nil, after: nil)
+        await state.moveTask(makeTask("c1", "First"), toParent: "c2", after: nil)
+
+        XCTAssertNil(created)
+        XCTAssertEqual(state.taskLists.map(\.id), ["list1", "list2"])
+        XCTAssertEqual(state.tasks.map(\.id), ["c1", "c2"])
+        XCTAssertNil(state.tasks.first?.parent)
+        let mutations = await api.mutationCallCount
+        let listsCreated = await api.createTaskListCallCount
+        XCTAssertEqual(mutations, 0)
+        XCTAssertEqual(listsCreated, 0)
+    }
+
     /// (2) A refresh that fails slowly (a network that drops packets rather
     /// than refusing them) still ends the loading state and says offline.
     func testASlowFailingRefreshEndsLoadingAndSaysOffline() async {
@@ -578,10 +607,14 @@ final class AppStateTaskCacheTests: XCTestCase {
         await api.setOffline(true)
         await state.bootstrapSignedInState()
 
-        // A commit to list1 while list2's placeholder is shown.
+        // A save (the lists load) while list2's placeholder is shown: its
+        // tasks don't load. (Creating a list here, as this test once did, is
+        // blocked while the lists are the saved copy.)
         await api.setOffline(false)
-        _ = await state.createTaskList(title: "Errands")
+        await api.setTaskFetches(failing: true)
+        await state.refreshForMenuPresentation()
         await waitUntil { self.cacheStore.saveCount > 0 }
+        XCTAssertNil(state.savedTasksDate, "the lists loaded")
 
         XCTAssertNil(cacheStore.snapshot?.tasksByListID["list2"])
     }
@@ -655,6 +688,7 @@ private actor SwitchableTasksAPI: TasksAPIProtocol {
     private(set) var listTaskListsCallCount = 0
     /// Creates, updates, deletes and moves asked for, offline or not.
     private(set) var mutationCallCount = 0
+    private(set) var createTaskListCallCount = 0
 
     init(taskLists: [TaskList], tasksByListID: [String: [TaskItem]]) {
         self.taskLists = taskLists
@@ -687,6 +721,7 @@ private actor SwitchableTasksAPI: TasksAPIProtocol {
     }
 
     func createTaskList(title: String) async throws -> TaskList {
+        createTaskListCallCount += 1
         try await failIfOffline()
         let list = TaskList(id: "list-\(taskLists.count + 1)", title: title, selfLink: nil, updated: nil)
         taskLists.append(list)
