@@ -16,6 +16,7 @@
 - Rename and delete task lists from the "…" menu. Rename edits the list name in place in the header; Delete first shows how many tasks the list holds, completed ones included, and asks in the header, with Cancel as the default. Google keeps the default list, so its Delete item is greyed out. After a delete, every pane showing the list moves to the next one, and its reminders go with it.
 
 ### Changed
+- A long task title wraps onto up to three lines in the task editor instead of scrolling sideways. Return in the title saves and closes the editor, and a pasted line break becomes a space.
 - The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
 
 ### Fixed
