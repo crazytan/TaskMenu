@@ -1,0 +1,328 @@
+import AppKit
+import XCTest
+@testable import TaskMenu
+
+/// Review follow-ups for opening a subtask's editor from its parent's (#15):
+/// a late save or delete closes only the editor that started it, the
+/// subtask push and pop slide like list to editor, the subtask row answers
+/// VoiceOver's press, and Escape walks back even when no field has focus.
+@MainActor
+final class SubtaskEditorNavigationTests: XCTestCase {
+    private var window: NSWindow?
+    private var suiteName: String!
+
+    override func tearDown() async throws {
+        window?.close()
+        window = nil
+        if let suiteName { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+    }
+
+    // MARK: Fixtures
+
+    /// The demo data ("today-review" has subtasks "today-review-api" and
+    /// "today-review-tests"), with edits that can be made slow.
+    private func makeState(api: SlowEditsTasksAPI) async -> AppState {
+        suiteName = "dev.crazytan.TaskMenu.tests.subtasknav.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        let state = AppState(api: api, userDefaults: defaults)
+        state.isSignedIn = true
+        state.taskLists = (try? await api.listTaskLists()) ?? []
+        state.selectedListId = "demo-today"
+        await state.refreshTasks()
+        return state
+    }
+
+    private func task(_ state: AppState, _ id: String) throws -> TaskItem {
+        try XCTUnwrap(state.tasks.first { $0.id == id })
+    }
+
+    /// The list page without a window: pushes and pops happen at once.
+    private func makeList(_ state: AppState) -> TaskListAppKitViewController {
+        let list = TaskListAppKitViewController(appState: state, pane: state.primaryPane, onOpenSettings: {}, onRequestClose: {})
+        _ = list.view
+        return list
+    }
+
+    /// The list page in a window, as in the popover, so slides animate
+    /// (unless Reduce Motion) and focus and Escape go through the window.
+    private func makeWindowedList(_ state: AppState, reduceMotion: Bool) -> TaskListAppKitViewController {
+        let list = TaskListAppKitViewController(appState: state, pane: state.primaryPane, onOpenSettings: {}, onRequestClose: {})
+        list.prefersReducedMotion = { reduceMotion }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 560), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = list
+        window.setContentSize(NSSize(width: 360, height: 560))
+        window.layoutIfNeeded()
+        self.window = window
+        return list
+    }
+
+    /// Fails the test, rather than returning quietly, when `condition`
+    /// never holds.
+    private func wait(
+        _ what: String,
+        timeout: TimeInterval = 2,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        until condition: () -> Bool
+    ) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            if Date() > deadline {
+                XCTFail("timed out waiting for \(what)", file: file, line: line)
+                return
+            }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+    }
+
+    private func hasFocus(_ field: NSTextField) -> Bool {
+        guard let responder = field.window?.firstResponder else { return false }
+        if let editor = responder as? NSTextView, editor.isFieldEditor {
+            return (editor.delegate as? NSTextField) === field
+        }
+        return responder === field
+    }
+
+    // MARK: 1. A late save or delete closes only its own editor
+
+    /// crazytan's steps: save subtask A slowly, go Back before it lands,
+    /// open subtask B and type; A's save landing must leave B open.
+    func testALateSaveLeavesAnotherSubtasksEditorOpen() async throws {
+        let api = SlowEditsTasksAPI()
+        let state = await makeState(api: api)
+        let list = makeList(state)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        let parentEditor = try XCTUnwrap(list.detailController)
+
+        parentEditor.openSubtask(try task(state, "today-review-api"))
+        let editorA = try XCTUnwrap(list.subtaskDetailController)
+        editorA.titleField.stringValue = "Renamed A"
+        await api.setEditDelay(.milliseconds(400))
+        editorA.saveTask()
+        editorA.cancelOperation(nil)
+        XCTAssertNil(list.subtaskDetailController, "Back before the save lands")
+
+        parentEditor.openSubtask(try task(state, "today-review-tests"))
+        let editorB = try XCTUnwrap(list.subtaskDetailController)
+        editorB.titleField.stringValue = "Typing in B"
+
+        await wait("A's save to land") { state.tasks.contains { $0.title == "Renamed A" } }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(list.subtaskDetailController === editorB, "A's save must not close B")
+        XCTAssertEqual(editorB.titleField.stringValue, "Typing in B")
+        XCTAssertTrue(list.detailController === parentEditor)
+    }
+
+    func testALateDeleteLeavesAnotherSubtasksEditorOpen() async throws {
+        let api = SlowEditsTasksAPI()
+        let state = await makeState(api: api)
+        let list = makeList(state)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        let parentEditor = try XCTUnwrap(list.detailController)
+
+        parentEditor.openSubtask(try task(state, "today-review-api"))
+        let editorA = try XCTUnwrap(list.subtaskDetailController)
+        await api.setEditDelay(.milliseconds(400))
+        editorA.deleteTask()
+        editorA.cancelOperation(nil)
+
+        parentEditor.openSubtask(try task(state, "today-review-tests"))
+        let editorB = try XCTUnwrap(list.subtaskDetailController)
+
+        await wait("A's delete to land") { !state.tasks.contains { $0.id == "today-review-api" } }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(list.subtaskDetailController === editorB, "A's delete must not close B")
+    }
+
+    /// Done on the parent while its save is in flight: a subtask can't be
+    /// opened over it, so the save landing closes nothing the user is in.
+    func testASubtaskCannotOpenWhileItsParentIsSaving() async throws {
+        let api = SlowEditsTasksAPI()
+        let state = await makeState(api: api)
+        let list = makeList(state)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        let parentEditor = try XCTUnwrap(list.detailController)
+
+        await api.setEditDelay(.milliseconds(300))
+        parentEditor.saveTask()
+        parentEditor.openSubtask(try task(state, "today-review-api"))
+        XCTAssertNil(list.subtaskDetailController, "no subtask editor over a closing parent")
+
+        await wait("the parent's save to close it") { list.detailController == nil }
+        XCTAssertNil(list.subtaskDetailController)
+    }
+
+    // MARK: 2. The subtask push and pop slide like list to editor
+
+    func testTheSubtaskPushAndPopSlideAndEndFocused() async throws {
+        let state = await makeState(api: SlowEditsTasksAPI())
+        let list = makeWindowedList(state, reduceMotion: false)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        await wait("the editor's slide") { !list.isTransitioningDetail }
+        let parentEditor = try XCTUnwrap(list.detailController)
+        window?.makeFirstResponder(parentEditor.titleField)
+
+        parentEditor.openSubtask(try task(state, "today-review-api"))
+        XCTAssertTrue(list.isTransitioningDetail, "the subtask editor slides in")
+        parentEditor.openSubtask(try task(state, "today-review-tests"))
+        XCTAssertEqual(list.subtaskDetailController?.taskID, "today-review-api", "a second push waits for the slide")
+
+        await wait("the push") { !list.isTransitioningDetail }
+        let subtaskEditor = try XCTUnwrap(list.subtaskDetailController)
+        XCTAssertFalse(subtaskEditor.view.isHidden)
+        XCTAssertTrue(parentEditor.view.isHidden)
+        XCTAssertTrue(hasFocus(subtaskEditor.titleField))
+
+        subtaskEditor.cancelOperation(nil)
+        XCTAssertTrue(list.isTransitioningDetail, "the subtask editor slides out")
+        XCTAssertFalse(parentEditor.view.isHidden, "the parent shows behind the slide")
+
+        await wait("the pop") { !list.isTransitioningDetail }
+        XCTAssertNil(list.subtaskDetailController)
+        XCTAssertTrue(list.detailController === parentEditor)
+        XCTAssertTrue(hasFocus(parentEditor.titleField))
+    }
+
+    func testReduceMotionSkipsTheSubtaskSlide() async throws {
+        let state = await makeState(api: SlowEditsTasksAPI())
+        let list = makeWindowedList(state, reduceMotion: true)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        XCTAssertFalse(list.isTransitioningDetail)
+        let parentEditor = try XCTUnwrap(list.detailController)
+
+        parentEditor.openSubtask(try task(state, "today-review-api"))
+        XCTAssertFalse(list.isTransitioningDetail)
+        let subtaskEditor = try XCTUnwrap(list.subtaskDetailController)
+        XCTAssertTrue(parentEditor.view.isHidden)
+
+        subtaskEditor.cancelOperation(nil)
+        XCTAssertFalse(list.isTransitioningDetail)
+        XCTAssertNil(list.subtaskDetailController)
+        XCTAssertFalse(parentEditor.view.isHidden)
+    }
+
+    // MARK: 3. VoiceOver can press the subtask row
+
+    func testVoiceOverPressOpensTheSubtaskAndNamesItOnce() {
+        let child = TaskItem(id: "c1", title: "Call the plumber", notes: nil, status: .needsAction, due: nil, selfLink: nil, parent: "p1", position: nil, updated: nil)
+        var opened = 0
+        let row = TaskDetailSubtaskRow(task: child, onToggle: {}, onOpen: { opened += 1 })
+
+        XCTAssertTrue(row.accessibilityPerformPress())
+        XCTAssertEqual(opened, 1)
+        XCTAssertEqual(row.accessibilityLabel(), "Call the plumber")
+
+        func labels(in view: NSView) -> [NSTextField] {
+            view.subviews.flatMap { sub -> [NSTextField] in
+                let own = (sub as? NSTextField).map { [$0] } ?? []
+                return own + labels(in: sub)
+            }
+        }
+        let spoken = labels(in: row).filter { $0.isAccessibilityElement() && $0.stringValue == "Call the plumber" }
+        XCTAssertTrue(spoken.isEmpty, "the title is read once, as the row's label")
+    }
+
+    // MARK: 4. Escape walks back with no field focused
+
+    private func clickEmptySpace(in view: NSView) throws {
+        let window = try XCTUnwrap(view.window)
+        // Near the bottom-left corner, below the editor's content.
+        let local = NSPoint(x: view.bounds.minX + 6, y: view.isFlipped ? view.bounds.maxY - 6 : view.bounds.minY + 6)
+        let point = view.convert(local, to: nil)
+        let hit = window.contentView?.hitTest(window.contentView?.superview?.convert(point, from: nil) ?? point)
+        XCTAssertFalse(hit is NSControl || hit is NSText, "clicked a control: \(String(describing: hit))")
+        // Delivered to the view under the point, as the window does for a
+        // key window (a test window isn't key, so it would take the click
+        // as activation).
+        let target = try XCTUnwrap(hit)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+            type == .leftMouseDown ? target.mouseDown(with: event) : target.mouseUp(with: event)
+        }
+    }
+
+    private func pressEscape(in window: NSWindow) throws {
+        let event = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+            charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53
+        ))
+        window.sendEvent(event)
+    }
+
+    func testEscapeWithNoFieldFocusedGoesBackToTheParentThenTheList() async throws {
+        let state = await makeState(api: SlowEditsTasksAPI())
+        let list = makeWindowedList(state, reduceMotion: true)
+        let window = try XCTUnwrap(self.window)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        let parentEditor = try XCTUnwrap(list.detailController)
+        window.makeFirstResponder(parentEditor.titleField)
+        parentEditor.openSubtask(try task(state, "today-review-api"))
+        let subtaskEditor = try XCTUnwrap(list.subtaskDetailController)
+        window.layoutIfNeeded()
+
+        try clickEmptySpace(in: subtaskEditor.view)
+        XCTAssertFalse(window.firstResponder is NSText, "no field has focus after clicking empty space")
+        try pressEscape(in: window)
+        await wait("Escape to go back to the parent") { list.subtaskDetailController == nil }
+        XCTAssertTrue(list.detailController === parentEditor)
+
+        try clickEmptySpace(in: parentEditor.view)
+        try pressEscape(in: window)
+        await wait("Escape to go back to the list") { list.detailController == nil }
+    }
+
+    /// The editors can also open with nothing focused (no field had focus
+    /// when the editor and then the subtask editor opened); Escape still
+    /// goes back each time.
+    func testEscapeWorksWhenEditorsOpenWithNothingFocused() async throws {
+        let state = await makeState(api: SlowEditsTasksAPI())
+        let list = makeWindowedList(state, reduceMotion: true)
+        let window = try XCTUnwrap(self.window)
+        window.makeFirstResponder(nil)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        let parentEditor = try XCTUnwrap(list.detailController)
+        parentEditor.openSubtask(try task(state, "today-review-api"))
+
+        try pressEscape(in: window)
+        await wait("Escape to go back to the parent") { list.subtaskDetailController == nil }
+        try pressEscape(in: window)
+        await wait("Escape to go back to the list") { list.detailController == nil }
+    }
+}
+
+/// The demo data, with saves and deletes that can be made slow.
+private actor SlowEditsTasksAPI: TasksAPIProtocol {
+    private let demo = DemoTasksAPI()
+    private var editDelay: Duration?
+
+    func setEditDelay(_ delay: Duration) { editDelay = delay }
+
+    private func pause() async {
+        if let editDelay { try? await Task.sleep(for: editDelay) }
+    }
+
+    func listTaskLists() async throws -> [TaskList] { try await demo.listTaskLists() }
+    func createTaskList(title: String) async throws -> TaskList { try await demo.createTaskList(title: title) }
+    func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
+        try await demo.listTasks(listId: listId, showCompleted: showCompleted, showHidden: showHidden)
+    }
+    func createTask(listId: String, title: String, notes: String?, due: String?, parentId: String?) async throws -> TaskItem {
+        try await demo.createTask(listId: listId, title: title, notes: notes, due: due, parentId: parentId)
+    }
+    func updateTask(listId: String, taskId: String, task: TaskItem) async throws -> TaskItem {
+        await pause()
+        return try await demo.updateTask(listId: listId, taskId: taskId, task: task)
+    }
+    func deleteTask(listId: String, taskId: String) async throws {
+        await pause()
+        try await demo.deleteTask(listId: listId, taskId: taskId)
+    }
+    func moveTask(listId: String, taskId: String, parentId: String?, previousTaskId: String?, destinationListId: String?) async throws -> TaskItem {
+        try await demo.moveTask(listId: listId, taskId: taskId, parentId: parentId, previousTaskId: previousTaskId, destinationListId: destinationListId)
+    }
+}
