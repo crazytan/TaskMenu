@@ -669,7 +669,7 @@ final class TaskListAppKitViewController: NSViewController {
     /// Idempotent: the popup can dispatch "New List…" through both the item's
     /// action and its own, so a double fire must not re-render twice.
     private func openNewListComposer() {
-        guard !isComposingNewList, appState.canCreateTaskList else { return }
+        guard !isComposingNewList else { return }
         isRenamingList = false
         deleteConfirmation = nil
         isComposingNewList = true
@@ -814,20 +814,13 @@ final class TaskListAppKitViewController: NSViewController {
             isLoading: pane.isLoading,
             isComposingNewList: isComposingNewList,
             isRenamingList: isRenamingList,
-            canCreateList: appState.canCreateTaskList,
-            newListNote: appState.isOfflineWithSavedTasks ? AppState.offlineEditingHint : nil,
             canRenameList: selectedListID.map(appState.canManageTaskList) ?? false,
             canDeleteList: selectedListID.map(appState.canDeleteTaskList) ?? false,
             isDefaultList: selectedListID != nil && selectedListID == appState.defaultTaskListID,
-            deleteConfirmation: deleteConfirmation
+            deleteConfirmation: deleteConfirmation,
+            pendingListIDs: Set(appState.taskLists.map(\.id).filter { appState.isPending(listID: $0) })
         )
-        let canEdit = appState.canEditTasks(in: pane)
-        quickAddView.render(
-            listTitle: listTitle,
-            // Only a pane that is still read-only says why.
-            offlineHint: appState.isOfflineWithSavedTasks && !canEdit ? AppState.offlineEditingHint : nil,
-            isEnabled: canEdit
-        )
+        quickAddView.render(listTitle: listTitle)
         searchBarView.render(
             searchText: pane.searchText,
             isSearching: pane.isSearching,
@@ -864,8 +857,6 @@ final class TaskListAppKitViewController: NSViewController {
             _ = pane.isLoading
             _ = appState.savedTasksDate
             _ = appState.savedOnlyListIDs
-            _ = appState.canCreateTaskList
-            _ = appState.isOfflineWithSavedTasks
             _ = appState.taskLists
             _ = pane.selectedListId
             _ = pane.tasks
@@ -875,6 +866,8 @@ final class TaskListAppKitViewController: NSViewController {
             _ = pane.isSortReversed
             _ = appState.sideBySideListsEnabled
             _ = appState.notesPreviewEnabled
+            // Row markers clear as Google confirms each queued edit.
+            _ = appState.pendingEdits
         } onChange: { [weak self] in
             self?.renderListScreen()
         }
