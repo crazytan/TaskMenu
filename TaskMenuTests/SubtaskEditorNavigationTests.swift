@@ -155,11 +155,16 @@ final class SubtaskEditorNavigationTests: XCTestCase {
 
     // MARK: 2. The subtask push and pop slide like list to editor
 
+    /// Slides finish when the test says so (`ManualSlides`), so nothing
+    /// here waits on Core Animation.
     func testTheSubtaskPushAndPopSlideAndEndFocused() async throws {
         let state = await makeState(api: SlowEditsTasksAPI())
         let list = makeWindowedList(state, reduceMotion: false)
+        let slides = ManualSlides(on: list)
         list.presentTaskDetail(for: try task(state, "today-review"))
-        await wait("the editor's slide") { !list.isTransitioningDetail }
+        XCTAssertTrue(list.isTransitioningDetail, "the editor slides in")
+        slides.finish()
+        XCTAssertFalse(list.isTransitioningDetail)
         let parentEditor = try XCTUnwrap(list.detailController)
         window?.makeFirstResponder(parentEditor.titleField)
 
@@ -167,8 +172,10 @@ final class SubtaskEditorNavigationTests: XCTestCase {
         XCTAssertTrue(list.isTransitioningDetail, "the subtask editor slides in")
         parentEditor.openSubtask(try task(state, "today-review-tests"))
         XCTAssertEqual(list.subtaskDetailController?.taskID, "today-review-api", "a second push waits for the slide")
+        XCTAssertEqual(slides.count, 1, "the blocked push starts no slide")
 
-        await wait("the push") { !list.isTransitioningDetail }
+        slides.finish()
+        XCTAssertFalse(list.isTransitioningDetail)
         let subtaskEditor = try XCTUnwrap(list.subtaskDetailController)
         XCTAssertFalse(subtaskEditor.view.isHidden)
         XCTAssertTrue(parentEditor.view.isHidden)
@@ -178,10 +185,20 @@ final class SubtaskEditorNavigationTests: XCTestCase {
         XCTAssertTrue(list.isTransitioningDetail, "the subtask editor slides out")
         XCTAssertFalse(parentEditor.view.isHidden, "the parent shows behind the slide")
 
-        await wait("the pop") { !list.isTransitioningDetail }
+        slides.finish()
+        XCTAssertFalse(list.isTransitioningDetail)
         XCTAssertNil(list.subtaskDetailController)
         XCTAssertTrue(list.detailController === parentEditor)
         XCTAssertTrue(hasFocus(parentEditor.titleField))
+    }
+
+    /// The real Core Animation slide marks the transition before it yields;
+    /// nothing waits for it to end.
+    func testARealSlideIsMarkedAsTransitioning() async throws {
+        let state = await makeState(api: SlowEditsTasksAPI())
+        let list = makeWindowedList(state, reduceMotion: false)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        XCTAssertTrue(list.isTransitioningDetail)
     }
 
     func testReduceMotionSkipsTheSubtaskSlide() async throws {
@@ -245,13 +262,16 @@ final class SubtaskEditorNavigationTests: XCTestCase {
         }
     }
 
+    /// What Escape does in a key window: the field editor or the window
+    /// maps it to `cancelOperation:` and sends that up the responder chain
+    /// from the first responder. A test window is never key, so the action
+    /// starts at the first responder directly instead of through a key event.
     private func pressEscape(in window: NSWindow) throws {
-        let event = try XCTUnwrap(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
-            charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53
-        ))
-        window.sendEvent(event)
+        let responder = try XCTUnwrap(window.firstResponder)
+        XCTAssertTrue(
+            responder.tryToPerform(#selector(NSResponder.cancelOperation(_:)), with: nil),
+            "nothing on the responder chain from \(responder) handled Escape"
+        )
     }
 
     func testEscapeWithNoFieldFocusedGoesBackToTheParentThenTheList() async throws {
@@ -292,6 +312,36 @@ final class SubtaskEditorNavigationTests: XCTestCase {
         await wait("Escape to go back to the parent") { list.subtaskDetailController == nil }
         try pressEscape(in: window)
         await wait("Escape to go back to the list") { list.detailController == nil }
+    }
+}
+
+/// Stands in for the navigation slide's animation: each slide jumps to its
+/// end state at once but holds its completion until `finish()`, so a test
+/// can act mid-slide and end the slide exactly when it chooses.
+@MainActor
+private final class ManualSlides {
+    private var pending: [@MainActor () -> Void] = []
+
+    init(on list: TaskListAppKitViewController) {
+        list.runDetailSlide = { [unowned self] _, changes, completion in
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                changes()
+            }
+            pending.append(completion)
+        }
+    }
+
+    /// Slides started and not yet finished.
+    var count: Int { pending.count }
+
+    /// Ends the oldest running slide.
+    func finish(file: StaticString = #filePath, line: UInt = #line) {
+        guard !pending.isEmpty else {
+            XCTFail("no slide is running", file: file, line: line)
+            return
+        }
+        pending.removeFirst()()
     }
 }
 

@@ -43,6 +43,15 @@ final class TaskListAppKitViewController: NSViewController {
     /// Whether to skip slide motion. Tests replace it; the app follows the
     /// Reduce Motion accessibility setting.
     var prefersReducedMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    /// Runs one navigation slide: applies `changes` (through `animator()`
+    /// proxies) over `duration` and calls `completion` when it ends. Tests
+    /// replace it to finish slides on demand instead of waiting on Core
+    /// Animation.
+    var runDetailSlide: @MainActor (
+        _ duration: TimeInterval,
+        _ changes: @escaping @MainActor () -> Void,
+        _ completion: @escaping @MainActor () -> Void
+    ) -> Void = TaskListAppKitViewController.animateDetailSlide
     private var hasPresentedCaptureDetail = false
 
     /// How far the list page parallax-slides behind an incoming detail page.
@@ -398,16 +407,28 @@ final class TaskListAppKitViewController: NSViewController {
         containerView.layoutSubtreeIfNeeded()
         isTransitioningDetail = true
         let parallaxOffset = -width * Self.listParallaxFactor
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = Self.detailTransitionDuration
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        runDetailSlide(Self.detailTransitionDuration, {
             front?.animator().constant = push ? 0 : width
             back?.animator().constant = push ? parallaxOffset : 0
-        }, completionHandler: { [weak self] in
-            Task { @MainActor in
-                completion()
-                self?.isTransitioningDetail = false
-            }
+        }, { [weak self] in
+            completion()
+            self?.isTransitioningDetail = false
+        })
+    }
+
+    /// The real slide: an ease-out `NSAnimationContext` group whose
+    /// completion hops back to the main actor.
+    private static func animateDetailSlide(
+        duration: TimeInterval,
+        changes: @escaping @MainActor () -> Void,
+        completion: @escaping @MainActor () -> Void
+    ) {
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = duration
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            changes()
+        }, completionHandler: {
+            Task { @MainActor in completion() }
         })
     }
 
