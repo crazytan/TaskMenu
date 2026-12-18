@@ -37,6 +37,10 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// Set once Done, Delete or a list move has started: the editor closes
     /// when that lands, so no subtask editor may open over it meanwhile.
     private(set) var isClosing = false
+    /// Set when Return in the title started the save that closes the
+    /// editor. A subtask editor closed that way hands focus to its parent's
+    /// editor, not its title, so a held Return does not save the parent too.
+    private(set) var isClosingFromReturn = false
 
     private let rootStack = TaskDetailRootView()
     /// Internal so tests can type into it before a save or move.
@@ -844,7 +848,12 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         guard control === titleField else { return false }
         switch commandSelector {
         case #selector(NSResponder.insertNewline(_:)):
-            saveTask()
+            // A second Return (or a held key's repeat) while the save is in
+            // flight is swallowed rather than sent as a second save.
+            if !isClosing {
+                isClosingFromReturn = true
+                saveTask()
+            }
             return true
         case #selector(NSResponder.insertLineBreak(_:)),
              #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)),
@@ -855,8 +864,11 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
     }
 
-    /// Internal so tests can save without clicking Done.
+    /// Internal so tests can save without clicking Done. Does nothing once
+    /// Done, Return, Delete or a move has started closing the editor, so a
+    /// second press never sends a second, out-of-order save.
     @objc func saveTask() {
+        guard !isClosing else { return }
         let updatedTask = editedTaskFromFields()
         isClosing = true
         Task { [appState, pane, onDismiss] in

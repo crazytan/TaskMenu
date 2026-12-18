@@ -535,6 +535,162 @@ final class SubtaskEditorNavigationTests: XCTestCase {
         XCTAssertTrue(list.detailController === parentEditor, "the parent stays open")
         XCTAssertFalse(parentEditor.view.isHidden)
     }
+
+    // MARK: 7. Return saves once
+
+    /// Return in a title field as AppKit delivers it: the field editor
+    /// runs `insertNewline:`, which reaches the editor's
+    /// `control(_:textView:doCommandBy:)`. Nothing goes through the event
+    /// queue. Returns false when no field is being edited.
+    @discardableResult
+    private func pressReturn(in window: NSWindow) -> Bool {
+        guard let editor = window.firstResponder as? NSTextView, editor.isFieldEditor else { return false }
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        return true
+    }
+
+    /// Return twice while a slow save is in flight (two presses, or a held
+    /// key's repeat): one save, and what was typed in between is not sent.
+    func testReturnTwiceDuringASlowSaveSavesOnce() async throws {
+        let api = SlowEditsTasksAPI()
+        let state = await makeState(api: api)
+        let list = makeWindowedList(state, reduceMotion: true)
+        let window = try XCTUnwrap(self.window)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        let editor = try XCTUnwrap(list.detailController)
+        window.makeFirstResponder(editor.titleField)
+        await api.setEditDelay(.milliseconds(300))
+
+        editor.titleField.stringValue = "First"
+        XCTAssertTrue(pressReturn(in: window), "the title field is being edited")
+        XCTAssertTrue(editor.isClosing)
+        editor.titleField.stringValue = "Second"
+        XCTAssertTrue(pressReturn(in: window), "focus stays in the title during the save")
+
+        await wait("the save to close the editor") { list.detailController == nil }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        let saved = await api.updatedTasks
+        XCTAssertEqual(saved.map(\.title), ["First"], "one save, of the title as it was on the first Return")
+        XCTAssertEqual(state.tasks.first { $0.id == "today-review" }?.title, "First")
+    }
+
+    /// Return, then Done before the save lands: still one save.
+    func testReturnThenDoneDuringASlowSaveSavesOnce() async throws {
+        let api = SlowEditsTasksAPI()
+        let state = await makeState(api: api)
+        let list = makeWindowedList(state, reduceMotion: true)
+        let window = try XCTUnwrap(self.window)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        let editor = try XCTUnwrap(list.detailController)
+        window.makeFirstResponder(editor.titleField)
+        await api.setEditDelay(.milliseconds(300))
+
+        editor.titleField.stringValue = "First"
+        XCTAssertTrue(pressReturn(in: window))
+        editor.titleField.stringValue = "Second"
+        let done = try XCTUnwrap(findButton(titled: "Done", in: editor.view))
+        done.performClick(nil)
+
+        await wait("the save to close the editor") { list.detailController == nil }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        let saved = await api.updatedTasks
+        XCTAssertEqual(saved.map(\.title), ["First"])
+    }
+
+    /// Return in a subtask's editor saves it and goes back to the parent.
+    /// A second Return, during that save or once the parent shows (a held
+    /// key), must not save or close the parent.
+    func testReturnInASubtaskEditorLeavesTheParentOpen() async throws {
+        let api = SlowEditsTasksAPI()
+        let state = await makeState(api: api)
+        let list = makeWindowedList(state, reduceMotion: true)
+        let window = try XCTUnwrap(self.window)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        let parentEditor = try XCTUnwrap(list.detailController)
+        window.makeFirstResponder(parentEditor.titleField)
+        parentEditor.openSubtask(try task(state, "today-review-api"))
+        let subtaskEditor = try XCTUnwrap(list.subtaskDetailController)
+        XCTAssertTrue(hasFocus(subtaskEditor.titleField))
+        await api.setEditDelay(.milliseconds(300))
+
+        subtaskEditor.titleField.stringValue = "Renamed subtask"
+        XCTAssertTrue(pressReturn(in: window))
+        pressReturn(in: window)
+        await wait("the subtask's save to go back to the parent") { list.subtaskDetailController == nil }
+        pressReturn(in: window)
+        try? await Task.sleep(nanoseconds: 400_000_000)
+
+        let saved = await api.updatedTasks
+        XCTAssertEqual(saved.map(\.id), ["today-review-api"], "only the subtask is saved")
+        XCTAssertTrue(list.detailController === parentEditor, "the parent stays open")
+        XCTAssertFalse(parentEditor.isClosing)
+        XCTAssertFalse(parentEditor.view.isHidden)
+
+        // Focus is in the parent's editor, so Escape still goes back.
+        let responder = try XCTUnwrap(window.firstResponder as? NSView)
+        XCTAssertTrue(responder.isDescendant(of: parentEditor.view), "focus: \(responder)")
+        try pressEscape(in: window)
+        await wait("Escape to go back to the list") { list.detailController == nil }
+        XCTAssertTrue(rowsHaveFocus(list), "focus: \(String(describing: window.firstResponder))")
+    }
+
+    /// The same with the slides running: the second Return lands while the
+    /// subtask editor slides out.
+    func testReturnDuringTheSubtaskEditorsSlideOutLeavesTheParentOpen() async throws {
+        let api = SlowEditsTasksAPI()
+        let state = await makeState(api: api)
+        let list = makeWindowedList(state, reduceMotion: false)
+        let slides = ManualSlides(on: list)
+        let window = try XCTUnwrap(self.window)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        slides.finish()
+        let parentEditor = try XCTUnwrap(list.detailController)
+        window.makeFirstResponder(parentEditor.titleField)
+        parentEditor.openSubtask(try task(state, "today-review-api"))
+        slides.finish()
+        let subtaskEditor = try XCTUnwrap(list.subtaskDetailController)
+
+        XCTAssertTrue(pressReturn(in: window))
+        await wait("the subtask's save to start the pop") { slides.count == 1 }
+        pressReturn(in: window)
+        slides.finish()
+        pressReturn(in: window)
+        try? await Task.sleep(nanoseconds: 100_000_000)
+
+        XCTAssertNil(list.subtaskDetailController)
+        XCTAssertTrue(subtaskEditor.isClosing)
+        let saved = await api.updatedTasks
+        XCTAssertEqual(saved.map(\.id), ["today-review-api"])
+        XCTAssertTrue(list.detailController === parentEditor)
+        XCTAssertFalse(parentEditor.isClosing)
+        XCTAssertEqual(slides.count, 0, "nothing else slides")
+    }
+
+    /// Done in a subtask's editor still hands its focused title back to the
+    /// parent's title: only a Return-triggered close does not.
+    func testDoneInASubtaskEditorStillFocusesTheParentsTitle() async throws {
+        let state = await makeState(api: SlowEditsTasksAPI())
+        let list = makeWindowedList(state, reduceMotion: true)
+        let window = try XCTUnwrap(self.window)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        let parentEditor = try XCTUnwrap(list.detailController)
+        window.makeFirstResponder(parentEditor.titleField)
+        parentEditor.openSubtask(try task(state, "today-review-api"))
+        let subtaskEditor = try XCTUnwrap(list.subtaskDetailController)
+        XCTAssertTrue(hasFocus(subtaskEditor.titleField))
+
+        subtaskEditor.saveTask()
+        await wait("Done to go back to the parent") { list.subtaskDetailController == nil }
+        XCTAssertTrue(hasFocus(parentEditor.titleField))
+    }
+
+    private func findButton(titled title: String, in view: NSView) -> NSButton? {
+        if let button = view as? NSButton, button.title == title { return button }
+        for subview in view.subviews {
+            if let found = findButton(titled: title, in: subview) { return found }
+        }
+        return nil
+    }
 }
 
 /// Stands in for the navigation slide's animation: each slide jumps to its
@@ -571,6 +727,8 @@ private final class ManualSlides {
 private actor SlowEditsTasksAPI: TasksAPIProtocol {
     private let demo = DemoTasksAPI()
     private var editDelay: Duration?
+    /// The tasks each `updateTask` call saved, in call order.
+    private(set) var updatedTasks: [TaskItem] = []
 
     func setEditDelay(_ delay: Duration) { editDelay = delay }
 
@@ -591,6 +749,7 @@ private actor SlowEditsTasksAPI: TasksAPIProtocol {
         try await demo.createTask(listId: listId, title: title, notes: notes, due: due, parentId: parentId)
     }
     func updateTask(listId: String, taskId: String, task: TaskItem) async throws -> TaskItem {
+        updatedTasks.append(task)
         await pause()
         return try await demo.updateTask(listId: listId, taskId: taskId, task: task)
     }

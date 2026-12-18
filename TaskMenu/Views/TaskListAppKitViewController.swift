@@ -426,7 +426,10 @@ final class TaskListAppKitViewController: NSViewController {
             return
         }
         parentDetail.view.isHidden = false
-        view.window?.makeFirstResponder(hadFocus ? parentDetail.titleField : parentDetail.view)
+        // After Return saved the subtask, focus goes to the parent's editor
+        // rather than its title, where a held Return would save it too.
+        let focusesTitle = hadFocus && !subtaskDetail.isClosingFromReturn
+        view.window?.makeFirstResponder(focusesTitle ? parentDetail.titleField : parentDetail.view)
         slide(push: false, front: subtaskLeadingConstraint, back: detailContentLeadingConstraint) { [weak self] in
             self?.removeSubtaskDetail()
         }

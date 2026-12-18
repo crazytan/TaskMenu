@@ -30,6 +30,7 @@
 - Going back from a task's edit screen returns keyboard focus to the task list, so the arrow keys, ⌘N and ⌘F work again without clicking first.
 - A task or subtask saved right as its edit screen opened (in demo mode, for example) now closes as it should, instead of staying open and leaving the parent task's subtasks unclickable until Done was pressed again.
 - A task title wrapped onto two or three lines no longer pushes Delete Task off the bottom of the task editor when the task has several subtasks; the subtask list gives up the height and scrolls instead, down to two rows. This also keeps Delete Task in view with the demo banner or an error message showing.
+- Pressing Return again in a task's title while it saves (or holding Return, or pressing Done after it) no longer sends a second save that could overwrite the first with whatever was typed meanwhile. Return in a subtask's editor now goes back to the parent task without also saving and closing the parent when Return is held or pressed twice.
 
 ## v1.7.0 (2026-10-19)
 
