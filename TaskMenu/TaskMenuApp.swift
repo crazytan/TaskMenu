@@ -130,7 +130,7 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             return Self.makeTestingWindowAppState()
         }
 
-        return AppState()
+        return AppState(taskCacheStore: FileTaskCacheStore())
     }()
 
     /// Builds a fully in-memory `AppState` for `--testing-window` launches:
@@ -151,12 +151,29 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
     /// Adding `--capture` renders the App Store preview states: the same
     /// realistic sample data, but signed in, so no demo banner or demo account
     /// row appears in the marketing screenshots.
-    private static func makeTestingWindowAppState() -> AppState {
+    /// The saved task cache for a `--testing-window` launch: nothing is
+    /// written (the testing window runs in memory) unless `--offline` asks
+    /// for a saved cache, which then lives in a fresh temporary directory.
+    static func testingWindowTaskCacheStore(arguments: [String]) -> any TaskCacheStoring {
+        guard arguments.contains("--offline") else { return NoOpTaskCacheStore() }
+        return FileTaskCacheStore(directoryURL: FileManager.default.temporaryDirectory
+            .appendingPathComponent("TaskMenu.TestingWindow.TaskCache.\(UUID().uuidString)"))
+    }
+
+    /// The `--testing-window` state for these launch `arguments`.
+    static func makeTestingWindowAppState(arguments: [String] = CommandLine.arguments) -> AppState {
         let suiteName = "TaskMenu.TestingWindow"
         let userDefaults = UserDefaults(suiteName: suiteName) ?? .standard
         userDefaults.removePersistentDomain(forName: suiteName)
 
-        let isCapture = TaskMenuApp.captureScreen != nil
+        let isCapture = TaskMenuApp.captureScreen(arguments: arguments) != nil
+        // `--offline` opens on the seeded lists as a saved task cache from 25
+        // minutes ago, with every Google call failing as if there were no
+        // connection, so the offline launch can be seen and captured.
+        let isOffline = !isCapture && arguments.contains("--offline")
+        let taskCacheStore = testingWindowTaskCacheStore(
+            arguments: isOffline ? arguments : arguments.filter { $0 != "--offline" }
+        )
         // A fresh temp directory per launch, never the production App Group:
         // `--testing-window` runs fully in memory (seeded fake tasks, no
         // Keychain, no network), and its widget snapshot must stay just as
@@ -173,26 +190,27 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
                 legacyKeychain: legacyKeychain,
                 migration: KeychainMigration(legacyKeychain: legacyKeychain, sharedKeychain: nil)
             ),
-            api: isCapture ? DemoTasksAPI() : TestingWindowTasksAPI(),
+            api: isCapture ? DemoTasksAPI() : (isOffline ? OfflineTestingWindowTasksAPI() as any TasksAPIProtocol : TestingWindowTasksAPI()),
             userDefaults: userDefaults,
             dueDateNotificationService: NoOpDueDateNotificationService(),
             updateChecker: DisabledUpdateChecker(),
             widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(
                 store: TaskWidgetSnapshotStore(directoryURL: widgetSnapshotDirectory)
-            )
+            ),
+            taskCacheStore: taskCacheStore
         )
-        if CommandLine.arguments.contains("--sort-due-date") {
+        if arguments.contains("--sort-due-date") {
             state.taskSortOrder = .dueDate
         }
-        if CommandLine.arguments.contains("--sort-last-modified") {
+        if arguments.contains("--sort-last-modified") {
             state.taskSortOrder = .lastModified
         }
-        if CommandLine.arguments.contains("--sort-reversed") {
+        if arguments.contains("--sort-reversed") {
             state.isTaskSortReversed = true
         }
         // Not signed in yet, so this only records the preference; the signed-in
         // bootstrap (or demo entry) below picks the second pane's list.
-        if CommandLine.arguments.contains("--side-by-side") {
+        if arguments.contains("--side-by-side") {
             state.sideBySideListsEnabled = true
         }
         // `--list <id>` switches to that seeded list (e.g. `seeded-due-dates`)
@@ -206,10 +224,10 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             ("--secondary-list", state.secondaryPane)
         ]
         for (flag, pane) in paneListFlags {
-            guard let flagIndex = CommandLine.arguments.firstIndex(of: flag),
-                  CommandLine.arguments.indices.contains(flagIndex + 1)
+            guard let flagIndex = arguments.firstIndex(of: flag),
+                  arguments.indices.contains(flagIndex + 1)
             else { continue }
-            let listID = CommandLine.arguments[flagIndex + 1]
+            let listID = arguments[flagIndex + 1]
             Task { @MainActor in
                 var remainingPolls = 200
                 while !state.hasCompletedInitialTaskLoad, remainingPolls > 0 {
@@ -221,9 +239,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
                 await state.selectList(listID, in: pane)
             }
         }
-        guard !CommandLine.arguments.contains("--signed-out") else { return state }
+        guard !arguments.contains("--signed-out") else { return state }
 
-        if !isCapture, CommandLine.arguments.contains("--demo") {
+        if !isCapture, arguments.contains("--demo") {
             state.enterDemoMode()
             return state
         }
@@ -232,6 +250,17 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         state.googleAccountProfile = GoogleAccountProfile(
             email: isCapture ? "you@example.com" : "testing-window@example.com"
         )
+        if isOffline {
+            // Seeded only now: `init` saw a signed-out session, which clears
+            // the store, and restores only for one already signed in.
+            taskCacheStore.save(TaskCacheSnapshot(
+                accountEmail: nil,
+                savedAt: Date().addingTimeInterval(-25 * 60),
+                taskLists: TestingWindowTasksAPI.seededLists,
+                tasksByListID: TestingWindowTasksAPI.seededTasksByListID()
+            ))
+            state.restoreSavedTasks()
+        }
         return state
     }
 
@@ -528,15 +557,21 @@ private struct NoOpDueDateNotificationService: DueDateNotificationServicing {
 }
 
 private actor TestingWindowTasksAPI: TasksAPIProtocol {
-    private var lists = [
+    static let seededLists = [
         TaskList(id: "seeded-list", title: "Seeded Tasks", selfLink: nil, updated: nil),
         TaskList(id: "seeded-due-dates", title: "Due Dates", selfLink: nil, updated: nil),
         TaskList(id: "seeded-long-subtasks", title: "Long Subtasks", selfLink: nil, updated: nil),
         TaskList(id: "seeded-empty", title: "Empty List", selfLink: nil, updated: nil)
     ]
+    private var lists = TestingWindowTasksAPI.seededLists
     private var tasksByListID: [String: [TaskItem]]
 
     init() {
+        tasksByListID = Self.seededTasksByListID()
+    }
+
+    /// The seeded tasks, also used by `--offline` to fill the saved task cache.
+    static func seededTasksByListID() -> [String: [TaskItem]] {
         func dueString(daysFromToday offset: Int) -> String? {
             guard let date = Calendar.current.date(byAdding: .day, value: offset, to: Date()) else { return nil }
             return DateFormatting.formatGoogleTaskDueDate(date)
@@ -577,7 +612,7 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
             )
         }
 
-        tasksByListID = [
+        return [
             "seeded-list": [
                 task("active-parent", "Active parent with subtasks", notes: "Notes preview: line breaks\ncollapse into spaces.", position: 0),
                 task("active-child", "Active subtask aligned left", notes: "Subtask notes line up with the subtask title.", parent: "active-parent", position: 0),
@@ -729,5 +764,31 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
         }
         tasksByListID[listId] = reordered
         return movedTask
+    }
+}
+
+/// `--testing-window --offline`: every call fails the way `GoogleTasksAPI`
+/// does with no connection.
+private actor OfflineTestingWindowTasksAPI: TasksAPIProtocol {
+    private func offline() -> APIError {
+        .networkError(URLError(.notConnectedToInternet))
+    }
+
+    func listTaskLists() async throws -> [TaskList] { throw offline() }
+    func createTaskList(title: String) async throws -> TaskList { throw offline() }
+    func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] { throw offline() }
+    func createTask(listId: String, title: String, notes: String?, due: String?, parentId: String?) async throws -> TaskItem {
+        throw offline()
+    }
+    func updateTask(listId: String, taskId: String, task: TaskItem) async throws -> TaskItem { throw offline() }
+    func deleteTask(listId: String, taskId: String) async throws { throw offline() }
+    func moveTask(
+        listId: String,
+        taskId: String,
+        parentId: String?,
+        previousTaskId: String?,
+        destinationListId: String?
+    ) async throws -> TaskItem {
+        throw offline()
     }
 }

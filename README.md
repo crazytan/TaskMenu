@@ -49,6 +49,7 @@ TaskMenu keeps your Google Tasks a click away while you work. Open a compact pop
 - Optional menu bar count of open tasks or tasks due today, including overdue tasks
 - Keyboard shortcuts: ⌘N to add a task, ⌘F to filter, and ⌘, to open Settings
 - Demo mode with sample lists, available before signing in
+- Opens with your saved lists and tasks when offline, and refreshes from Google when the connection returns
 - Configurable desktop widget for viewing and completing tasks, with live refresh and offline cached content (unreleased; available in source builds)
 
 ## Installation
@@ -70,7 +71,7 @@ After opening TaskMenu, sign in with Google or choose **Explore the Demo** to tr
 
 TaskMenu connects directly to Google for OAuth 2.0 sign-in with PKCE and task sync. Sign-in tokens are stored in the macOS Keychain. There is no TaskMenu account or TaskMenu-operated server storing your tasks, and no third-party analytics SDK.
 
-Due-date reminders are local macOS notifications. Apple's MetricKit diagnostics are saved locally and are not uploaded. Direct-download builds also contact GitHub for release update checks; App Store builds leave out that update path. Source builds with the desktop widget keep a minimized task snapshot locally in the shared App Group so the widget can display cached content.
+Due-date reminders are local macOS notifications. Apple's MetricKit diagnostics are saved locally and are not uploaded. Direct-download builds also contact GitHub for release update checks; App Store builds leave out that update path. TaskMenu keeps a copy of your task lists and tasks in its Caches folder so it can open offline; signing out deletes it. Source builds with the desktop widget keep a minimized task snapshot locally in the shared App Group so the widget can display cached content.
 
 Read the [privacy policy](https://taskmenu.crazytan.dev/privacy).
 
