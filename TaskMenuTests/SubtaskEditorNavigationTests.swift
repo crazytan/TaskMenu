@@ -453,6 +453,88 @@ final class SubtaskEditorNavigationTests: XCTestCase {
         XCTAssertNil(list.detailController)
         XCTAssertTrue(window.firstResponder === window, "focus: \(String(describing: window.firstResponder))")
     }
+
+    // MARK: 6. A save that lands during a slide still closes the editor
+
+    /// A fast save (demo mode, a cached response) landing while the editor
+    /// is still sliding in closes it once the slide ends.
+    func testASaveDuringTheEditorsSlideClosesItAfterTheSlide() async throws {
+        let state = await makeState(api: SlowEditsTasksAPI())
+        let list = makeWindowedList(state, reduceMotion: false)
+        let slides = ManualSlides(on: list)
+        let window = try XCTUnwrap(self.window)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        let editor = try XCTUnwrap(list.detailController)
+
+        editor.saveTask()
+        await wait("the save to ask to close the editor") { list.pendingDismissalCount == 1 }
+        XCTAssertTrue(list.detailController === editor, "the editor waits for its slide")
+
+        slides.finish()
+        XCTAssertTrue(list.isTransitioningDetail, "the editor slides out after its slide in")
+        XCTAssertEqual(list.pendingDismissalCount, 0)
+        slides.finish()
+        XCTAssertFalse(list.isTransitioningDetail)
+        XCTAssertNil(list.detailController)
+        XCTAssertTrue(rowsHaveFocus(list), "the list shows, focused: \(String(describing: window.firstResponder))")
+    }
+
+    /// The same for a subtask's editor: it returns to its parent, which
+    /// is not left closing, so its subtask rows open again.
+    func testASubtaskSaveDuringItsSlideReturnsToTheParent() async throws {
+        let state = await makeState(api: SlowEditsTasksAPI())
+        let list = makeWindowedList(state, reduceMotion: false)
+        let slides = ManualSlides(on: list)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        slides.finish()
+        let parentEditor = try XCTUnwrap(list.detailController)
+        parentEditor.openSubtask(try task(state, "today-review-api"))
+        let subtaskEditor = try XCTUnwrap(list.subtaskDetailController)
+
+        subtaskEditor.saveTask()
+        await wait("the save to ask to close the subtask editor") { list.pendingDismissalCount == 1 }
+        XCTAssertTrue(list.subtaskDetailController === subtaskEditor)
+
+        slides.finish()
+        XCTAssertTrue(list.isTransitioningDetail, "the subtask editor slides out")
+        slides.finish()
+        XCTAssertNil(list.subtaskDetailController)
+        XCTAssertTrue(list.detailController === parentEditor)
+        XCTAssertFalse(parentEditor.view.isHidden)
+        XCTAssertFalse(parentEditor.isClosing)
+
+        parentEditor.openSubtask(try task(state, "today-review-tests"))
+        XCTAssertEqual(list.subtaskDetailController?.taskID, "today-review-tests", "subtask rows open again")
+    }
+
+    /// Two closes of one subtask editor during its slide (a fast save and
+    /// Escape): the first pops it, the second finds it gone and does
+    /// nothing, rather than popping the parent too.
+    func testAWaitingDismissalForAClosedEditorIsDropped() async throws {
+        let state = await makeState(api: SlowEditsTasksAPI())
+        let list = makeWindowedList(state, reduceMotion: false)
+        let slides = ManualSlides(on: list)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        slides.finish()
+        let parentEditor = try XCTUnwrap(list.detailController)
+        parentEditor.openSubtask(try task(state, "today-review-api"))
+        let subtaskEditor = try XCTUnwrap(list.subtaskDetailController)
+
+        subtaskEditor.saveTask()
+        subtaskEditor.cancelOperation(nil)
+        await wait("both closes to wait for the slide") { list.pendingDismissalCount == 2 }
+
+        slides.finish()
+        XCTAssertEqual(slides.count, 1, "the first close pops the subtask editor")
+        XCTAssertEqual(list.pendingDismissalCount, 1, "the second waits for that slide")
+        slides.finish()
+        XCTAssertEqual(slides.count, 0, "the second close starts nothing")
+        XCTAssertEqual(list.pendingDismissalCount, 0)
+        XCTAssertFalse(list.isTransitioningDetail)
+        XCTAssertNil(list.subtaskDetailController)
+        XCTAssertTrue(list.detailController === parentEditor, "the parent stays open")
+        XCTAssertFalse(parentEditor.view.isHidden)
+    }
 }
 
 /// Stands in for the navigation slide's animation: each slide jumps to its

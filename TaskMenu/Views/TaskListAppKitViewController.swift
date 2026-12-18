@@ -40,6 +40,12 @@ final class TaskListAppKitViewController: NSViewController {
     private var subtaskLeadingConstraint: NSLayoutConstraint?
     /// Internal (read-only) so tests can see a slide in progress.
     private(set) var isTransitioningDetail = false
+    /// Dismissals asked for while a slide ran, run in order once it ends.
+    /// Each re-checks that its editor is still the open one, so one whose
+    /// editor has gone meanwhile does nothing.
+    private var pendingDismissals: [@MainActor () -> Void] = []
+    /// Internal (read-only) so tests can tell how many dismissals wait.
+    var pendingDismissalCount: Int { pendingDismissals.count }
     /// Whether to skip slide motion. Tests replace it; the app follows the
     /// Reduce Motion accessibility setting.
     var prefersReducedMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
@@ -252,7 +258,7 @@ final class TaskListAppKitViewController: NSViewController {
         weak var openedDetail: TaskDetailAppKitViewController?
         let detail = TaskDetailAppKitViewController(appState: appState, pane: pane, task: task) { [weak self] in
             guard let self, let openedDetail, self.detailController === openedDetail else { return }
-            self.dismissTaskDetail()
+            self.dismissTaskDetail(openedDetail)
         }
         openedDetail = detail
         detail.onOpenSubtask = { [weak self] child in
@@ -276,9 +282,19 @@ final class TaskListAppKitViewController: NSViewController {
         view.window?.makeFirstResponder(detail.view)
     }
 
-    /// Pops the edit screen and slides the list page back into place.
-    private func dismissTaskDetail() {
-        guard let detail = detailController, !isTransitioningDetail else { return }
+    /// Pops the edit screen and slides the list page back into place. A
+    /// save can land within a slide (demo mode, a fast response), so a pop
+    /// asked for meanwhile waits for the slide instead of being dropped,
+    /// which would leave the editor stuck in its closing state.
+    private func dismissTaskDetail(_ detail: TaskDetailAppKitViewController) {
+        guard detailController === detail else { return }
+        guard !isTransitioningDetail else {
+            pendingDismissals.append { [weak self, weak detail] in
+                guard let self, let detail else { return }
+                self.dismissTaskDetail(detail)
+            }
+            return
+        }
         listPageView.isHidden = false
         slide(push: false, front: detailLeadingConstraint, back: listLeadingConstraint) { [weak self] in
             guard let self else { return }
@@ -335,7 +351,7 @@ final class TaskListAppKitViewController: NSViewController {
             // A late save or delete closes only its own editor, never a
             // subtask editor opened after it.
             guard let self, let openedSubtask, self.subtaskDetailController === openedSubtask else { return }
-            self.dismissSubtaskDetail()
+            self.dismissSubtaskDetail(openedSubtask)
         }
         openedSubtask = subtaskDetail
         addChild(subtaskDetail)
@@ -353,8 +369,16 @@ final class TaskListAppKitViewController: NSViewController {
         view.window?.makeFirstResponder(hadFocus ? subtaskDetail.titleField : subtaskDetail.view)
     }
 
-    private func dismissSubtaskDetail() {
-        guard let subtaskDetail = subtaskDetailController, !isTransitioningDetail else { return }
+    /// Waits for a running slide like `dismissTaskDetail(_:)`.
+    private func dismissSubtaskDetail(_ subtaskDetail: TaskDetailAppKitViewController) {
+        guard subtaskDetailController === subtaskDetail else { return }
+        guard !isTransitioningDetail else {
+            pendingDismissals.append { [weak self, weak subtaskDetail] in
+                guard let self, let subtaskDetail else { return }
+                self.dismissSubtaskDetail(subtaskDetail)
+            }
+            return
+        }
         let hadFocus = Self.firstResponder(in: subtaskDetail.view)
         guard let parentDetail = detailController else {
             removeSubtaskDetail()
@@ -442,7 +466,18 @@ final class TaskListAppKitViewController: NSViewController {
         }, { [weak self] in
             completion()
             self?.isTransitioningDetail = false
+            self?.runPendingDismissals()
         })
+    }
+
+    /// Runs the dismissals that waited for a slide. One that starts another
+    /// slide sends the rest back to wait for that one.
+    private func runPendingDismissals() {
+        let pending = pendingDismissals
+        pendingDismissals = []
+        for dismiss in pending {
+            dismiss()
+        }
     }
 
     /// The real slide: an ease-out `NSAnimationContext` group whose
