@@ -22,6 +22,13 @@ final class TaskListAppKitViewController: NSViewController {
     private let containerView = NSView()
     private let listPageView = NSStackView()
     private let headerView = TaskListHeaderView()
+
+    // For tests: what the quick-add field, refresh button and rows offer.
+    var quickAddPlaceholder: String { quickAddView.placeholder }
+    var isQuickAddEnabled: Bool { quickAddView.isFieldEnabled }
+    var isRefreshButtonEnabled: Bool { headerView.isRefreshEnabled }
+    var completionTogglesEnabled: [Bool] { contentView.completionTogglesEnabled }
+    func canOpenTasks() -> Bool { contentView.canOpenTasks }
     private let searchBarView = TaskSearchBarView()
     private let quickAddView = TaskQuickAddView()
     private let contentView = TaskListContentView()
@@ -685,7 +692,11 @@ final class TaskListAppKitViewController: NSViewController {
             isLoading: pane.isLoading,
             isComposingNewList: isComposingNewList
         )
-        quickAddView.render(listTitle: listTitle)
+        quickAddView.render(
+            listTitle: listTitle,
+            offlineHint: appState.isOfflineWithSavedTasks ? AppState.offlineEditingHint : nil,
+            isEnabled: appState.canEditTasks
+        )
         searchBarView.render(
             searchText: pane.searchText,
             isSearching: pane.isSearching,
@@ -718,6 +729,8 @@ final class TaskListAppKitViewController: NSViewController {
     private func observeAppState() {
         appStateObserver.observe { [appState, pane] in
             _ = pane.isLoading
+            _ = appState.savedTasksDate
+            _ = appState.isOfflineWithSavedTasks
             _ = appState.taskLists
             _ = pane.selectedListId
             _ = pane.tasks
