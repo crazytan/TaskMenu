@@ -126,21 +126,22 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         onDismiss()
     }
 
-    /// Opens a link clicked in the notes. Tests replace it to record URLs.
-    var onOpenLink: (URL) -> Void = { url in
-        NSWorkspace.shared.open(url)
-    }
+    /// Opens a link clicked in the notes (or pressed with VoiceOver), asking
+    /// first for an app link. Tests inject one that records instead of opening.
+    var linkOpener: TaskLinkOpener = .system
 
     func textDidChange(_ notification: Notification) {
         notesPlaceholderLabel.isHidden = !notesTextView.string.isEmpty
-        TaskLinkText.applyLinks(to: notesTextView)
+        TaskLinkText.applyLinks(to: notesTextView, appResolver: linkOpener.appResolver)
     }
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         guard textView === notesTextView else { return false }
         let url = (link as? URL) ?? (link as? String).flatMap { URL(string: $0) }
         guard let url else { return false }
-        onOpenLink(url)
+        // Handled either way: a cancelled app link must not fall through to
+        // NSTextView's own opening.
+        linkOpener.open(url)
         return true
     }
 
@@ -267,7 +268,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         notesTextView.textContainerInset = NSSize(width: 6, height: 5)
         notesTextView.backgroundColor = .textBackgroundColor
         notesTextView.setAccessibilityLabel("Notes")
-        TaskLinkText.applyLinks(to: notesTextView)
+        TaskLinkText.applyLinks(to: notesTextView, appResolver: linkOpener.appResolver)
         scrollView.documentView = notesTextView
 
         notesPlaceholderLabel.isHidden = !notesTextView.string.isEmpty
