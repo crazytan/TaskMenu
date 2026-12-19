@@ -40,10 +40,10 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// (subtask title, parent task ID) committed from the inline subtask field.
     var onAddSubtask: ((String, String) -> Void)?
     var onCancelAddSubtask: (() -> Void)?
-    /// Opens a link clicked in a task title. Tests replace it to record URLs.
-    var onOpenLink: (URL) -> Void = { url in
-        NSWorkspace.shared.open(url)
-    }
+    /// Opens a link clicked in a task title (or chosen from a row's VoiceOver
+    /// actions), asking first for an app link, and finds the app links in
+    /// titles. Tests inject one that records instead of opening.
+    var linkOpener: TaskLinkOpener = .system
 
     private static let taskDragType = NSPasteboard.PasteboardType("dev.crazytan.TaskMenu.task-drag")
 
@@ -368,7 +368,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             self.openTask(atRow: self.outlineView.selectedRow)
         }
         outlineView.onOpenLink = { [weak self] url in
-            self?.onOpenLink(url)
+            self?.linkOpener.open(url)
         }
         outlineView.registerForDraggedTypes([Self.taskDragType])
         outlineView.setDraggingSourceOperationMask(.move, forLocal: true)
@@ -974,7 +974,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                     for: entry.task,
                     maxLines: notesPreviewMaxLines
                 ),
-                canToggle: !isReadOnly
+                canToggle: !isReadOnly,
+                appLinkResolver: linkOpener.appResolver
             )
             row.onToggle = { [weak self] in
                 self?.onToggleTask?(entry.task)
@@ -984,7 +985,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                 self.onToggleCollapsed?(entry.task.id)
             }
             row.onOpenLink = { [weak self] url in
-                self?.onOpenLink(url)
+                self?.linkOpener.open(url)
             }
             return row
         }
@@ -1305,6 +1306,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
     private let hasChildren: Bool
     private let isCollapsed: Bool
     private let notesPreviewLines: Int
+    private let appLinkResolver: TaskAppLinkResolver
 
     init(
         entry: TaskListTaskEntry,
@@ -1312,9 +1314,11 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         hasChildren: Bool,
         isCollapsed: Bool,
         notesPreviewLines: Int = 0,
-        canToggle: Bool = true
+        canToggle: Bool = true,
+        appLinkResolver: TaskAppLinkResolver = .system
     ) {
         self.canToggle = canToggle
+        self.appLinkResolver = appLinkResolver
         self.entry = entry
         self.isFlashing = isFlashing
         self.hasChildren = hasChildren
@@ -1400,7 +1404,8 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
             entry.task.title,
             font: titleFont,
             color: titleColor,
-            isCompleted: entry.task.isCompleted
+            isCompleted: entry.task.isCompleted,
+            appResolver: appLinkResolver
         )
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         // Truncated titles stay recoverable on hover.
@@ -1408,7 +1413,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         stack.addArrangedSubview(title)
         // Links in the title open on click (see `TaskListOutlineView`); for
         // VoiceOver each one is also a custom action on the row.
-        let links = taskTextLinks(in: entry.task.title)
+        let links = taskTextLinks(in: entry.task.title, appResolver: appLinkResolver)
         if !links.isEmpty {
             setAccessibilityCustomActions(links.map { link in
                 NSAccessibilityCustomAction(name: "Open \(link.url.absoluteString)") { [weak self] in

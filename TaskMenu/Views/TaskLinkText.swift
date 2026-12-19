@@ -185,3 +185,93 @@ final class TaskTitleLinkLabel: NSTextField {
         }
     }
 }
+
+/// What the confirmation shows before an app link opens: the app that will
+/// open it and the full URL.
+struct TaskAppLinkConfirmation: Equatable, Sendable {
+    let appName: String
+    let url: URL
+}
+
+/// Opens a link clicked in a task's title or notes. Web and mail links open
+/// at once, as before. An app link (any scheme other than `http`, `https` and
+/// `mailto`) asks first: task text isn't always written by the user (tasks
+/// assigned from Docs comments or Chat spaces, Gmail's "Add to Tasks"), and
+/// unlike a browser, `NSWorkspace` hands the URL straight to the app.
+/// Tests inject `confirmAppLink` and `openURL` so no real alert shows.
+@MainActor
+struct TaskLinkOpener {
+    var appResolver: TaskAppLinkResolver
+    /// True to open. `.system` shows `TaskAppLinkConfirmation.askWithAlert`.
+    var confirmAppLink: @MainActor (TaskAppLinkConfirmation) -> Bool
+    var openURL: @MainActor (URL) -> Void
+
+    static var system: TaskLinkOpener {
+        TaskLinkOpener(
+            appResolver: .system,
+            confirmAppLink: TaskAppLinkConfirmation.askWithAlert,
+            openURL: { NSWorkspace.shared.open($0) }
+        )
+    }
+
+    /// Web and mail links open without asking; everything else is an app link.
+    nonisolated static func isAppLink(_ url: URL) -> Bool {
+        !["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "")
+    }
+
+    /// Opens `url`, asking first for an app link. Returns whether it opened.
+    @discardableResult
+    func open(_ url: URL) -> Bool {
+        if Self.isAppLink(url) {
+            let appName = appResolver.appName(url) ?? url.scheme ?? "another app"
+            guard confirmAppLink(TaskAppLinkConfirmation(appName: appName, url: url)) else { return false }
+        }
+        openURL(url)
+        return true
+    }
+}
+
+extension TaskAppLinkConfirmation {
+    /// Shows `makeAlert(for:)` and answers whether "Open in Claude" was clicked.
+    @MainActor
+    static func askWithAlert(_ confirmation: TaskAppLinkConfirmation) -> Bool {
+        let alert = makeAlert(for: confirmation)
+        let cancel = alert.buttons.first
+        // Return is Cancel's key equivalent, so NSAlert no longer gives it
+        // Escape; catch Escape while the alert runs so it cancels too.
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            filterAlertKey(event) { cancel?.performClick(nil) }
+        }
+        defer { monitor.map(NSEvent.removeMonitor) }
+        NSApp.activate()
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    /// Swallows Escape and calls `onEscape`; passes every other key through.
+    @MainActor
+    static func filterAlertKey(_ event: NSEvent, onEscape: () -> Void) -> NSEvent? {
+        guard event.type == .keyDown, event.keyCode == 53 else { return event }
+        onEscape()
+        return nil
+    }
+
+    /// "Open this link in Claude?" with the full URL and the app's icon.
+    /// Cancel is the default button (Return cancels, and `askWithAlert` makes
+    /// Escape cancel too), so only
+    /// a deliberate click on "Open in Claude" hands the link to the app.
+    @MainActor
+    static func makeAlert(for confirmation: TaskAppLinkConfirmation) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = "Open this link in \(confirmation.appName)?"
+        alert.informativeText = confirmation.url.absoluteString
+        if let appURL = NSWorkspace.shared.urlForApplication(toOpen: confirmation.url) {
+            alert.icon = NSWorkspace.shared.icon(forFile: appURL.path)
+        }
+        // The first button added is the default one (Return).
+        let cancel = alert.addButton(withTitle: "Cancel")
+        cancel.keyEquivalent = "\r"
+        let open = alert.addButton(withTitle: "Open in \(confirmation.appName)")
+        open.keyEquivalent = ""
+        return alert
+    }
+}
