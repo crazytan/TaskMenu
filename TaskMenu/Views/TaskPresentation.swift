@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import os
 import CoreGraphics
 
 enum TaskRowSection {
@@ -189,19 +191,59 @@ private let taskLinkDetector = try? NSDataDetector(
     types: NSTextCheckingResult.CheckingType.link.rawValue
 )
 
-/// A web or mail link found in a task's title or notes. `range` is in UTF-16
-/// units, ready for `NSAttributedString`.
+/// A web, mail or app link found in a task's title or notes. `range` is in
+/// UTF-16 units, ready for `NSAttributedString`. `appName` names the app that
+/// opens an app link (`claude://…` opens in Claude); nil for web and mail.
 struct TaskTextLink: Equatable, Sendable {
     let range: NSRange
     let url: URL
+    var appName: String? = nil
+}
+
+/// Which app links are clickable, and the app on this Mac that opens one.
+/// Only the schemes in `allowedSchemes` are considered, because some apps act
+/// on a link at once (join a call, run something) and macOS does not ask
+/// first; one with no app to open it stays plain text, so a click never ends
+/// in an error. Tests inject their own `appName`.
+struct TaskAppLinkResolver: Sendable {
+    static let allowedSchemes = [
+        "claude", "slack", "zoommtg", "msteams", "notion", "obsidian",
+        "things", "linear", "figma", "vscode", "message"
+    ]
+
+    /// The display name of the app that opens `url`, or nil when none does.
+    let appName: @Sendable (URL) -> String?
+
+    init(appName: @escaping @Sendable (URL) -> String?) {
+        self.appName = appName
+    }
+
+    /// Asks Launch Services, once per scheme per launch: links are detected
+    /// on every row render and every keystroke in the notes.
+    static let system = TaskAppLinkResolver { url in
+        guard let scheme = url.scheme?.lowercased() else { return nil }
+        return systemAppNames.withLock { cache in
+            if let cached = cache[scheme] { return cached }
+            let name = NSWorkspace.shared.urlForApplication(toOpen: url).map {
+                FileManager.default.displayName(atPath: $0.path)
+                    .replacingOccurrences(of: ".app", with: "", options: [.anchored, .backwards])
+            }
+            cache[scheme] = .some(name)
+            return name
+        }
+    }
+
+    private static let systemAppNames = OSAllocatedUnfairLock<[String: String?]>(initialState: [:])
 }
 
 /// Finds the links in task text that TaskMenu makes clickable: `http(s)://` and
-/// `www.` addresses, and email addresses (as `mailto:`). `NSDataDetector` also
-/// reports bare domains, but titles such as "Update README.md" would then turn
-/// into links, so a web match has to start with a scheme or `www.`. The text
+/// `www.` addresses, email addresses (as `mailto:`), and app links whose scheme
+/// is in `TaskAppLinkResolver.allowedSchemes` and that an app on this Mac
+/// opens. `NSDataDetector` also reports bare domains, but titles such as
+/// "Update README.md" would then turn into links, so a web match has to start
+/// with a scheme or `www.`, and an app link with its own scheme. The text
 /// itself is never changed.
-func taskTextLinks(in text: String) -> [TaskTextLink] {
+func taskTextLinks(in text: String, appResolver: TaskAppLinkResolver = .system) -> [TaskTextLink] {
     guard text.contains(where: { $0 == "." || $0 == ":" || $0 == "@" }),
           let detector = taskLinkDetector
     else {
@@ -221,6 +263,9 @@ func taskTextLinks(in text: String) -> [TaskTextLink] {
             return isExplicit ? TaskTextLink(range: match.range, url: url) : nil
         case "mailto":
             return TaskTextLink(range: match.range, url: url)
+        case _ where TaskAppLinkResolver.allowedSchemes.contains(scheme):
+            guard matchedText.hasPrefix(scheme + ":"), let appName = appResolver.appName(url) else { return nil }
+            return TaskTextLink(range: match.range, url: url, appName: appName)
         default:
             return nil
         }

@@ -1404,7 +1404,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         )
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         // Truncated titles stay recoverable on hover.
-        title.toolTip = entry.task.title
+        title.rowToolTip = entry.task.title
         stack.addArrangedSubview(title)
         // Links in the title open on click (see `TaskListOutlineView`); for
         // VoiceOver each one is also a custom action on the row.
