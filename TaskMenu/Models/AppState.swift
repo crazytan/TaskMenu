@@ -2675,6 +2675,12 @@ final class AppState {
 
         while let edit = pendingEdits.edits.first {
             guard generation == sessionGeneration, !Task.isCancelled else { return }
+            if edit.sendAttempted != true, isCreate(edit) || createsList(edit) {
+                // Saved before sending: if no reply comes, even after a
+                // relaunch, the retry looks for the create on Google first.
+                pendingEdits.markSendAttempted(id: edit.id)
+                savePendingEdits()
+            }
             pendingEditInFlightID = edit.id
             let outcome = await replay(edit, checkingConflicts: true)
             pendingEditInFlightID = nil
@@ -2719,27 +2725,36 @@ final class AppState {
 
         if checkingConflicts, let base = edit.serverBase, !replayWrittenTaskIDs.contains(base.id) {
             let serverTasks: [TaskItem]
-            if let fetched = replayServerTasks[edit.listID] {
-                serverTasks = fetched
-            } else {
-                do {
-                    serverTasks = try await api.listTasks(listId: edit.listID, showCompleted: true, showHidden: true)
-                    replayServerTasks[edit.listID] = serverTasks
-                } catch {
-                    if case APIError.serverError(404, _) = error {
-                        serverTasks = []
-                        replayServerTasks[edit.listID] = []
-                    } else {
-                        return outcome(for: error)
-                    }
-                }
+            do {
+                serverTasks = try await replayServerCopy(of: edit.listID)
+            } catch {
+                return outcome(for: error)
             }
             if let serverTask = serverTasks.first(where: { $0.id == base.id }) {
                 if let baseUpdated = base.updated, let serverUpdated = serverTask.updated, serverUpdated != baseUpdated {
+                    // Google may have applied this very edit before its
+                    // reply was lost: then it is done, not a conflict.
+                    if Self.hasApplied(edit, serverTask: serverTask, in: serverTasks) {
+                        recordWrite(serverTask)
+                        return .sent
+                    }
                     return .conflict(.changedElsewhere, serverTask: serverTask)
                 }
             } else {
                 if case .delete = edit.kind { return .sent }
+                if case let .move(listID, _, _, _, destinationListID?) = edit.kind {
+                    // Already in the destination: the move reached Google.
+                    do {
+                        if let moved = try await replayServerCopy(of: destinationListID).first(where: { $0.id == base.id }) {
+                            recordWrite(moved)
+                            replayServerTasks[listID] = nil
+                            replayServerTasks[destinationListID] = nil
+                            return .sent
+                        }
+                    } catch {
+                        return outcome(for: error)
+                    }
+                }
                 return .conflict(.deletedElsewhere, serverTask: nil)
             }
         }
@@ -2747,19 +2762,33 @@ final class AppState {
         do {
             switch edit.kind {
             case let .createList(temporaryID, title):
-                let list = try await api.createTaskList(title: title)
+                let list: TaskList
+                if edit.sendAttempted == true,
+                   let existing = try await api.listTaskLists().first(where: { list in
+                       list.title == title && !taskLists.contains { $0.id == list.id }
+                   }) {
+                    // Sent before without a reply: Google created it then.
+                    list = existing
+                } else {
+                    list = try await api.createTaskList(title: title)
+                }
                 guard isSignedIn else { return .stopped }
                 adoptCreatedList(temporaryID: temporaryID, list: list)
                 return .sent
 
             case let .createTask(listID, task):
-                let created = try await api.createTask(
-                    listId: listID,
-                    title: task.title,
-                    notes: task.notes,
-                    due: task.due,
-                    parentId: task.parent
-                )
+                let created: TaskItem
+                if edit.sendAttempted == true, let existing = try await taskCreatedWithoutReply(task, in: listID) {
+                    created = existing
+                } else {
+                    created = try await api.createTask(
+                        listId: listID,
+                        title: task.title,
+                        notes: task.notes,
+                        due: task.due,
+                        parentId: task.parent
+                    )
+                }
                 guard isSignedIn else { return .stopped }
                 adoptCreatedTask(temporaryID: task.id, created: created, in: listID)
                 replayWrittenTaskIDs.insert(created.id)
@@ -2811,6 +2840,55 @@ final class AppState {
                 return .conflict(.deletedElsewhere, serverTask: nil)
             }
             return outcome(for: error)
+        }
+    }
+
+    /// Google's copy of `listID` for this replay: fetched once, then reused
+    /// until a move to another list changes it. A missing list has no tasks.
+    private func replayServerCopy(of listID: String) async throws -> [TaskItem] {
+        if let fetched = replayServerTasks[listID] { return fetched }
+        do {
+            let tasks = try await api.listTasks(listId: listID, showCompleted: true, showHidden: true)
+            replayServerTasks[listID] = tasks
+            return tasks
+        } catch APIError.serverError(404, _) {
+            replayServerTasks[listID] = []
+            return []
+        }
+    }
+
+    /// A task on Google that a create sent before, whose reply never came,
+    /// made: same title, notes, due date and parent, and not a task this
+    /// device already knows.
+    private func taskCreatedWithoutReply(_ task: TaskItem, in listID: String) async throws -> TaskItem? {
+        var knownIDs = Set((taskCacheByListID[listID] ?? []).map(\.id))
+        knownIDs.formUnion(adoptedTaskIDs.values)
+        knownIDs.formUnion(replayWrittenTaskIDs)
+        func normalizedNotes(_ notes: String?) -> String? { notes?.isEmpty == true ? nil : notes }
+        return try await replayServerCopy(of: listID).first { candidate in
+            !knownIDs.contains(candidate.id)
+                && candidate.title == task.title
+                && normalizedNotes(candidate.notes) == normalizedNotes(task.notes)
+                && candidate.due?.prefix(10) == task.due?.prefix(10)
+                && candidate.parent == task.parent
+        }
+    }
+
+    /// Whether Google's copy already shows what `edit` asks for: the same
+    /// fields for an update, the same place for a move within a list.
+    private static func hasApplied(_ edit: PendingEdit, serverTask: TaskItem, in serverTasks: [TaskItem]) -> Bool {
+        switch edit.kind {
+        case let .update(_, _, after):
+            return PendingEditQueue.hasSameFields(serverTask, after)
+        case let .move(_, _, parentID, previousID, nil):
+            guard serverTask.parent == parentID else { return false }
+            let siblings = serverTasks
+                .filter { $0.parent == parentID }
+                .sorted { ($0.position ?? "") < ($1.position ?? "") }
+            guard let index = siblings.firstIndex(where: { $0.id == serverTask.id }) else { return false }
+            return (index > 0 ? siblings[index - 1].id : nil) == previousID
+        default:
+            return false
         }
     }
 

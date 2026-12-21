@@ -28,6 +28,11 @@ struct PendingEdit: Codable, Sendable, Equatable, Identifiable {
 
     let id: UUID
     var kind: Kind
+    /// Set, and saved, just before a create is sent. Google may have it even
+    /// though no reply came back (a timeout, Wi-Fi dropping, the app
+    /// quitting mid-request), so a retry looks for it first. Optional so a
+    /// queue saved before this existed still loads.
+    var sendAttempted: Bool?
 
     init(id: UUID = UUID(), kind: Kind) {
         self.id = id
@@ -69,12 +74,17 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
     /// merged into or dropped: it leaves the queue when Google answers, and
     /// would take a newer change with it. A change to the same task is
     /// queued after it instead, and deleting a task whose create is in
-    /// flight queues a delete that follows the create's real id.
+    /// flight queues a delete that follows the create's real id. A create
+    /// already sent once (`sendAttempted`) is kept the same way, so its
+    /// retry can still recognize it on Google.
     mutating func enqueue(_ kind: PendingEdit.Kind, id: UUID = UUID(), sending sentID: UUID? = nil) {
+        func isPinned(_ edit: PendingEdit) -> Bool {
+            edit.id == sentID || edit.sendAttempted == true
+        }
         switch kind {
         case let .update(listID, before, after):
             if let createIndex = edits.lastIndex(where: { $0.createsTask(after.id) }),
-               edits[createIndex].id != sentID,
+               !isPinned(edits[createIndex]),
                case let .createTask(createListID, created) = edits[createIndex].kind {
                 var folded = after
                 folded.parent = created.parent
@@ -98,9 +108,9 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
             edits.append(PendingEdit(id: id, kind: kind))
         case let .delete(listID, task):
             let offlineIDs = offlineCreatedSubtree(of: task.id)
-            let createIsSent = edits.contains { $0.id == sentID && $0.createsTask(task.id) }
+            let createIsSent = edits.contains { isPinned($0) && $0.createsTask(task.id) }
             if offlineIDs.contains(task.id), !createIsSent {
-                edits.removeAll { edit in edit.id != sentID && offlineIDs.contains { edit.refersToTask($0) } }
+                edits.removeAll { edit in !isPinned(edit) && offlineIDs.contains { edit.refersToTask($0) } }
                 return
             }
             // The first queued update or move of the task holds Google's
@@ -123,7 +133,7 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                 }
             }
             edits.removeAll { edit in
-                edit.id != sentID
+                !isPinned(edit)
                     && (edit.updatesTask(task.id) || edit.movesTask(task.id)
                         || offlineIDs.contains { edit.refersToTask($0) })
             }
@@ -164,6 +174,12 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
     /// Google became unreachable).
     mutating func prepend(_ kinds: [PendingEdit.Kind]) {
         edits.insert(contentsOf: kinds.map { PendingEdit(kind: $0) }, at: 0)
+    }
+
+    /// Notes that the edit with `id` is about to be sent (`sendAttempted`).
+    mutating func markSendAttempted(id: UUID) {
+        guard let index = edits.firstIndex(where: { $0.id == id }) else { return }
+        edits[index].sendAttempted = true
     }
 
     /// Removes the edit with `id`, if it is still queued.
