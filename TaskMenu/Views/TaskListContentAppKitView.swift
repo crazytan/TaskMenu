@@ -35,6 +35,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     var onToggleCompletedSubtasks: ((String) -> Void)?
     /// (moved task, new parent task ID or nil for top level, previous sibling task ID or nil for first).
     var onMoveTask: ((TaskItem, String?, String?) -> Void)?
+    /// A Move command from the row menu or its shortcut: (task, command).
+    var onMoveTaskCommand: ((TaskItem, TaskMoveCommand) -> Void)?
     /// Right-click "Add Subtask": asks for the inline subtask field under this task.
     var onBeginAddSubtask: ((TaskItem) -> Void)?
     /// (subtask title, parent task ID) committed from the inline subtask field.
@@ -68,6 +70,17 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// False while this pane's sort order shows something other than Google
     /// positions, since drop indices would not map back to positions.
     private var canReorder = true
+    /// Whether this pane shows My order bottom to top: drops and Move commands
+    /// on top-level rows then map through `taskMovePreviousTaskID`.
+    private var rootsReversed = false
+    /// The pane's tasks at render time, so the row menu can tell which Move
+    /// commands apply without reaching back into `AppState`.
+    private var moveCommandTasks: [TaskItem] = []
+    /// Set by a Move command: the row that should stay selected, and be
+    /// scrolled into view, once the list re-renders in its new order.
+    private var taskIDToKeepSelected: String?
+    /// True inside `render`, whose row changes move the selection by themselves.
+    private var isRenderingRows = false
     private var pendingFlashTaskIDs: Set<String> = []
     private var flashingTaskIDs: Set<String> = []
     private var suppressExpansionCallbacks = false
@@ -120,9 +133,13 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         addingSubtaskParentID: String? = nil
     ) {
         let pane = pane ?? appState.primaryPane
+        isRenderingRows = true
+        defer { isRenderingRows = false }
         isSearching = pane.isSearching
         isReadOnly = !appState.canEditTasks(in: pane)
         canReorder = appState.canReorderTasks(in: pane)
+        rootsReversed = pane.isSortReversed
+        moveCommandTasks = pane.tasks
         // Collapse state is ignored while searching so matching subtasks stay visible.
         let newCollapsedTaskIDs = isSearching ? [] : pane.collapsedTaskIDs
         self.expandedCompletedSubtaskParentIDs = expandedCompletedSubtaskParentIDs
@@ -164,7 +181,21 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         }
         updateEmptyState(appState: appState, pane: pane)
         applyPendingFlashes()
+        reselectMovedTask()
         hasRenderedOnce = true
+    }
+
+    /// After a Move command, re-selects the moved row at its new place.
+    private func reselectMovedTask() {
+        guard let taskID = taskIDToKeepSelected,
+              let node = nodeByTaskID[taskID]
+        else { return }
+        let row = outlineView.row(forItem: node)
+        guard row >= 0 else { return }
+        if outlineView.selectedRow != row {
+            outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        }
+        outlineView.scrollRowToVisible(row)
     }
 
     /// Row animations look wrong when the whole list swaps with the empty
@@ -370,6 +401,9 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         outlineView.onOpenLink = { [weak self] url in
             self?.linkOpener.open(url)
         }
+        outlineView.onMoveCommand = { [weak self] command in
+            self?.performMoveCommand(command) ?? false
+        }
         outlineView.registerForDraggedTypes([Self.taskDragType])
         outlineView.setDraggingSourceOperationMask(.move, forLocal: true)
         outlineView.setDraggingSourceOperationMask([], forLocal: false)
@@ -449,6 +483,13 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             moveItem.submenu = submenu
             menu.addItem(moveItem)
         }
+        let moveItems = moveCommandMenuItems(for: entry)
+        if !moveItems.isEmpty {
+            if !menu.items.isEmpty {
+                menu.addItem(.separator())
+            }
+            moveItems.forEach(menu.addItem)
+        }
         if !menu.items.isEmpty {
             menu.addItem(.separator())
         }
@@ -456,6 +497,60 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             self?.onDeleteTask?(task)
         })
         return menu
+    }
+
+    /// The Move group for an open row in My order: Up, Down, Top, Bottom,
+    /// then Make Subtask on a top-level row or Move Out of Parent on a
+    /// subtask, each dimmed when it cannot apply. Empty when none applies, or
+    /// while searching or adding a subtask (hidden rows and the composer make
+    /// "the next task" ambiguous, as for dragging).
+    private func moveCommandMenuItems(for entry: TaskListTaskEntry) -> [NSMenuItem] {
+        guard isMoveCommandAllowed, entry.section == .active else { return [] }
+        let task = entry.task
+        let nesting: TaskMoveCommand = task.parent == nil ? .makeSubtask : .moveOutOfParent
+        let commands: [TaskMoveCommand] = [.up, .down, .top, .bottom, nesting]
+        let available = commands.map { canPerform($0, on: task) }
+        guard available.contains(true) else { return [] }
+        return zip(commands, available).map { command, isAvailable in
+            let item = ClosureMenuItem(title: command.title) { [weak self] in
+                self?.requestMove(task, command)
+            }
+            item.keyEquivalent = command.keyEquivalent
+            item.keyEquivalentModifierMask = command.keyEquivalentModifierMask
+            item.isEnabled = isAvailable
+            return item
+        }
+    }
+
+    private var isMoveCommandAllowed: Bool {
+        isDragReorderingAllowed && addingSubtaskParentID == nil
+    }
+
+    private func canPerform(_ command: TaskMoveCommand, on task: TaskItem) -> Bool {
+        taskMoveDestination(for: command, taskID: task.id, in: moveCommandTasks, rootsReversed: rootsReversed) != nil
+    }
+
+    private func requestMove(_ task: TaskItem, _ command: TaskMoveCommand) {
+        taskIDToKeepSelected = task.id
+        onMoveTaskCommand?(task, command)
+    }
+
+    /// Applies a Move command's shortcut to the selected row. Returns false
+    /// (so the key goes on as usual) when no open task row is selected or
+    /// the command cannot apply to it.
+    @discardableResult
+    func performMoveCommand(_ command: TaskMoveCommand) -> Bool {
+        guard isMoveCommandAllowed,
+              outlineView.selectedRow >= 0,
+              let node = outlineView.item(atRow: outlineView.selectedRow) as? TaskOutlineNode,
+              let entry = node.taskEntry,
+              entry.section == .active,
+              canPerform(command, on: entry.task)
+        else {
+            return false
+        }
+        requestMove(entry.task, command)
+        return true
     }
 
     private func rebuildNodes(
@@ -751,6 +846,15 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         }
     }
 
+    /// A selection the user makes ends the "keep the moved row selected" rule.
+    func outlineViewSelectionDidChange(_ notification: Notification) {
+        guard !isRenderingRows, let taskID = taskIDToKeepSelected else { return }
+        let selectedTaskID = (outlineView.item(atRow: outlineView.selectedRow) as? TaskOutlineNode)?.task?.id
+        if selectedTaskID != taskID {
+            taskIDToKeepSelected = nil
+        }
+    }
+
     // MARK: - Drag And Drop
 
     /// Search hides rows (drop indices skip them) and non-position sorts show
@@ -823,11 +927,14 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
 
         // The dragged row is still in the sibling list at this point, so a drop
         // directly below itself resolves to previous == itself: a no-op.
-        var previousTaskID: String?
-        if target.childIndex > 0 {
-            let siblings = activeSiblingNodes(under: target.parentNode)
-            previousTaskID = siblings[target.childIndex - 1].task?.id
-        }
+        // Reversed My order shows top-level rows bottom to top, so the
+        // Google-order previous sibling is the row below the gap there.
+        let siblingIDs = activeSiblingNodes(under: target.parentNode).compactMap { $0.task?.id }
+        let previousTaskID = taskMovePreviousTaskID(
+            visibleSiblingIDs: siblingIDs,
+            insertionIndex: target.childIndex,
+            reversed: rootsReversed && target.parentNode == nil
+        )
         guard previousTaskID != draggedTask.id else { return false }
 
         onMoveTask?(draggedTask, target.parentNode?.task?.id, previousTaskID)
@@ -1533,6 +1640,49 @@ enum TaskTitleLinkPress: Equatable {
     }
 }
 
+extension TaskMoveCommand {
+    private static let upArrowKeyCode: UInt16 = 126
+    private static let downArrowKeyCode: UInt16 = 125
+
+    /// The command a key press asks for: ⌥⌘↑/↓ move one step, ⇧⌥⌘↑/↓ to the
+    /// top or bottom, ⌘] nests and ⌘[ un-nests (as in Reminders). Nil for
+    /// any other press, including plain arrows that move the selection.
+    init?(keyCode: UInt16, characters: String, modifierFlags: NSEvent.ModifierFlags) {
+        let flags = modifierFlags.intersection([.command, .option, .shift, .control])
+        switch keyCode {
+        case Self.upArrowKeyCode where flags == [.option, .command]: self = .up
+        case Self.downArrowKeyCode where flags == [.option, .command]: self = .down
+        case Self.upArrowKeyCode where flags == [.shift, .option, .command]: self = .top
+        case Self.downArrowKeyCode where flags == [.shift, .option, .command]: self = .bottom
+        default:
+            guard flags == .command else { return nil }
+            switch characters {
+            case "]": self = .makeSubtask
+            case "[": self = .moveOutOfParent
+            default: return nil
+            }
+        }
+    }
+
+    /// Shown beside the context-menu item.
+    var keyEquivalent: String {
+        switch self {
+        case .up, .top: String(Character(UnicodeScalar(NSUpArrowFunctionKey) ?? " "))
+        case .down, .bottom: String(Character(UnicodeScalar(NSDownArrowFunctionKey) ?? " "))
+        case .makeSubtask: "]"
+        case .moveOutOfParent: "["
+        }
+    }
+
+    var keyEquivalentModifierMask: NSEvent.ModifierFlags {
+        switch self {
+        case .up, .down: [.option, .command]
+        case .top, .bottom: [.shift, .option, .command]
+        case .makeSubtask, .moveOutOfParent: [.command]
+        }
+    }
+}
+
 /// Keys that activate (open) the selected task row.
 enum TaskListKeyboardCommands {
     private static let returnKeyCode: UInt16 = 36
@@ -1548,6 +1698,8 @@ enum TaskListKeyboardCommands {
 final class TaskListOutlineView: NSOutlineView {
     var menuForRow: ((Int) -> NSMenu?)?
     var onActivateSelectedRow: (() -> Void)?
+    /// A Move shortcut was pressed; returns whether it was used.
+    var onMoveCommand: ((TaskMoveCommand) -> Bool)?
     var onOpenLink: ((URL) -> Void)?
     /// Test seam: where the link-press tracking loop reads its next mouse
     /// event. Nil in the app, which reads the window's event queue.
@@ -1658,7 +1810,24 @@ final class TaskListOutlineView: NSOutlineView {
             onActivateSelectedRow?()
             return
         }
+        if handleMoveShortcut(event) { return }
         super.keyDown(with: event)
+    }
+
+    /// ⌘-shortcuts arrive here before `keyDown`; take the Move ones while the
+    /// list has focus so no menu equivalent claims them first.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if window?.firstResponder === self, handleMoveShortcut(event) { return true }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    private func handleMoveShortcut(_ event: NSEvent) -> Bool {
+        guard let command = TaskMoveCommand(
+            keyCode: event.keyCode,
+            characters: event.charactersIgnoringModifiers ?? "",
+            modifierFlags: event.modifierFlags
+        ) else { return false }
+        return onMoveCommand?(command) ?? false
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

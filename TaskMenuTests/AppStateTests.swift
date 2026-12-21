@@ -206,17 +206,17 @@ final class AppStateTests: XCTestCase {
         XCTAssertFalse(state.canReorderTasks)
     }
 
-    /// A reversed My order no longer shows Google's top-to-bottom order, so a
-    /// drop index would not map back to a position.
-    func testReversedMyOrderDisablesReordering() {
+    /// A reversed My order still shows Google's positions, bottom to top, so
+    /// drops and Move commands map back to a position; other sorts do not.
+    func testReversedMyOrderKeepsReordering() {
         let state = makeState(authService: GoogleAuthService(keychain: keychain))
 
         state.isTaskSortReversed = true
         XCTAssertEqual(state.taskSortOrder, .myOrder)
-        XCTAssertFalse(state.canReorderTasks)
-
-        state.isTaskSortReversed = false
         XCTAssertTrue(state.canReorderTasks)
+
+        state.taskSortOrder = .dueDate
+        XCTAssertFalse(state.canReorderTasks)
     }
 
     func testSignOutKeepsSortReversal() throws {

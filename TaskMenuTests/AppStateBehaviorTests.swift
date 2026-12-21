@@ -1049,6 +1049,223 @@ final class AppStateBehaviorTests: XCTestCase {
         XCTAssertNil(state.errorMessage)
     }
 
+    /// Reversed My order still shows positions (bottom to top), so a drop
+    /// reorders there too.
+    func testMoveTaskReordersInReversedMyOrder() async {
+        state.selectedListId = "list1"
+        state.isTaskSortReversed = true
+        state.tasks = [
+            makeTask(id: "first", position: "00000001"),
+            makeTask(id: "second", position: "00000002"),
+            makeTask(id: "third", position: "00000003")
+        ]
+        stubResponse(json: #"{"id":"first","title":"Test","status":"needsAction"}"#)
+
+        await state.moveTask(state.tasks[0], toParent: nil, after: "third")
+
+        XCTAssertEqual(state.rootTasks.map(\.id), ["first", "third", "second"], "shown bottom to top")
+        XCTAssertTrue(MockURLProtocol.requestLog.last?.url?.absoluteString.contains("previous=third") == true)
+    }
+
+    // MARK: - moveTask(_:by:) (Move commands)
+
+    private var fourRoots: [TaskItem] {
+        [
+            makeTask(id: "a", position: "00000001"),
+            makeTask(id: "b", position: "00000002"),
+            makeTask(id: "c", position: "00000003"),
+            makeTask(id: "d", position: "00000004")
+        ]
+    }
+
+    private func task(_ id: String) -> TaskItem {
+        state.tasks.first { $0.id == id }!
+    }
+
+    /// Each press moves the row at once; Google hears about the burst once,
+    /// with where the task ended up.
+    func testMoveCommandsMoveAtOnceAndSyncOnceForABurst() async {
+        state.selectedListId = "list1"
+        state.moveCommandSyncDelay = .seconds(600)
+        state.tasks = fourRoots
+        stubResponse(json: #"{"id":"a","title":"Test","status":"needsAction"}"#)
+
+        await state.moveTask(task("a"), by: .down)
+        XCTAssertEqual(state.rootTasks.map(\.id), ["b", "a", "c", "d"])
+        await state.moveTask(task("a"), by: .down)
+        await state.moveTask(task("a"), by: .down)
+        XCTAssertEqual(state.rootTasks.map(\.id), ["b", "c", "d", "a"])
+        XCTAssertTrue(MockURLProtocol.requestLog.isEmpty, "nothing sent mid-burst")
+
+        await state.flushPendingMoves()
+
+        XCTAssertEqual(MockURLProtocol.requestLog.count, 1)
+        let url = MockURLProtocol.requestLog.last?.url?.absoluteString ?? ""
+        XCTAssertTrue(url.contains("/lists/list1/tasks/a/move"))
+        XCTAssertTrue(url.contains("previous=d"))
+        XCTAssertEqual(state.rootTasks.map(\.id), ["b", "c", "d", "a"])
+        XCTAssertNil(state.errorMessage)
+    }
+
+    func testMoveCommandBurstSyncsByItselfAfterThePause() async throws {
+        state.selectedListId = "list1"
+        state.moveCommandSyncDelay = .milliseconds(20)
+        state.tasks = fourRoots
+        stubResponse(json: #"{"id":"a","title":"Test","status":"needsAction"}"#)
+
+        await state.moveTask(task("a"), by: .bottom)
+
+        for _ in 0..<200 where MockURLProtocol.requestLog.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(MockURLProtocol.requestLog.count, 1)
+        XCTAssertTrue(MockURLProtocol.requestLog.last?.url?.absoluteString.contains("previous=d") == true)
+    }
+
+    /// The pause's timer sends the burst itself, so sending must not cancel
+    /// it: the request would fail and the task jump back.
+    func testMoveCommandBurstSentByItsTimerIsNotCancelled() async throws {
+        state.selectedListId = "list1"
+        state.moveCommandSyncDelay = .milliseconds(20)
+        state.tasks = fourRoots
+        stubResponse(json: #"{"id":"a","title":"Test","status":"needsAction"}"#)
+
+        await state.moveTask(task("a"), by: .bottom)
+
+        for _ in 0..<200 where MockURLProtocol.requestLog.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        // Long enough for a failure to come back and undo the move.
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(MockURLProtocol.requestLog.count, 1)
+        XCTAssertEqual(state.rootTasks.map(\.id), ["b", "c", "d", "a"])
+        XCTAssertNil(state.errorMessage)
+    }
+
+    func testMoveCommandBurstThatEndsWhereItStartedSendsNothing() async {
+        state.selectedListId = "list1"
+        state.moveCommandSyncDelay = .seconds(600)
+        state.tasks = fourRoots
+
+        await state.moveTask(task("b"), by: .down)
+        await state.moveTask(task("b"), by: .up)
+        await state.flushPendingMoves()
+
+        XCTAssertEqual(state.rootTasks.map(\.id), ["a", "b", "c", "d"])
+        XCTAssertTrue(MockURLProtocol.requestLog.isEmpty)
+    }
+
+    func testMoveCommandBurstRollsBackToTheOrderBeforeTheBurstOnFailure() async {
+        state.selectedListId = "list1"
+        state.moveCommandSyncDelay = .seconds(600)
+        state.tasks = fourRoots
+        stubResponse(statusCode: 500, json: #"{"error":"boom"}"#)
+
+        await state.moveTask(task("c"), by: .up)
+        await state.moveTask(task("c"), by: .up)
+        XCTAssertEqual(state.rootTasks.map(\.id), ["c", "a", "b", "d"])
+        await state.flushPendingMoves()
+
+        XCTAssertEqual(state.rootTasks.map(\.id), ["a", "b", "c", "d"])
+        XCTAssertNotNil(state.errorMessage)
+    }
+
+    /// A press on another task sends the first task's burst before starting
+    /// a new one, so the two moves reach Google in the order they were made.
+    func testMoveCommandOnAnotherTaskSendsThePendingBurstFirst() async {
+        state.selectedListId = "list1"
+        state.moveCommandSyncDelay = .seconds(600)
+        state.tasks = fourRoots
+        stubResponse(json: #"{"id":"x","title":"Test","status":"needsAction"}"#)
+
+        await state.moveTask(task("a"), by: .down)
+        await state.moveTask(task("d"), by: .top)
+        XCTAssertEqual(MockURLProtocol.requestLog.count, 1)
+        XCTAssertTrue(MockURLProtocol.requestLog[0].url?.absoluteString.contains("/tasks/a/move") == true)
+
+        await state.flushPendingMoves()
+        XCTAssertEqual(MockURLProtocol.requestLog.count, 2)
+        XCTAssertTrue(MockURLProtocol.requestLog[1].url?.absoluteString.contains("/tasks/d/move") == true)
+        XCTAssertEqual(state.rootTasks.map(\.id), ["d", "b", "a", "c"])
+    }
+
+    /// A drag sends any pending Move burst first, for the same reason.
+    func testDragSendsAPendingMoveBurstFirst() async {
+        state.selectedListId = "list1"
+        state.moveCommandSyncDelay = .seconds(600)
+        state.tasks = fourRoots
+        stubResponse(json: #"{"id":"x","title":"Test","status":"needsAction"}"#)
+
+        await state.moveTask(task("a"), by: .down)
+        await state.moveTask(task("d"), toParent: nil, after: nil)
+
+        XCTAssertEqual(MockURLProtocol.requestLog.count, 2)
+        XCTAssertTrue(MockURLProtocol.requestLog[0].url?.absoluteString.contains("/tasks/a/move") == true)
+        XCTAssertTrue(MockURLProtocol.requestLog[1].url?.absoluteString.contains("/tasks/d/move") == true)
+    }
+
+    func testMoveCommandsFollowTheScreenInReversedMyOrder() async {
+        state.selectedListId = "list1"
+        state.isTaskSortReversed = true
+        state.moveCommandSyncDelay = .seconds(600)
+        state.tasks = fourRoots
+        stubResponse(json: #"{"id":"b","title":"Test","status":"needsAction"}"#)
+        XCTAssertEqual(state.rootTasks.map(\.id), ["d", "c", "b", "a"])
+
+        await state.moveTask(task("b"), by: .up)
+        XCTAssertEqual(state.rootTasks.map(\.id), ["d", "b", "c", "a"])
+        await state.flushPendingMoves()
+
+        let url = MockURLProtocol.requestLog.last?.url?.absoluteString ?? ""
+        XCTAssertTrue(url.contains("previous=c"))
+    }
+
+    func testMoveCommandNestsAndUnnests() async {
+        state.selectedListId = "list1"
+        state.moveCommandSyncDelay = .seconds(600)
+        state.tasks = fourRoots
+        stubResponse(json: #"{"id":"c","title":"Test","status":"needsAction"}"#)
+
+        await state.moveTask(task("c"), by: .makeSubtask)
+        XCTAssertEqual(state.rootTasks.map(\.id), ["a", "b", "d"])
+        XCTAssertEqual(state.subtasks(of: "b").map(\.id), ["c"])
+        await state.flushPendingMoves()
+        XCTAssertTrue(MockURLProtocol.requestLog.last?.url?.absoluteString.contains("parent=b") == true)
+
+        await state.moveTask(task("c"), by: .moveOutOfParent)
+        XCTAssertEqual(state.rootTasks.map(\.id), ["a", "b", "c", "d"])
+        await state.flushPendingMoves()
+        let url = MockURLProtocol.requestLog.last?.url?.absoluteString ?? ""
+        XCTAssertTrue(url.contains("previous=b"))
+        XCTAssertFalse(url.contains("parent="))
+        XCTAssertEqual(MockURLProtocol.requestLog.count, 2)
+    }
+
+    func testMoveCommandsAreIgnoredUnderOtherSorts() async {
+        state.selectedListId = "list1"
+        state.moveCommandSyncDelay = .seconds(600)
+        state.tasks = fourRoots
+        state.taskSortOrder = .lastModified
+
+        await state.moveTask(task("a"), by: .down)
+        await state.flushPendingMoves()
+
+        XCTAssertEqual(tasksSortedByGooglePosition(state.tasks).map(\.id), ["a", "b", "c", "d"])
+        XCTAssertTrue(MockURLProtocol.requestLog.isEmpty)
+    }
+
+    func testSignOutDropsAPendingMoveBurst() async {
+        state.selectedListId = "list1"
+        state.moveCommandSyncDelay = .seconds(600)
+        state.tasks = fourRoots
+
+        await state.moveTask(task("a"), by: .down)
+        state.signOut()
+        await state.flushPendingMoves()
+
+        XCTAssertTrue(MockURLProtocol.requestLog.filter { $0.url?.absoluteString.contains("/move") == true }.isEmpty)
+    }
+
     // MARK: - moveTask(_:toList:)
 
     private var crossListLists: [TaskList] {

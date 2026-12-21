@@ -14,9 +14,11 @@
 - Task rows show a one-line preview of the task's notes under the title, with a Settings switch to turn it off.
 - Sort by last modified, newest change first.
 - Reverse order option in the Sort menu, for every sort and per side-by-side pane; the widget's sort settings gain both.
+- Move tasks without dragging: right-click an open task in My order for Move Up, Move Down, Move to Top, Move to Bottom, and Make Subtask (or Move Out of Parent on a subtask), or press ⌥⌘↑/⌥⌘↓, ⇧⌥⌘↑/⇧⌥⌘↓, ⌘] and ⌘[ on the selected row. The row moves at once and stays selected; a burst of presses syncs to Google once, after a short pause.
 - Rename and delete task lists from the "…" menu. Rename edits the list name in place in the header; Delete first shows how many tasks the list holds, completed ones included, and asks in the header, with Cancel as the default. Google keeps the default list, so its Delete item is greyed out. After a delete, every pane showing the list moves to the next one, and its reminders go with it.
 
 ### Changed
+- Reordering (drag-and-drop and the new Move commands) also works when My order is reversed; up and down always follow the screen.
 - A long task title wraps onto up to three lines in the task editor instead of scrolling sideways. Return in the title saves and closes the editor, and a pasted line break becomes a space.
 - The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
 
