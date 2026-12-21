@@ -18,8 +18,9 @@ final class TaskListAppKitViewController: NSViewController {
     private var addingSubtaskParentID: String?
     /// Whether the header shows the inline new-list field instead of the picker.
     private var isComposingNewList = false
-    /// Whether the header shows the inline field renaming the pane's list.
-    private var isRenamingList = false
+    /// The list the header's inline rename field was opened for, nil while
+    /// there is none. The field closes when the pane stops showing that list.
+    private var renamingListID: String?
     /// The list whose deletion the header is asking to confirm.
     private var deleteConfirmation: TaskListDeletionSummary?
     /// Set while the task count is fetched before asking, so a second
@@ -675,7 +676,7 @@ final class TaskListAppKitViewController: NSViewController {
     /// action and its own, so a double fire must not re-render twice.
     private func openNewListComposer() {
         guard !isComposingNewList, appState.canCreateTaskList else { return }
-        isRenamingList = false
+        renamingListID = nil
         deleteConfirmation = nil
         isComposingNewList = true
         renderListScreen()
@@ -704,27 +705,28 @@ final class TaskListAppKitViewController: NSViewController {
     // MARK: - Rename and Delete
 
     private func openRenameField() {
-        guard !isRenamingList,
+        guard renamingListID == nil,
               let listID = pane.selectedListId,
               appState.canManageTaskList(listID)
         else { return }
         isComposingNewList = false
         deleteConfirmation = nil
-        isRenamingList = true
+        renamingListID = listID
         renderListScreen()
     }
 
     private func closeRenameField() {
-        guard isRenamingList else { return }
-        isRenamingList = false
+        guard renamingListID != nil else { return }
+        renamingListID = nil
         renderListScreen()
     }
 
     /// Closes the field at once; the picker shows the new name when Google
     /// confirms it, and keeps the old one, with the error in the strip, when
-    /// it does not.
+    /// it does not. Renames the list the field was opened for, whatever the
+    /// pane shows by now.
     private func commitRename(title: String) {
-        guard let listID = pane.selectedListId else { return }
+        guard let listID = renamingListID else { return }
         closeRenameField()
         quickAddView.focusField()
         Task { [appState] in
@@ -805,8 +807,8 @@ final class TaskListAppKitViewController: NSViewController {
         if let deleteConfirmation, deleteConfirmation.listID != pane.selectedListId {
             self.deleteConfirmation = nil
         }
-        if isRenamingList, appState.selectedList(in: pane) == nil {
-            isRenamingList = false
+        if renamingListID != nil, renamingListID != appState.selectedList(in: pane)?.id {
+            renamingListID = nil
         }
         let selectedListID = pane.selectedListId
         headerView.isSideBySideEnabled = appState.sideBySideListsEnabled
@@ -818,7 +820,7 @@ final class TaskListAppKitViewController: NSViewController {
             isSortReversed: pane.isSortReversed,
             isLoading: pane.isLoading,
             isComposingNewList: isComposingNewList,
-            isRenamingList: isRenamingList,
+            isRenamingList: renamingListID != nil,
             canCreateList: appState.canCreateTaskList,
             newListNote: appState.isOfflineWithSavedTasks ? AppState.offlineEditingHint : nil,
             canRenameList: selectedListID.map(appState.canManageTaskList) ?? false,

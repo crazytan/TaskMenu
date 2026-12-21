@@ -58,7 +58,16 @@ final class TaskListHeaderView: NSView {
     private enum ComposerMode: Equatable {
         case none
         case newList
-        case rename(originalTitle: String)
+        case rename(listID: String, originalTitle: String)
+
+        /// Whether `other` is the same edit, though perhaps of a list that
+        /// got another title meanwhile.
+        func isSameEdit(as other: ComposerMode) -> Bool {
+            if case let .rename(listID, _) = self, case let .rename(otherListID, _) = other {
+                return listID == otherListID
+            }
+            return self == other
+        }
     }
 
     /// Last rendered composer state; visibility and the field's text only
@@ -147,20 +156,30 @@ final class TaskListHeaderView: NSView {
         // The menu always ends with "New List…", so the picker stays usable
         // with one list, or none.
         listPopup.isEnabled = true
-        let mode: ComposerMode = if isRenamingList, let menuListTitle {
-            .rename(originalTitle: menuListTitle)
+        let mode: ComposerMode = if isRenamingList, let selectedListID, let menuListTitle {
+            .rename(listID: selectedListID, originalTitle: menuListTitle)
         } else if isComposingNewList {
             .newList
         } else {
             .none
         }
-        if mode != composerMode {
+        if mode.isSameEdit(as: composerMode) {
+            // Renamed elsewhere (the other pane) meanwhile: follow the new
+            // title only while nothing was typed.
+            if case let .rename(_, newTitle) = mode,
+               case let .rename(_, oldTitle) = composerMode,
+               newTitle != oldTitle,
+               newListField.stringValue == oldTitle {
+                newListField.stringValue = newTitle
+            }
+            composerMode = mode
+        } else {
             composerMode = mode
             let isComposing = mode != .none
             listPopup.isHidden = isComposing
             newListContainer.isHidden = !isComposing
             newListExpandConstraint?.isActive = isComposing
-            if case let .rename(originalTitle) = mode {
+            if case let .rename(_, originalTitle) = mode {
                 newListField.stringValue = originalTitle
                 newListField.setAccessibilityLabel("List name")
             } else {
@@ -381,7 +400,7 @@ final class TaskListHeaderView: NSView {
                 return
             }
             onCommitNewList?(title)
-        case let .rename(originalTitle):
+        case let .rename(_, originalTitle):
             guard !title.isEmpty, title != originalTitle else {
                 onCancelRenameList?()
                 return

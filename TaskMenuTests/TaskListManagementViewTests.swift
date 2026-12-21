@@ -180,6 +180,46 @@ final class TaskListManagementViewTests: XCTestCase {
         allSubviews(of: view).compactMap { $0 as? TaskMenuTextField }.first { $0.accessibilityLabel() == "List name" }
     }
 
+    /// The list page on the demo lists, hosted in a window, once `listID`
+    /// (the first list when nil) is shown.
+    private func makeHostedPage(showing listID: String? = nil) async throws -> (AppState, TaskListAppKitViewController) {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "TaskListManagementViewTests-\(UUID().uuidString)"))
+        let state = AppState(
+            userDefaults: defaults,
+            dueDateNotificationService: TestDueDateNotificationService(),
+            updateChecker: DisabledUpdateChecker(),
+            widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher()
+        )
+        state.enterDemoMode()
+        for _ in 0..<100 where state.taskLists.count < 2 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        if let listID {
+            await state.selectList(listID)
+        }
+        let controller = TaskListAppKitViewController(
+            appState: state,
+            pane: state.primaryPane,
+            onOpenSettings: {},
+            onRequestClose: {}
+        )
+        let host = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 480),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        host.isReleasedWhenClosed = false
+        host.contentViewController = controller
+        host.setContentSize(NSSize(width: 320, height: 480))
+        window = host
+        return (state, controller)
+    }
+
+    private func header(of page: TaskListAppKitViewController) throws -> TaskListHeaderView {
+        try XCTUnwrap(allSubviews(of: page.view).compactMap { $0 as? TaskListHeaderView }.first)
+    }
+
     // MARK: - Wording
 
     func testMenuTitlesNameTheList() {
@@ -330,6 +370,78 @@ final class TaskListManagementViewTests: XCTestCase {
         XCTAssertTrue(committed.isEmpty)
     }
 
+    /// The other pane renaming the same list must not replace what is being
+    /// typed; an untouched field follows the new title.
+    func testRenamingTheListElsewhereKeepsTypedText() throws {
+        let header = makeHostedHeader()
+        func render(title: String) {
+            header.render(
+                listTitle: title,
+                taskLists: [lists[0], TaskList(id: "list-groceries", title: title, selfLink: nil, updated: nil)],
+                selectedListID: "list-groceries",
+                sortOrder: .myOrder,
+                isLoading: false,
+                isRenamingList: true
+            )
+        }
+        var committed: [String] = []
+        header.onCommitRenameList = { committed.append($0) }
+        render(title: "Groceries")
+        let editor = try focusedRenameEditor(in: header)
+
+        render(title: "Food")
+        XCTAssertEqual(try XCTUnwrap(renameField(in: header)).stringValue, "Food")
+
+        editor.string = "Errands"
+        render(title: "Shopping")
+        XCTAssertEqual(try XCTUnwrap(renameField(in: header)).stringValue, "Errands")
+        pressReturn(in: editor)
+        XCTAssertEqual(committed, ["Errands"])
+    }
+
+    /// Deleting the list from the other pane moves this one to the next list;
+    /// the rename field must go with the deleted list instead of renaming the
+    /// next one.
+    func testDeletingTheListElsewhereClosesItsRenameField() async throws {
+        let (state, page) = try await makeHostedPage(showing: "demo-work")
+        let header = try header(of: page)
+        header.onBeginRenameList?()
+        let field = try XCTUnwrap(renameField(in: header))
+        XCTAssertFalse(field.isHiddenOrHasHiddenAncestor)
+
+        let deleted = await state.deleteTaskList("demo-work")
+        XCTAssertTrue(deleted)
+        XCTAssertNotEqual(state.primaryPane.selectedListId, "demo-work")
+        let titles = state.taskLists.map(\.title)
+
+        for _ in 0..<100 where !field.isHiddenOrHasHiddenAncestor {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(field.isHiddenOrHasHiddenAncestor, "the field closes with its list")
+
+        header.onCommitRenameList?("Typed For Work")
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(state.taskLists.map(\.title), titles, "no other list is renamed")
+    }
+
+    /// Return pressed before the page has redrawn for another list still
+    /// renames the list the field was opened for.
+    func testRenameCommitGoesToTheListTheFieldWasOpenedFor() async throws {
+        let (state, page) = try await makeHostedPage(showing: "demo-work")
+        let header = try header(of: page)
+        let otherTitle = state.taskLists.first { $0.id == "demo-personal" }?.title
+        header.onBeginRenameList?()
+
+        state.primaryPane.selectedListId = "demo-personal"
+        header.onCommitRenameList?("Office")
+
+        for _ in 0..<100 where !state.taskLists.contains(where: { $0.title == "Office" }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(state.taskLists.first { $0.title == "Office" }?.id, "demo-work")
+        XCTAssertEqual(state.taskLists.first { $0.id == "demo-personal" }?.title, otherTitle)
+    }
+
     // MARK: - Delete confirmation
 
     func testConfirmationShowsTheCountAndDestructiveDelete() throws {
@@ -402,39 +514,10 @@ final class TaskListManagementViewTests: XCTestCase {
     /// so anything in the question hugging its text harder pulls the header
     /// in from the leading edge, as seen in a screenshot.
     func testDeleteQuestionSpansTheFullPopoverWidth() async throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "TaskListManagementViewTests-\(UUID().uuidString)"))
-        let state = AppState(
-            userDefaults: defaults,
-            dueDateNotificationService: TestDueDateNotificationService(),
-            updateChecker: DisabledUpdateChecker(),
-            widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher()
-        )
-        state.enterDemoMode()
-        for _ in 0..<100 where state.taskLists.count < 2 {
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        let (state, controller) = try await makeHostedPage()
         let listID = try XCTUnwrap(state.taskLists.dropFirst().first?.id)
         await state.selectList(listID)
-        let controller = TaskListAppKitViewController(
-            appState: state,
-            pane: state.primaryPane,
-            onOpenSettings: {},
-            onRequestClose: {}
-        )
-        let host = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 320, height: 480),
-            styleMask: [.titled],
-            backing: .buffered,
-            defer: false
-        )
-        host.isReleasedWhenClosed = false
-        host.contentViewController = controller
-        host.setContentSize(NSSize(width: 320, height: 480))
-        window = host
-
-        let header = try XCTUnwrap(
-            allSubviews(of: controller.view).compactMap { $0 as? TaskListHeaderView }.first
-        )
+        let header = try header(of: controller)
         header.onRequestDeleteList?()
         var question: NSView?
         for _ in 0..<100 {
