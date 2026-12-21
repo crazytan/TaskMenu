@@ -139,6 +139,25 @@ final class MarkdownNotesTests: XCTestCase {
         )
     }
 
+    /// Without an explicit font the ticked and empty boxes come from two
+    /// different fallback fonts and draw at different sizes.
+    func testTickedAndEmptyBoxesDrawAtTheSameSize() throws {
+        let rendered = MarkdownNotesRenderer.render("- [ ] a\n- [x] b", font: .systemFont(ofSize: 13), color: .labelColor)
+        func boxSize(_ box: String) throws -> CGSize {
+            let location = (rendered.string as NSString).range(of: box).location
+            let font = try XCTUnwrap(rendered.attribute(.font, at: location, effectiveRange: nil) as? NSFont)
+            let drawn = CTFontCreateForString(font, box as CFString, CFRange(location: 0, length: 1))
+            var characters = Array(box.utf16)
+            var glyphs = [CGGlyph](repeating: 0, count: characters.count)
+            XCTAssertTrue(CTFontGetGlyphsForCharacters(drawn, &characters, &glyphs, characters.count))
+            return CTFontGetBoundingRectsForGlyphs(drawn, .default, glyphs, nil, glyphs.count).size
+        }
+        let empty = try boxSize("\u{2610}")
+        let ticked = try boxSize("\u{2611}")
+        XCTAssertEqual(empty.width, ticked.width, accuracy: 0.2)
+        XCTAssertEqual(empty.height, ticked.height, accuracy: 0.2)
+    }
+
     func testBareLinksStayClickableInTheRenderedView() {
         let rendered = MarkdownNotesRenderer.render("See https://example.com/a", font: .systemFont(ofSize: 13), color: .labelColor)
         XCTAssertEqual(rendered.attribute(.link, at: 4, effectiveRange: nil) as? URL, URL(string: "https://example.com/a"))

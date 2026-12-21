@@ -267,6 +267,12 @@ enum MarkdownNotesParser {
 /// list preview show.
 @MainActor
 enum MarkdownNotesRenderer {
+    /// One font for both checklist boxes. The system font has a ticked box but
+    /// no empty one, so left to font fallback the two differ in size.
+    private static func checkboxFont(for font: NSFont) -> NSFont {
+        NSFont(name: "AppleSymbols", size: font.pointSize + 5) ?? .systemFont(ofSize: font.pointSize + 2)
+    }
+
     /// The grey behind code. Resolved each time it is drawn:
     /// `withAlphaComponent` alone would keep the light or dark variant that
     /// was current when the notes were rendered.
@@ -341,7 +347,7 @@ enum MarkdownNotesRenderer {
             case .task(let isChecked, _):
                 listStyle(line.indentLevel, markerWidth: markerWidth + 2)
                 let boxAttributes: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.systemFont(ofSize: font.pointSize + 2),
+                    .font: checkboxFont(for: font),
                     .foregroundColor: isChecked ? NSColor.controlAccentColor : NSColor.secondaryLabelColor
                 ]
                 lineOutput.append(NSAttributedString(string: isChecked ? "\u{2611}" : "\u{2610}", attributes: boxAttributes))
