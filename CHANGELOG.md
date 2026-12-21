@@ -7,37 +7,34 @@
 
 ## Unreleased
 
+## v1.8.0 (2026-12-20)
+
 ### Added
-- **Open with your tasks when offline** — TaskMenu now saves your lists and tasks in its Caches folder and shows them as soon as it launches, before Google answers. With no connection, the saved tasks stay on screen, read-only ("Offline, changes are unavailable"), with a note saying when the list on screen was saved, and everything refreshes from Google once you are back online. Signing out deletes the saved copy. Google requests now give up after 15 seconds without an answer instead of a minute, so on a network that drops packets the refresh button stops spinning sooner.
-- App links in tasks (#35): `claude://`, `slack://`, `zoommtg://`, `msteams://`, `notion://`, `obsidian://`, `things://`, `linear://`, `figma://`, `vscode://` and `message://` links in a task's title or notes are clickable like web links, and hovering one names the app that opens it ("Open in Claude"). A link whose app isn't installed stays plain text. Clicking an app link first asks "Open this link in Claude?" and shows the full link, with Cancel as the default, because task text can come from other people (Docs or Chat assignments, Gmail's "Add to Tasks"); the popover stays open while it asks and after Cancel. Web and email links still open directly.
-- Clickable links in tasks: web addresses (`https://…`, `www.…`) and email addresses in a task's title or notes show as links. Click one in the task list or in the task editor's notes to open it in your browser or mail app; clicking elsewhere on the row still opens the task, and editing shows the plain text.
-- Task rows show a one-line preview of the task's notes under the title, with a Settings switch to turn it off.
-- Sort by last modified, newest change first.
-- Reverse order option in the Sort menu, for every sort and per side-by-side pane; the widget's sort settings gain both.
-- Move tasks without dragging: right-click an open task in My order for Move Up, Move Down, Move to Top, Move to Bottom, and Make Subtask (or Move Out of Parent on a subtask), or press ⌥⌘↑/⌥⌘↓, ⇧⌥⌘↑/⇧⌥⌘↓, ⌘] and ⌘[ on the selected row. The row moves at once and stays selected; a burst of presses syncs to Google once, after a short pause.
-- Rename and delete task lists from the "…" menu. Rename edits the list name in place in the header; Delete first shows how many tasks the list holds, completed ones included, and asks in the header, with Cancel as the default. Google keeps the default list, so its Delete item is greyed out. After a delete, every pane showing the list moves to the next one, and its reminders go with it.
+- **Open with your tasks when offline** — TaskMenu saves your lists and tasks on your Mac and shows them as soon as it launches, before Google answers. With no connection, the saved tasks stay on screen, read-only, with a note saying when they were saved. Each list can be edited again once its tasks have been refreshed from Google. Signing out deletes the saved copy.
+- **Rename and delete task lists** from the "…" menu. Delete first shows how many tasks the list holds, completed ones included, and asks for confirmation. Google doesn't allow deleting the default list, so its Delete item is greyed out.
+- **Move tasks without dragging** — in My order, right-click an open task for Move Up, Move Down, Move to Top, Move to Bottom, and Make Subtask (or Move Out of Parent on a subtask). With a row selected, press ⌥⌘↑/⌥⌘↓ to move it up or down, ⇧⌥⌘↑/⇧⌥⌘↓ to move it to the top or bottom, ⌘] to make it a subtask, and ⌘[ to move it out of its parent.
+- **Edit subtasks from the parent task** — click a subtask in a task's edit screen to open its own editor; Back returns to the parent task.
+- **Clickable links** — web and email addresses in a task's title or notes open in your browser or mail app.
+- **App links** — links such as `claude://`, `slack://`, `zoommtg://`, `notion://`, `obsidian://`, `linear://`, `figma://`, and `vscode://` are clickable too when the app is installed. Because task text can come from other people, TaskMenu shows the full link and asks before opening it.
+- **Notes preview** — task rows show one line of the task's notes under the title. You can turn it off in Settings.
+- **More ways to sort** — sort by last modified, newest change first, and reverse any sort order. Each side-by-side pane sorts on its own, and the widget has both options too.
 
 ### Changed
-- Reordering (drag-and-drop and the new Move commands) also works when My order is reversed; up and down always follow the screen.
-- A long task title wraps onto up to three lines in the task editor instead of scrolling sideways. Return in the title saves and closes the editor, and a pasted line break becomes a space.
+- Long task titles wrap onto up to three lines in the task editor instead of scrolling sideways. Return in the title saves and closes the editor.
 - The sort button is highlighted and names the current sort in its tooltip whenever a list isn't in plain My order.
+- Requests to Google give up after 15 seconds without an answer instead of a minute.
 
 ### Fixed
-- Offline saved tasks stay read-only until each list's own tasks have been fetched again. Before, reconnecting made every saved list editable as soon as the list names loaded, so changing a task whose fresh copy hadn't arrived yet could send its days-old title, notes and due date back to Google over newer edits.
-- Refresh now ends offline read-only mode once a list's tasks load, so after reconnecting, pressing ↻ (or a change made from the widget) brings back quick add and editing without reopening the popover.
-- The "Offline. Showing tasks saved at …" message goes away once Google answers again, instead of staying until another error replaced it.
-- Renaming and deleting a list now respect offline read-only mode: the "…" menu's Rename and Delete are off while a list shows its saved copy, and a rename or delete updates the saved copy, so the next offline launch shows the new name and no deleted list.
-- The list picker's "New List…" is turned off, with "Offline, changes are unavailable" under it, while saved tasks are shown offline, instead of opening a field whose new list was silently refused. It comes back once Refresh succeeds.
+- Editing or completing a task right after reordering tasks no longer makes it jump to another place in the list until the next refresh.
 - Deleting or completing a task while its Add Subtask field is open no longer leaves dragging switched off in that list.
-- Editing or completing a task right after tasks were reordered no longer makes it jump to another place in the list until the next refresh.
+- Closing a task's edit screen returns keyboard focus to the task list, so the arrow keys, ⌘N, and ⌘F work without clicking first.
+- Escape closes a task's edit screen even when no field has focus.
+- A task saved right as its edit screen opened now closes as it should, and a slow save no longer closes a different task opened in the meantime.
+- Pressing Done twice while a task saves no longer sends a second save.
 - Settings keeps its scroll position when you change a setting instead of jumping back to the top.
-- Links in task titles no longer block dragging a row by its link text, and double-clicking a link no longer opens the task editor.
-- The widget shows a list's new name after it is renamed, in the app or on the web, instead of keeping the old one until the list's tasks next refresh.
-- Subtasks shown in a task's edit screen can now be edited: clicking one slides its own editor in, like opening a task, and Back returns to the parent task (#15). A save that lands late closes only its own editor, VoiceOver can open a subtask with VO+Space, and Escape goes back even when no field has focus (clicking empty space in an editor now takes focus off its fields).
-- Going back from a task's edit screen returns keyboard focus to the task list, so the arrow keys, ⌘N and ⌘F work again without clicking first.
-- A task or subtask saved right as its edit screen opened (in demo mode, for example) now closes as it should, instead of staying open and leaving the parent task's subtasks unclickable until Done was pressed again.
-- A task title wrapped onto two or three lines no longer pushes Delete Task off the bottom of the task editor when the task has several subtasks; the subtask list gives up the height and scrolls instead, down to two rows. This also keeps Delete Task in view with the demo banner or an error message showing.
-- Pressing Return again in a task's title while it saves (or holding Return, or pressing Done after it) no longer sends a second save that could overwrite the first with whatever was typed meanwhile. Return in a subtask's editor now goes back to the parent task without also saving and closing the parent when Return is held or pressed twice.
+- The widget shows a list's new name after it is renamed on the web, instead of keeping the old one until the list's tasks next refresh.
+
+Thanks to @nijaba, who contributed most of the features in this release.
 
 ## v1.7.0 (2026-10-19)
 
