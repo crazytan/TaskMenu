@@ -3,8 +3,9 @@ import XCTest
 
 /// A Google Tasks stand-in for the offline edit queue tests: it keeps server
 /// state, stamps `updated` on every write, records writes in order, and can
-/// go offline, fail one write, change a task "on another device", or pause
-/// before a write so a test can look at the replay mid-way.
+/// go offline, fail one write, change a task "on another device", pause
+/// before a write so a test can look at the replay mid-way, or apply a write
+/// and lose its reply.
 actor ServerTasksAPI: TasksAPIProtocol {
     static let baseUpdated = "2026-12-10T10:00:00.000Z"
     static let elsewhereUpdated = "2026-12-11T10:00:00.000Z"
@@ -20,6 +21,7 @@ actor ServerTasksAPI: TasksAPIProtocol {
     private var pauseBeforeWrite: Int?
     private var pausedContinuation: CheckedContinuation<Void, Never>?
     private(set) var isPaused = false
+    private var lostReplies: [String: Bool] = [:]
 
     init(taskLists: [TaskList], tasksByListID: [String: [TaskItem]]) {
         self.taskLists = taskLists
@@ -40,6 +42,14 @@ actor ServerTasksAPI: TasksAPIProtocol {
     /// Suspends before the write numbered `index` (1-based) until `resume()`.
     func pause(beforeWrite index: Int) {
         pauseBeforeWrite = index
+    }
+
+    /// The next write whose log line starts with `prefix` reaches Google, but
+    /// its reply is lost: the caller gets a network error. With `hanging`,
+    /// the reply waits for `resume()` first, as a request still in flight
+    /// when the app quits.
+    func loseReply(startingWith prefix: String, hanging: Bool = false) {
+        lostReplies[prefix] = hanging
     }
 
     func resume() {
@@ -114,6 +124,21 @@ actor ServerTasksAPI: TasksAPIProtocol {
         writes.append(line)
     }
 
+    /// Called once a write is applied: throws when its reply is to be lost.
+    private func reply(to line: String) async throws {
+        guard let prefix = lostReplies.keys.first(where: { line.hasPrefix($0) }),
+              let hanging = lostReplies[prefix]
+        else { return }
+        lostReplies[prefix] = nil
+        if hanging {
+            isPaused = true
+            await withCheckedContinuation { continuation in
+                pausedContinuation = continuation
+            }
+        }
+        throw APIError.networkError(URLError(.networkConnectionLost))
+    }
+
     private func nextUpdated() -> String {
         writeStamp += 1
         return String(format: "2026-12-12T10:%02d:00.000Z", writeStamp)
@@ -132,6 +157,7 @@ actor ServerTasksAPI: TasksAPIProtocol {
         nextID += 1
         taskLists.append(list)
         tasksByListID[list.id] = []
+        try await reply(to: "createList \(title)")
         return list
     }
 
@@ -180,6 +206,7 @@ actor ServerTasksAPI: TasksAPIProtocol {
         )
         nextID += 1
         tasksByListID[listId, default: []].insert(task, at: 0)
+        try await reply(to: "create \(listId) \(title)")
         return task
     }
 
@@ -190,6 +217,7 @@ actor ServerTasksAPI: TasksAPIProtocol {
         }
         let stored = Self.copy(task, id: taskId, updated: nextUpdated())
         tasksByListID[listId]?[index] = stored
+        try await reply(to: "update \(taskId)")
         return stored
     }
 
@@ -228,6 +256,7 @@ actor ServerTasksAPI: TasksAPIProtocol {
             ) else { throw APIError.serverError(400, nil) }
             tasksByListID[listId] = result.source
             tasksByListID[destinationListId] = result.destination
+            try await reply(to: line)
             return result.movedTask
         }
         guard let reordered = tasksReorderedAfterMove(
@@ -237,6 +266,7 @@ actor ServerTasksAPI: TasksAPIProtocol {
             previousTaskID: previousTaskId
         ) else { throw APIError.serverError(400, nil) }
         tasksByListID[listId] = reordered
+        try await reply(to: line)
         return reordered.first { $0.id == taskId } ?? source[0]
     }
 }
