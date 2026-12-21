@@ -1691,8 +1691,10 @@ final class AppState {
         let delay = moveCommandSyncDelay
         pendingMoveBurst?.timer = Task { [weak self] in
             try? await Task.sleep(for: delay)
-            guard !Task.isCancelled else { return }
-            await self?.flushPendingMoves()
+            guard !Task.isCancelled, let self else { return }
+            // This task sends the burst, so the flush must not cancel it.
+            self.pendingMoveBurst?.timer = nil
+            await self.flushPendingMoves()
         }
     }
 

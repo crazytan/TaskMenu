@@ -1122,6 +1122,26 @@ final class AppStateBehaviorTests: XCTestCase {
         XCTAssertTrue(MockURLProtocol.requestLog.last?.url?.absoluteString.contains("previous=d") == true)
     }
 
+    /// The pause's timer sends the burst itself, so sending must not cancel
+    /// it: the request would fail and the task jump back.
+    func testMoveCommandBurstSentByItsTimerIsNotCancelled() async throws {
+        state.selectedListId = "list1"
+        state.moveCommandSyncDelay = .milliseconds(20)
+        state.tasks = fourRoots
+        stubResponse(json: #"{"id":"a","title":"Test","status":"needsAction"}"#)
+
+        await state.moveTask(task("a"), by: .bottom)
+
+        for _ in 0..<200 where MockURLProtocol.requestLog.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        // Long enough for a failure to come back and undo the move.
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(MockURLProtocol.requestLog.count, 1)
+        XCTAssertEqual(state.rootTasks.map(\.id), ["b", "c", "d", "a"])
+        XCTAssertNil(state.errorMessage)
+    }
+
     func testMoveCommandBurstThatEndsWhereItStartedSendsNothing() async {
         state.selectedListId = "list1"
         state.moveCommandSyncDelay = .seconds(600)
