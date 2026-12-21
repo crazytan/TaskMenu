@@ -175,6 +175,56 @@ final class AppState {
 
     var taskLists: [TaskList] = []
     var hasCompletedInitialTaskLoad = false
+    /// When the lists and tasks on screen came from the saved task cache
+    /// (`TaskCacheStoring`) at launch: the time that snapshot was saved.
+    /// Cleared once `loadTaskLists()` gets the account's lists from Google,
+    /// so it is non-nil exactly while the app shows saved rather than fetched
+    /// data. While it is set, `bootstrapSignedInState()` and
+    /// `refreshForMenuPresentation()` still load from Google.
+    private(set) var savedTasksDate: Date?
+
+    /// Restored lists whose tasks have not been fetched from Google since the
+    /// launch restored them. Their tasks may be days old, so they stay
+    /// read-only until a fetch of that list's own tasks succeeds, even after
+    /// `loadTaskLists()` has fetched the lists themselves: a change sent from
+    /// the saved copy (a toggle PATCHes the whole task) would overwrite newer
+    /// edits made elsewhere.
+    private(set) var savedOnlyListIDs: Set<String> = []
+
+    /// Whether a list can be created: not while the lists are the saved copy
+    /// (`savedTasksDate`) and Google hasn't answered since they were restored.
+    /// A successful fetch of any list's tasks (Refresh, say) counts, so New
+    /// List… comes back with the rest of the page instead of waiting for the
+    /// lists to be fetched on the next popover presentation.
+    var canCreateTaskList: Bool { savedTasksDate == nil || hasReachedGoogleSinceRestore }
+    /// Set by any successful fetch, cleared when saved tasks are restored.
+    private var hasReachedGoogleSinceRestore = false
+
+    /// Whether tasks in the primary pane's list can be changed; see
+    /// `canEditTasks(in:)`.
+    var canEditTasks: Bool { canEditTasks(in: primaryPane) }
+
+    /// Whether tasks in `pane`'s list can be changed: not while it shows the
+    /// saved copy of that list (`savedOnlyListIDs`), since every change would
+    /// fail offline or overwrite newer data, and nothing yet queues it.
+    /// Comes back once that list's tasks are fetched.
+    func canEditTasks(in pane: TaskListPane) -> Bool {
+        guard let listId = pane.selectedListId else { return savedTasksDate == nil }
+        return !savedOnlyListIDs.contains(listId)
+    }
+    /// Set when a request failed for want of a connection while the saved
+    /// copy is shown, so the quick-add field can say why it's disabled.
+    private(set) var isOfflineWithSavedTasks = false
+    /// When each list's tasks were last fetched from Google, saved with them
+    /// so a list that isn't fetched again keeps its own time.
+    private var taskSavedAtByListID: [String: Date] = [:]
+    /// Shown in place of the quick-add prompt while saved tasks are shown
+    /// offline.
+    static let offlineEditingHint = "Offline, changes are unavailable"
+    /// The "Offline. Showing tasks saved at …" text last put in
+    /// `errorMessage`, so a later successful fetch clears that message and
+    /// no other.
+    private var shownOfflineMessage: String?
 
     /// The pane the popover always shows. Every single-pane accessor and
     /// mutation on `AppState` (`selectedListId`, `tasks`, `addTask(title:)`,
@@ -295,7 +345,7 @@ final class AppState {
     /// reversed, so its rows can be moved into new positions. A reversed
     /// pane maps screen places back through `taskMovePreviousTaskID`.
     func canReorderTasks(in pane: TaskListPane) -> Bool {
-        pane.sortOrder == .myOrder
+        canEditTasks(in: pane) && pane.sortOrder == .myOrder
     }
 
     private static func sortOrderKey(for paneID: TaskListPaneID) -> String {
@@ -556,6 +606,18 @@ final class AppState {
     /// data never reaches a production publisher. See
     /// `TaskMenu/WidgetSupport/TaskWidgetSnapshotPublisher.swift`.
     private let widgetSnapshotPublisher: any TaskWidgetSnapshotPublishing
+    /// Saves the account's lists and fully fetched tasks so the next launch
+    /// can show them before Google answers, or with no connection. Written
+    /// through `scheduleTaskCacheSave()`, cleared by `clearSignedInState()`,
+    /// and never touched in demo mode.
+    private let taskCacheStore: any TaskCacheStoring
+    /// The debounced save waiting to run; replaced by each new change.
+    private var taskCacheSaveTask: Task<Void, Never>?
+    /// Debounce for `scheduleTaskCacheSave()`; tests inject zero.
+    private let taskCacheSaveDelay: Duration
+    /// The clock for the saved task cache: its save time and the offline
+    /// message's "today" check. Tests inject a fixed date.
+    private let currentDate: @Sendable () -> Date
     /// Read by the app delegate's automatic-check loop to pace re-checks.
     let updateCheckInterval: TimeInterval = 24 * 60 * 60
 
@@ -603,6 +665,9 @@ final class AppState {
         dueDateNotificationService: any DueDateNotificationServicing = DueDateNotificationService(),
         updateChecker: any UpdateChecking = defaultUpdateChecker(),
         widgetSnapshotPublisher: any TaskWidgetSnapshotPublishing = TaskWidgetSnapshotPublisher(),
+        taskCacheStore: any TaskCacheStoring = NoOpTaskCacheStore(),
+        taskCacheSaveDelay: Duration = .seconds(1),
+        currentDate: @escaping @Sendable () -> Date = { Date() },
         menuBarCountRefreshInterval: Duration = .seconds(5 * 60),
         currentAppVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0",
         currentBuildCommit: String? = Bundle.main.infoDictionary?["GITCommitHash"] as? String
@@ -615,6 +680,9 @@ final class AppState {
         self.dueDateNotificationService = dueDateNotificationService
         self.updateChecker = updateChecker
         self.widgetSnapshotPublisher = widgetSnapshotPublisher
+        self.taskCacheStore = taskCacheStore
+        self.taskCacheSaveDelay = taskCacheSaveDelay
+        self.currentDate = currentDate
         self.menuBarCountRefreshInterval = menuBarCountRefreshInterval
         self.currentAppVersion = currentAppVersion
         let trimmedBuildCommit = currentBuildCommit?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -650,6 +718,14 @@ final class AppState {
         ) as? Bool ?? true
         self.isSignedIn = authService.isSignedIn
         self.googleAccountProfile = authService.accountProfile
+        if isSignedIn {
+            restoreSavedTasks()
+        } else {
+            // The widget can sign the app out by deleting the shared
+            // credentials after Google rejects them; the signed-out
+            // account's saved tasks must not stay on disk.
+            taskCacheStore.clear()
+        }
     }
 
     private var signInTask: Task<Void, Never>?
@@ -777,6 +853,15 @@ final class AppState {
         taskCacheByListID = [:]
         partiallyCachedListIDs = []
         taskStateGeneration += 1
+        savedTasksDate = nil
+        savedOnlyListIDs = []
+        hasReachedGoogleSinceRestore = false
+        isOfflineWithSavedTasks = false
+        taskSavedAtByListID = [:]
+        // A pending save would write the signed-out account's tasks back.
+        taskCacheSaveTask?.cancel()
+        taskCacheSaveTask = nil
+        taskCacheStore.clear()
         // Unconditional: sign-out, disconnect, and demo exit all funnel
         // through this method, and `isDemoMode` is always false by the time
         // this body runs (`exitDemoMode()` clears it before calling this),
@@ -795,7 +880,7 @@ final class AppState {
     func bootstrapSignedInState() async {
         // Not gated on `selectedListId`: a pane restored from defaults already
         // has one before its account's lists have ever been fetched.
-        guard isSignedIn, taskLists.isEmpty, !isLoading else { return }
+        guard isSignedIn, taskLists.isEmpty || savedTasksDate != nil, !isLoading else { return }
         await loadTaskLists()
     }
 
@@ -813,8 +898,14 @@ final class AppState {
             // so stale lists cannot repopulate signed-out state.
             guard isSignedIn else { return }
             taskLists = lists
+            // The lists are fresh; each restored list's tasks stay read-only
+            // (`savedOnlyListIDs`) until they are fetched too.
+            savedTasksDate = nil
+            savedOnlyListIDs.formIntersection(lists.map(\.id))
+            noteGoogleAnswered()
             reconcilePaneSelections()
             publishCatalogToWidget()
+            scheduleTaskCacheSave()
             await refreshTasks()
             // Spawned, not awaited: the visible load returns as fast as before
             // while the other lists fill in for the menu-bar count.
@@ -895,12 +986,13 @@ final class AppState {
     /// `taskLists`, and selects it in `pane` (the primary when nil). Blank
     /// titles are ignored. Failures surface through `errorMessage`; nothing is
     /// added optimistically, so there is no rollback. Returns the created
-    /// list, or nil when nothing was created.
+    /// list, or nil when nothing was created. Ignored while read-only
+    /// (`canCreateTaskList`), like the task mutations.
     @discardableResult
     func createTaskList(title: String, in pane: TaskListPane? = nil) async -> TaskList? {
         let pane = pane ?? primaryPane
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedTitle.isEmpty, isSignedIn else { return nil }
+        guard !trimmedTitle.isEmpty, isSignedIn, canCreateTaskList else { return nil }
         do {
             let list = try await api.createTaskList(title: trimmedTitle)
             // Sign-out (or leaving the demo) during the request cleared the
@@ -909,6 +1001,7 @@ final class AppState {
             taskLists.removeAll { $0.id == list.id }
             taskLists.append(list)
             publishCatalogToWidget()
+            scheduleTaskCacheSave()
             // A secondary pane that had no list yet (the account had none)
             // now has one to show.
             ensureSecondaryPaneSelection()
@@ -919,6 +1012,156 @@ final class AppState {
             handleError(error)
             return nil
         }
+    }
+
+    // MARK: - Renaming and deleting lists
+
+    /// The account's default list, which Google refuses to delete. The Tasks
+    /// API marks no list as the default; it always lists it first.
+    var defaultTaskListID: String? {
+        isSignedIn ? taskLists.first?.id : nil
+    }
+
+    /// Whether `listID` can be renamed or deleted: not while it is read-only,
+    /// still the saved copy (`savedOnlyListIDs`), the same per-list gate as
+    /// `canEditTasks(in:)`.
+    func canManageTaskList(_ listID: String) -> Bool {
+        !savedOnlyListIDs.contains(listID)
+    }
+
+    /// Whether `listID` can be deleted from the app right now: a known list
+    /// other than the default one, not read-only (`canManageTaskList`), with
+    /// no delete of it already in flight.
+    func canDeleteTaskList(_ listID: String) -> Bool {
+        isSignedIn
+            && canManageTaskList(listID)
+            && listID != defaultTaskListID
+            && taskLists.contains { $0.id == listID }
+            && !taskListIDsBeingDeleted.contains(listID)
+    }
+
+    /// Renames `listID` to the trimmed `title` once Google confirms; the
+    /// picker, the other pane and the widget catalog follow from
+    /// `taskLists`, and the saved offline copy is saved again. Blank and
+    /// unchanged titles are ignored, and so is a read-only list
+    /// (`canManageTaskList`). Failures surface through `errorMessage` and
+    /// leave the old title. Returns whether the list was renamed.
+    @discardableResult
+    func renameTaskList(_ listID: String, to title: String) async -> Bool {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isSignedIn,
+              canManageTaskList(listID),
+              !trimmedTitle.isEmpty,
+              !taskListIDsBeingDeleted.contains(listID),
+              let current = taskLists.first(where: { $0.id == listID }),
+              current.title != trimmedTitle
+        else { return false }
+        do {
+            let renamed = try await api.renameTaskList(listId: listID, title: trimmedTitle)
+            // Sign-out during the request cleared the lists; a delete that
+            // finished meanwhile removed this one.
+            guard isSignedIn, let index = taskLists.firstIndex(where: { $0.id == listID }) else { return false }
+            taskLists[index].title = renamed.title
+            publishCatalogToWidget()
+            // Or the next offline launch shows the old name.
+            scheduleTaskCacheSave()
+            return true
+        } catch {
+            guard isSignedIn else { return false }
+            handleError(error)
+            return false
+        }
+    }
+
+    /// Fetches what deleting `listID` would remove, completed and hidden
+    /// tasks included, just before the app asks for confirmation. Nil, with
+    /// the error shown, when the fetch fails, and nil for a list that cannot
+    /// be deleted. Changes no state.
+    func deletionSummary(forList listID: String) async -> TaskListDeletionSummary? {
+        guard canDeleteTaskList(listID) else { return nil }
+        do {
+            let tasks = try await api.listTasks(listId: listID, showCompleted: true, showHidden: true)
+            guard isSignedIn, let list = taskLists.first(where: { $0.id == listID }) else { return nil }
+            return TaskListDeletionSummary(
+                listID: listID,
+                listTitle: list.title,
+                taskCount: tasks.count,
+                completedTaskCount: tasks.filter(\.isCompleted).count
+            )
+        } catch {
+            guard isSignedIn else { return nil }
+            handleError(error)
+            return nil
+        }
+    }
+
+    /// Lists with a delete request in flight, so a second confirmation (a
+    /// double click, or the other pane) does not send another.
+    private var taskListIDsBeingDeleted: Set<String> = []
+
+    /// Deletes `listID` once Google confirms, never optimistically: then the
+    /// list, its cached tasks and its reminders go, every pane showing it
+    /// moves to the next list (the previous one for the last), and the
+    /// widget catalog is republished. A hidden secondary pane holding it is
+    /// cleared, so turning side by side on picks a list that exists, and the
+    /// saved offline copy is saved again without it. On an error nothing
+    /// changes and the error shows in the strip. The default
+    /// list is refused without asking Google. Returns whether the list was
+    /// deleted.
+    @discardableResult
+    func deleteTaskList(_ listID: String) async -> Bool {
+        guard canDeleteTaskList(listID) else { return false }
+        taskListIDsBeingDeleted.insert(listID)
+        defer { taskListIDsBeingDeleted.remove(listID) }
+        do {
+            try await api.deleteTaskList(listId: listID)
+        } catch {
+            guard isSignedIn else { return false }
+            handleError(error)
+            return false
+        }
+        guard isSignedIn, let index = taskLists.firstIndex(where: { $0.id == listID }) else { return false }
+
+        // In-flight loads and sweeps of the deleted list now discard their
+        // results instead of writing it back into a pane or the cache.
+        taskStateGeneration += 1
+        taskLists.remove(at: index)
+        taskCacheByListID[listID] = nil
+        partiallyCachedListIDs.remove(listID)
+        taskSavedAtByListID[listID] = nil
+        savedOnlyListIDs.remove(listID)
+        let nextListID = taskLists.isEmpty ? nil : taskLists[min(index, taskLists.count - 1)].id
+
+        var listsToLoad: [(listID: String, pane: TaskListPane)] = []
+        for pane in [primaryPane, secondaryPane] where pane.selectedListId == listID {
+            pane.taskLoadRequestID += 1
+            pane.isLoading = false
+            let isVisible = visiblePanes.contains { $0 === pane }
+            setSelectedList(isVisible ? nextListID : nil, in: pane)
+            if isVisible, let nextListID {
+                showCachedTasks(of: nextListID, in: pane)
+                if !listsToLoad.contains(where: { $0.listID == nextListID }) {
+                    listsToLoad.append((nextListID, pane))
+                }
+            } else {
+                pane.tasks = []
+            }
+        }
+        isLoading = primaryPane.isLoading || secondaryPane.isLoading
+        publishCatalogToWidget()
+        // Or the next offline launch brings the deleted list back.
+        scheduleTaskCacheSave()
+
+        let dueDateNotificationService = dueDateNotificationService
+        await enqueueNotificationWork {
+            await dueDateNotificationService.removeNotifications(forListID: listID)
+        }.value
+
+        // One load per list; it fills every visible pane now showing it.
+        for (_, pane) in listsToLoad {
+            await refreshTasks(in: pane)
+        }
+        return true
     }
 
     // MARK: - Menu-bar counter refresh
@@ -1027,7 +1270,7 @@ final class AppState {
     func refreshForMenuPresentation() async {
         guard isSignedIn, !isLoading else { return }
 
-        if taskLists.isEmpty || selectedListId == nil {
+        if taskLists.isEmpty || selectedListId == nil || savedTasksDate != nil {
             await loadTaskLists()
         } else {
             ensureSecondaryPaneSelection()
@@ -1135,6 +1378,7 @@ final class AppState {
     @discardableResult
     func addTask(title: String, in pane: TaskListPane? = nil) async -> TaskItem? {
         let pane = pane ?? primaryPane
+        guard canEditTasks(in: pane) else { return nil }
         guard let listId = pane.selectedListId else { return nil }
         do {
             let task = try await api.createTask(listId: listId, title: title)
@@ -1163,6 +1407,7 @@ final class AppState {
     @discardableResult
     func addSubtask(title: String, parentId: String, in pane: TaskListPane? = nil) async -> TaskItem? {
         let pane = pane ?? primaryPane
+        guard canEditTasks(in: pane) else { return nil }
         guard let listId = pane.selectedListId else { return nil }
         do {
             let task = try await api.createTask(listId: listId, title: title, parentId: parentId)
@@ -1185,6 +1430,7 @@ final class AppState {
 
     func toggleTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
         let pane = pane ?? primaryPane
+        guard canEditTasks(in: pane) else { return }
         guard let listId = pane.selectedListId else { return }
         // Toggle from the live value so a rapid second click on a stale row
         // snapshot reverses the first toggle instead of repeating it.
@@ -1260,6 +1506,7 @@ final class AppState {
 
     func updateTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
         let pane = pane ?? primaryPane
+        guard canEditTasks(in: pane) else { return }
         guard let listId = pane.selectedListId else { return }
         do {
             let result = try await api.updateTask(listId: listId, taskId: task.id, task: task)
@@ -1278,6 +1525,7 @@ final class AppState {
 
     func deleteTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
         let pane = pane ?? primaryPane
+        guard canEditTasks(in: pane) else { return }
         guard let listId = pane.selectedListId else { return }
         do {
             try await api.deleteTask(listId: listId, taskId: task.id)
@@ -1317,7 +1565,10 @@ final class AppState {
         await flushPendingMoves()
         let pane = pane ?? primaryPane
         let tasks = pane.tasks
-        guard canReorderTasks(in: pane),
+        // `canReorderTasks(in:)` checks this too; stated here like every
+        // other mutation so read-only mode never depends on the sort.
+        guard canEditTasks(in: pane),
+              canReorderTasks(in: pane),
               let listId = pane.selectedListId,
               let reordered = tasksReorderedAfterMove(
                 tasks,
@@ -1500,6 +1751,7 @@ final class AppState {
     /// never moved on their own, since that would leave their parent behind.
     func moveTask(_ task: TaskItem, toList destinationListID: String, from pane: TaskListPane? = nil) async {
         let pane = pane ?? primaryPane
+        guard canEditTasks(in: pane) else { return }
         let tasks = pane.tasks
         guard let sourceListID = pane.selectedListId,
               destinationListID != sourceListID,
@@ -1621,7 +1873,20 @@ final class AppState {
                 signOut()
                 errorMessage = GoogleAuthError.missingTasksPermission.localizedDescription
             case .networkError(let underlying):
-                errorMessage = "Network error: \(underlying.localizedDescription)"
+                // Saved tasks are on screen while the lists are the saved
+                // copy, or the lists were fetched but this list's tasks not.
+                let showsSavedTasks = savedTasksDate != nil || !canEditTasks(in: primaryPane)
+                // The time of the list on screen: a list not fetched
+                // since an earlier launch is older than the rest.
+                let shownListSavedAt = primaryPane.selectedListId.flatMap { taskSavedAtByListID[$0] }
+                if showsSavedTasks, let savedAt = shownListSavedAt ?? savedTasksDate {
+                    isOfflineWithSavedTasks = true
+                    let message = Self.offlineMessage(savedAt: savedAt, now: currentDate())
+                    errorMessage = message
+                    shownOfflineMessage = message
+                } else {
+                    errorMessage = "Network error: \(underlying.localizedDescription)"
+                }
             case .serverError(let code, let message):
                 errorMessage = "Server error \(code): \(message ?? "Unknown")"
             case .decodingError:
@@ -1711,6 +1976,7 @@ final class AppState {
         }
         taskCacheByListID[listId] = updatedTasks
         publishListToWidget(listId, tasks: updatedTasks)
+        scheduleTaskCacheSave()
     }
 
     /// Restores the pre-toggle completion status for one task, but only while
@@ -1778,13 +2044,110 @@ final class AppState {
     /// `publishListToWidget(_:tasks:requestStartedAt:)`.
     private func cacheFetchedTasks(_ fetchedTasks: [TaskItem], for listId: String, requestStartedAt: Date) {
         taskCacheByListID[listId] = fetchedTasks
+        taskSavedAtByListID[listId] = currentDate()
         partiallyCachedListIDs.remove(listId)
+        // Fresh from Google: no longer only the saved copy.
+        savedOnlyListIDs.remove(listId)
+        noteGoogleAnswered()
         publishListToWidget(listId, tasks: fetchedTasks, requestStartedAt: requestStartedAt)
+        scheduleTaskCacheSave()
+    }
+
+    /// A fetch from Google succeeded, by any path (the lists, the Refresh
+    /// button, a list switch, the widget-change refresh, the menu-bar count
+    /// sweep): the app is back online, so the offline hint and the
+    /// "Offline. Showing tasks saved at …" message go.
+    private func noteGoogleAnswered() {
+        isOfflineWithSavedTasks = false
+        hasReachedGoogleSinceRestore = true
+        // Only the offline message: an unrelated error stays until dismissed.
+        if let shownOfflineMessage, errorMessage == shownOfflineMessage {
+            errorMessage = nil
+        }
+        shownOfflineMessage = nil
     }
 
     private func applyLoadedTasks(_ loadedTasks: [TaskItem], for token: TaskLoadToken) {
         guard isCurrentTaskLoad(token) else { return }
         token.pane.tasks = loadedTasks
+    }
+
+    // MARK: - Saved task cache
+
+    /// Shows the saved lists and tasks at launch, before any network call.
+    /// Skips a snapshot saved for a different account; restores nothing when
+    /// the store is empty. Leaves `savedTasksDate` set so the launch bootstrap
+    /// and the next popover presentation still load from Google. Called by
+    /// `init`, and by `--testing-window --offline` after it marks its session
+    /// signed in.
+    func restoreSavedTasks() {
+        guard !isDemoMode, let snapshot = taskCacheStore.load() else { return }
+        if let savedEmail = snapshot.accountEmail,
+           let currentEmail = googleAccountProfile?.email,
+           savedEmail.caseInsensitiveCompare(currentEmail) != .orderedSame {
+            taskCacheStore.clear()
+            return
+        }
+        let knownListIDs = Set(snapshot.taskLists.map(\.id))
+        taskLists = snapshot.taskLists
+        taskCacheByListID = snapshot.tasksByListID.filter { knownListIDs.contains($0.key) }
+        taskSavedAtByListID = Dictionary(uniqueKeysWithValues: taskCacheByListID.keys.map { ($0, snapshot.savedAt(forList: $0)) })
+        savedTasksDate = snapshot.savedAt
+        savedOnlyListIDs = knownListIDs
+        hasReachedGoogleSinceRestore = false
+        reconcilePaneSelections()
+        for pane in visiblePanes {
+            if let listId = pane.selectedListId {
+                showCachedTasks(of: listId, in: pane)
+            }
+        }
+        hasCompletedInitialTaskLoad = true
+    }
+
+    /// Saves the current lists and fully fetched tasks after a short
+    /// debounce, so a burst of commits writes once. The write itself runs on
+    /// the main actor, after re-checking the session, so it can never land
+    /// after a sign-out's `clear()`.
+    private func scheduleTaskCacheSave() {
+        guard isSignedIn, !isDemoMode else { return }
+        taskCacheSaveTask?.cancel()
+        let delay = taskCacheSaveDelay
+        taskCacheSaveTask = Task { [weak self] in
+            if delay > .zero {
+                try? await Task.sleep(for: delay)
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.saveTaskCacheNow()
+        }
+    }
+
+    private func saveTaskCacheNow() {
+        taskCacheSaveTask = nil
+        guard isSignedIn, !isDemoMode, !taskLists.isEmpty else { return }
+        let knownListIDs = Set(taskLists.map(\.id))
+        let fullyFetched = taskCacheByListID.filter { listID, _ in
+            knownListIDs.contains(listID) && !partiallyCachedListIDs.contains(listID)
+        }
+        let now = currentDate()
+        taskCacheStore.save(TaskCacheSnapshot(
+            accountEmail: googleAccountProfile?.email,
+            savedAt: now,
+            taskLists: taskLists,
+            tasksByListID: fullyFetched,
+            // A restored list that wasn't fetched again keeps its own time
+            // rather than taking this save's.
+            savedAtByListID: Dictionary(uniqueKeysWithValues: fullyFetched.keys.map { ($0, taskSavedAtByListID[$0] ?? now) })
+        ))
+    }
+
+    /// The error strip text for a failed request while saved tasks are shown.
+    static func offlineMessage(savedAt: Date, now: Date, calendar: Calendar = .current) -> String {
+        let time = savedAt.formatted(date: .omitted, time: .shortened)
+        if calendar.isDate(savedAt, inSameDayAs: now) {
+            return "Offline. Showing tasks saved at \(time)."
+        }
+        let day = savedAt.formatted(date: .abbreviated, time: .omitted)
+        return "Offline. Showing tasks saved \(day), \(time)."
     }
 
     // MARK: - Widget snapshot publishing

@@ -33,7 +33,7 @@ struct GoogleTokenRefresher: Sendable {
     private let clientId: String
 
     init(
-        session: URLSession = .shared,
+        session: URLSession = .googleAPI,
         tokenURL: String = SharedConstants.googleTokenURL,
         clientId: String = SharedConstants.googleClientId
     ) {

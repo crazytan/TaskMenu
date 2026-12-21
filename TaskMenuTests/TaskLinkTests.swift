@@ -26,6 +26,11 @@ final class TaskLinkTests: XCTestCase {
         return AppState(userDefaults: userDefaults)
     }
 
+    /// Names Claude as the app for `claude:` links only.
+    fileprivate static let claudeResolver = TaskAppLinkResolver { url in
+        url.scheme?.lowercased() == "claude" ? "Claude" : nil
+    }
+
     // MARK: - Detection
 
     func testDetectsHTTPAndHTTPSLinksWithTheirRanges() throws {
@@ -139,6 +144,7 @@ final class TaskLinkTests: XCTestCase {
         harness.outline.mouseDown(with: harness.event(.leftMouseDown, at: point))
 
         XCTAssertEqual(harness.openedURLs, [URL(string: "https://example.com/a")], "opens on mouse-up, once")
+        XCTAssertTrue(harness.confirmations.isEmpty, "a web link opens without asking")
         XCTAssertTrue(harness.openedTaskIDs.isEmpty)
         XCTAssertTrue(harness.handedToOutline.isEmpty, "a link click is not passed to the outline view")
         XCTAssertEqual(harness.outline.selectedRow, -1)
@@ -255,8 +261,8 @@ final class TaskLinkTests: XCTestCase {
         state.tasks = [task]
         let controller = TaskDetailAppKitViewController(appState: state, task: task, onDismiss: {})
         _ = controller.view
-        var openedURLs: [URL] = []
-        controller.onOpenLink = { openedURLs.append($0) }
+        let links = LinkOpenRecorder(confirmAnswer: false)
+        controller.linkOpener = links.opener(appResolver: Self.claudeResolver)
 
         let notes = try XCTUnwrap(findNotesTextView(in: controller.view))
         let storage = try XCTUnwrap(notes.textStorage)
@@ -267,7 +273,8 @@ final class TaskLinkTests: XCTestCase {
 
         let handled = controller.textView(notes, clickedOnLink: URL(string: "https://example.com/spec") as Any, at: linkStart)
         XCTAssertTrue(handled)
-        XCTAssertEqual(openedURLs, [URL(string: "https://example.com/spec")])
+        XCTAssertEqual(links.openedURLs, [URL(string: "https://example.com/spec")])
+        XCTAssertTrue(links.confirmations.isEmpty, "a web link opens without asking")
     }
 
     @MainActor
@@ -289,6 +296,165 @@ final class TaskLinkTests: XCTestCase {
         XCTAssertNil(notes.typingAttributes[.link], "typing after a link must not extend it")
     }
 
+    // MARK: - App links ask first (#36 review)
+
+    private let claudeURL = URL(string: "claude://resume/1")!
+
+    /// Clicks the title link of a one-row list whose title holds `claude://resume/1`.
+    @MainActor
+    private func clickAppLinkInTitle(confirm: Bool) throws -> LinkRowHarness {
+        let harness = try LinkRowHarness(test: self, title: "Resume claude://resume/1", confirmAnswer: confirm)
+        let point = try harness.linkPoint()
+        harness.script(.leftMouseUp, at: point)
+        harness.outline.mouseDown(with: harness.event(.leftMouseDown, at: point))
+        XCTAssertTrue(harness.openedTaskIDs.isEmpty, "a link click never opens the task")
+        XCTAssertTrue(harness.handedToOutline.isEmpty)
+        return harness
+    }
+
+    @MainActor
+    func testAppLinkInTitleAsksFirstAndOpensAfterConfirming() throws {
+        let harness = try clickAppLinkInTitle(confirm: true)
+        XCTAssertEqual(harness.confirmations, [TaskAppLinkConfirmation(appName: "Claude", url: claudeURL)])
+        XCTAssertEqual(harness.openedURLs, [claudeURL])
+    }
+
+    @MainActor
+    func testCancellingAnAppLinkInTitleOpensNothing() throws {
+        let harness = try clickAppLinkInTitle(confirm: false)
+        XCTAssertEqual(harness.confirmations.count, 1)
+        XCTAssertTrue(harness.openedURLs.isEmpty)
+    }
+
+    @MainActor
+    func testRowVoiceOverActionForAnAppLinkAsksFirst() throws {
+        let harness = try LinkRowHarness(test: self, title: "Resume claude://resume/1", confirmAnswer: false)
+        let cell = try XCTUnwrap(harness.outline.view(atColumn: 0, row: 0, makeIfNecessary: false))
+        let action = try XCTUnwrap(cell.accessibilityCustomActions()?.first)
+        XCTAssertEqual(action.name, "Open claude://resume/1")
+
+        _ = action.handler?()
+        XCTAssertEqual(harness.confirmations, [TaskAppLinkConfirmation(appName: "Claude", url: claudeURL)])
+        XCTAssertTrue(harness.openedURLs.isEmpty, "Cancel opens nothing")
+
+        harness.links.confirmAnswer = true
+        _ = action.handler?()
+        XCTAssertEqual(harness.openedURLs, [claudeURL])
+    }
+
+    @MainActor
+    func testRowVoiceOverActionForAWebLinkOpensWithoutAsking() throws {
+        let harness = try LinkRowHarness(test: self, confirmAnswer: false)
+        let cell = try XCTUnwrap(harness.outline.view(atColumn: 0, row: 0, makeIfNecessary: false))
+        let action = try XCTUnwrap(cell.accessibilityCustomActions()?.first)
+
+        _ = action.handler?()
+        XCTAssertTrue(harness.confirmations.isEmpty)
+        XCTAssertEqual(harness.openedURLs, [URL(string: "https://example.com/a")])
+    }
+
+    /// The editor's notes with an app link, a web link and an email address.
+    @MainActor
+    /// Keep the returned controller alive: it is the notes view's (weak)
+    /// delegate, and without it `NSTextView` would open links itself.
+    private func notesWithAppLink(confirm: Bool) throws -> (TaskDetailAppKitViewController, NSTextView, LinkOpenRecorder) {
+        let task = makeTask(id: "1", title: "Task", notes: "Resume claude://resume/1, see https://example.com or a@example.com")
+        let state = makeIsolatedAppState()
+        state.tasks = [task]
+        let controller = TaskDetailAppKitViewController(appState: state, task: task, onDismiss: {})
+        let links = LinkOpenRecorder(confirmAnswer: confirm)
+        controller.linkOpener = links.opener(appResolver: Self.claudeResolver)
+        _ = controller.view
+        return (controller, try XCTUnwrap(findNotesTextView(in: controller.view)), links)
+    }
+
+    /// `clicked(onLink:at:)` is the path both a mouse click and VoiceOver's
+    /// press on a link take in `NSTextView`; it ends in the editor's delegate.
+    @MainActor
+    func testAppLinkInNotesAsksFirstAndOpensAfterConfirming() throws {
+        let (controller, notes, links) = try notesWithAppLink(confirm: true)
+        let start = (notes.string as NSString).range(of: "claude://").location
+        XCTAssertEqual(notes.textStorage?.attribute(.link, at: start, effectiveRange: nil) as? URL, claudeURL)
+
+        notes.clicked(onLink: claudeURL, at: start)
+        XCTAssertEqual(links.confirmations, [TaskAppLinkConfirmation(appName: "Claude", url: claudeURL)])
+        XCTAssertEqual(links.openedURLs, [claudeURL])
+        withExtendedLifetime(controller) {}
+    }
+
+    @MainActor
+    func testCancellingAnAppLinkInNotesOpensNothing() throws {
+        let (controller, notes, links) = try notesWithAppLink(confirm: false)
+        let start = (notes.string as NSString).range(of: "claude://").location
+
+        notes.clicked(onLink: claudeURL, at: start)
+        XCTAssertEqual(links.confirmations.count, 1)
+        XCTAssertTrue(links.openedURLs.isEmpty, "Cancel opens nothing, and NSTextView does not open it either")
+        withExtendedLifetime(controller) {}
+    }
+
+    @MainActor
+    func testWebAndMailLinksInNotesOpenWithoutAsking() throws {
+        let (controller, notes, links) = try notesWithAppLink(confirm: false)
+        let web = URL(string: "https://example.com")!
+        let mail = URL(string: "mailto:a@example.com")!
+
+        notes.clicked(onLink: web, at: (notes.string as NSString).range(of: "https://").location)
+        notes.clicked(onLink: mail, at: (notes.string as NSString).range(of: "a@example").location)
+        XCTAssertTrue(links.confirmations.isEmpty)
+        XCTAssertEqual(links.openedURLs, [web, mail])
+        withExtendedLifetime(controller) {}
+    }
+
+    @MainActor
+    func testOnlyWebAndMailLinksSkipTheConfirmation() {
+        for text in ["https://example.com", "HTTP://example.com", "mailto:a@example.com"] {
+            XCTAssertFalse(TaskLinkOpener.isAppLink(URL(string: text)!), text)
+        }
+        for text in ["claude://resume/1", "slack://channel?id=C1", "zoommtg://zoom.us/join", "foo:bar"] {
+            XCTAssertTrue(TaskLinkOpener.isAppLink(URL(string: text)!), text)
+        }
+    }
+
+    @MainActor
+    func testAnAppLinkWithNoNamedAppStillAsksAndNamesItsScheme() {
+        let links = LinkOpenRecorder(confirmAnswer: false)
+        let opener = links.opener(appResolver: TaskAppLinkResolver { _ in nil })
+        XCTAssertFalse(opener.open(URL(string: "slack://channel?id=C1")!))
+        XCTAssertEqual(links.confirmations.map(\.appName), ["slack"])
+        XCTAssertTrue(links.openedURLs.isEmpty)
+    }
+
+    @MainActor
+    func testTheConfirmationNamesTheAppShowsTheFullURLAndDefaultsToCancel() {
+        let url = URL(string: "claude://claude.ai/code/session_01AbC?prompt=Run%20the%20tests&x=1")!
+        let alert = TaskAppLinkConfirmation.makeAlert(for: TaskAppLinkConfirmation(appName: "Claude", url: url))
+
+        XCTAssertEqual(alert.messageText, "Open this link in Claude?")
+        XCTAssertEqual(alert.informativeText, url.absoluteString)
+        XCTAssertEqual(alert.buttons.map(\.title), ["Cancel", "Open in Claude"])
+        XCTAssertEqual(alert.buttons.first?.keyEquivalent, "\r", "Return cancels")
+        XCTAssertEqual(alert.buttons.last?.keyEquivalent, "", "opening takes a click")
+    }
+
+    @MainActor
+    func testEscapeCancelsTheConfirmationAndOtherKeysPassThrough() throws {
+        func key(_ characters: String, _ keyCode: UInt16) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                isARepeat: false, keyCode: keyCode
+            ))
+        }
+        var cancelled = 0
+        XCTAssertNil(TaskAppLinkConfirmation.filterAlertKey(try key("\u{1b}", 53)) { cancelled += 1 })
+        XCTAssertEqual(cancelled, 1, "Escape presses Cancel")
+
+        let returnKey = try key("\r", 36)
+        XCTAssertTrue(TaskAppLinkConfirmation.filterAlertKey(returnKey) { cancelled += 1 } === returnKey)
+        XCTAssertEqual(cancelled, 1, "Return is left to the default button (Cancel)")
+    }
+
     // MARK: - Helpers
 
     /// A one-row task list ("Docs https://example.com/a") hosted in a window,
@@ -299,16 +465,22 @@ final class TaskLinkTests: XCTestCase {
         let content = TaskListContentView()
         let outline: NSOutlineView
         let label: TaskTitleLinkLabel?
-        var openedURLs: [URL] = []
+        /// Opened links and asked app-link confirmations, instead of opening.
+        let links: LinkOpenRecorder
+        var openedURLs: [URL] { links.openedURLs }
+        var confirmations: [TaskAppLinkConfirmation] { links.confirmations }
         var openedTaskIDs: [String] = []
         /// Presses `TaskListOutlineView` handed to `NSOutlineView`.
         var handedToOutline: [NSEvent] = []
         private var scriptedEvents: [NSEvent] = []
         var remainingScriptedEvents: Int { scriptedEvents.count }
 
-        init(test: TaskLinkTests) throws {
+        /// `title` is the only task's title; `claude:` links resolve to
+        /// "Claude" so the test does not depend on installed apps.
+        init(test: TaskLinkTests, title: String = "Docs https://example.com/a", confirmAnswer: Bool = true) throws {
+            links = LinkOpenRecorder(confirmAnswer: confirmAnswer)
             let state = test.makeIsolatedAppState()
-            state.tasks = [test.makeTask(id: "1", title: "Docs https://example.com/a")]
+            state.tasks = [test.makeTask(id: "1", title: title)]
             window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 360, height: 400),
                 styleMask: [.titled],
@@ -322,6 +494,8 @@ final class TaskLinkTests: XCTestCase {
             // The content view lays itself out with constraints, so a plain
             // frame would collapse to zero at the first layout pass.
             TaskMenuAppKit.pin(content, to: container)
+            // Set before rendering: the rows find app links with its resolver.
+            content.linkOpener = links.opener(appResolver: TaskLinkTests.claudeResolver)
             content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
             outline = try XCTUnwrap(test.findView(ofType: NSOutlineView.self, in: content))
             // Settle layout and draw once so the row's cell sits at its final
@@ -336,7 +510,6 @@ final class TaskLinkTests: XCTestCase {
             cell.layoutSubtreeIfNeeded()
             label = test.findView(ofType: TaskTitleLinkLabel.self, in: cell)
 
-            content.onOpenLink = { [unowned self] in openedURLs.append($0) }
             content.onOpenTask = { [unowned self] in openedTaskIDs.append($0.id) }
             // Script the tracking loop's events and record hand-offs instead of
             // using the real event queue and NSOutlineView's own tracking:
@@ -408,5 +581,29 @@ final class TaskLinkTests: XCTestCase {
             }
         }
         return nil
+    }
+}
+
+/// Stands in for the alert and `NSWorkspace` in link tests: records each
+/// app-link confirmation (answered with `confirmAnswer`) and each opened URL.
+@MainActor
+final class LinkOpenRecorder {
+    var confirmAnswer: Bool
+    private(set) var confirmations: [TaskAppLinkConfirmation] = []
+    private(set) var openedURLs: [URL] = []
+
+    init(confirmAnswer: Bool) {
+        self.confirmAnswer = confirmAnswer
+    }
+
+    func opener(appResolver: TaskAppLinkResolver) -> TaskLinkOpener {
+        TaskLinkOpener(
+            appResolver: appResolver,
+            confirmAppLink: { [unowned self] confirmation in
+                confirmations.append(confirmation)
+                return confirmAnswer
+            },
+            openURL: { [unowned self] url in openedURLs.append(url) }
+        )
     }
 }

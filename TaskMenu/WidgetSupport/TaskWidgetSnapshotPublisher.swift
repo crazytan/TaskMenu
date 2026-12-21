@@ -16,9 +16,10 @@ protocol TaskWidgetSnapshotPublishing: Sendable {
     /// Full list-catalog convergence point: successful sign-in/bootstrap
     /// once lists are known, and every `loadTaskLists()` that replaces the
     /// authoritative list set (including the refetch a missing-list 404
-    /// recovery triggers). Removes lists no longer present, adds newly-seen
-    /// ones with an empty task placeholder until their own `publishList`
-    /// call lands, and updates `authentication`/`defaultListID`.
+    /// recovery triggers), a rename and a delete. Removes lists no longer
+    /// present, retitles renamed ones, adds newly-seen ones with an empty
+    /// task placeholder until their own `publishList` call lands, and
+    /// updates `authentication`/`defaultListID`.
     func publishCatalog(authentication: TaskWidgetAuthenticationState, lists: [TaskList], defaultListID: String?)
 
     /// One list's authoritative open-task content: every accepted
@@ -112,6 +113,9 @@ struct TaskWidgetSnapshotPublisher: TaskWidgetSnapshotPublishing {
         let currentIDs = Set(lists.map(\.id))
         do {
             try store.pruneLists(keeping: currentIDs)
+            try store.retitleLists(
+                Dictionary(lists.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+            )
             for list in lists where !existingIDs.contains(list.id) {
                 // Placeholder entry so a brand-new list appears in the
                 // catalog immediately; a subsequent `publishList` fills in

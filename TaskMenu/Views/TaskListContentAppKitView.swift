@@ -14,6 +14,18 @@ private enum TaskListRowLayout {
 @MainActor
 final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
     var onOpenTask: ((TaskItem) -> Void)?
+
+    /// Saved tasks shown offline: rows don't open the editor, completion
+    /// circles are disabled, and there's no context menu or dragging.
+    private(set) var isReadOnly = false
+    /// For tests: whether clicking a row opens its editor.
+    var canOpenTasks: Bool { !isReadOnly }
+    /// For tests: each visible row's completion circle, enabled or not.
+    var completionTogglesEnabled: [Bool] {
+        (0..<outlineView.numberOfRows).compactMap { row in
+            (outlineView.view(atColumn: 0, row: row, makeIfNecessary: true) as? TaskOutlineTaskCellView)?.isToggleEnabled
+        }
+    }
     var onToggleTask: ((TaskItem) -> Void)?
     var onDeleteTask: ((TaskItem) -> Void)?
     /// Right-click "Move to <list>": (task, destination list ID).
@@ -30,15 +42,18 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// (subtask title, parent task ID) committed from the inline subtask field.
     var onAddSubtask: ((String, String) -> Void)?
     var onCancelAddSubtask: (() -> Void)?
-    /// Opens a link clicked in a task title. Tests replace it to record URLs.
-    var onOpenLink: (URL) -> Void = { url in
-        NSWorkspace.shared.open(url)
-    }
+    /// Opens a link clicked in a task title (or chosen from a row's VoiceOver
+    /// actions), asking first for an app link, and finds the app links in
+    /// titles. Tests inject one that records instead of opening.
+    var linkOpener: TaskLinkOpener = .system
 
     private static let taskDragType = NSPasteboard.PasteboardType("dev.crazytan.TaskMenu.task-drag")
 
     private let scrollView = NSScrollView()
     private let outlineView = TaskListOutlineView()
+    /// The view that takes keyboard focus for the rows (arrow keys, Return),
+    /// or nil while the empty state replaces them.
+    var rowsFocusView: NSView? { scrollView.isHidden ? nil : outlineView }
     private let emptyStateContainer = NSView()
     private var nodes: [TaskOutlineNode] = []
     private var nodeByKey: [String: TaskOutlineNode] = [:]
@@ -121,6 +136,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         isRenderingRows = true
         defer { isRenderingRows = false }
         isSearching = pane.isSearching
+        isReadOnly = !appState.canEditTasks(in: pane)
         canReorder = appState.canReorderTasks(in: pane)
         rootsReversed = pane.isSortReversed
         moveCommandTasks = pane.tasks
@@ -139,7 +155,9 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             pane.searchText,
             pane.sortOrder.rawValue,
             String(pane.isSortReversed),
-            String(notesPreviewMaxLines)
+            String(notesPreviewMaxLines),
+            // Every row's circle changes with it, so reload rather than diff.
+            String(isReadOnly)
         ].joined(separator: "|")
         let animated = hasRenderedOnce
             && contextKey == lastRenderContextKey
@@ -381,7 +399,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             self.openTask(atRow: self.outlineView.selectedRow)
         }
         outlineView.onOpenLink = { [weak self] url in
-            self?.onOpenLink(url)
+            self?.linkOpener.open(url)
         }
         outlineView.onMoveCommand = { [weak self] command in
             self?.performMoveCommand(command) ?? false
@@ -426,6 +444,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             return
         }
         outlineView.deselectRow(row)
+        guard !isReadOnly else { return }
         onOpenTask?(task)
     }
 
@@ -440,6 +459,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         else {
             return nil
         }
+        guard !isReadOnly else { return nil }
         let task = entry.task
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -1060,7 +1080,9 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                 notesPreviewLines: TaskRowNotesPreviewLayout.lineCount(
                     for: entry.task,
                     maxLines: notesPreviewMaxLines
-                )
+                ),
+                canToggle: !isReadOnly,
+                appLinkResolver: linkOpener.appResolver
             )
             row.onToggle = { [weak self] in
                 self?.onToggleTask?(entry.task)
@@ -1070,7 +1092,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                 self.onToggleCollapsed?(entry.task.id)
             }
             row.onOpenLink = { [weak self] url in
-                self?.onOpenLink(url)
+                self?.linkOpener.open(url)
             }
             return row
         }
@@ -1384,18 +1406,26 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
     var onOpenLink: ((URL) -> Void)?
 
     private let entry: TaskListTaskEntry
+    private weak var checkButton: NSButton?
+    private let canToggle: Bool
+    var isToggleEnabled: Bool { checkButton?.isEnabled ?? false }
     private let isFlashing: Bool
     private let hasChildren: Bool
     private let isCollapsed: Bool
     private let notesPreviewLines: Int
+    private let appLinkResolver: TaskAppLinkResolver
 
     init(
         entry: TaskListTaskEntry,
         isFlashing: Bool,
         hasChildren: Bool,
         isCollapsed: Bool,
-        notesPreviewLines: Int = 0
+        notesPreviewLines: Int = 0,
+        canToggle: Bool = true,
+        appLinkResolver: TaskAppLinkResolver = .system
     ) {
+        self.canToggle = canToggle
+        self.appLinkResolver = appLinkResolver
         self.entry = entry
         self.isFlashing = isFlashing
         self.hasChildren = hasChildren
@@ -1459,6 +1489,8 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
             self?.onToggle?()
         }
         checkButton.contentTintColor = entry.task.isCompleted ? .controlAccentColor : .secondaryLabelColor
+        self.checkButton = checkButton
+        checkButton.isEnabled = canToggle
         checkButton.refusesFirstResponder = true
         checkButton.usesPointingHandCursor = true
         NSLayoutConstraint.activate([
@@ -1479,15 +1511,16 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
             entry.task.title,
             font: titleFont,
             color: titleColor,
-            isCompleted: entry.task.isCompleted
+            isCompleted: entry.task.isCompleted,
+            appResolver: appLinkResolver
         )
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         // Truncated titles stay recoverable on hover.
-        title.toolTip = entry.task.title
+        title.rowToolTip = entry.task.title
         stack.addArrangedSubview(title)
         // Links in the title open on click (see `TaskListOutlineView`); for
         // VoiceOver each one is also a custom action on the row.
-        let links = taskTextLinks(in: entry.task.title)
+        let links = taskTextLinks(in: entry.task.title, appResolver: appLinkResolver)
         if !links.isEmpty {
             setAccessibilityCustomActions(links.map { link in
                 NSAccessibilityCustomAction(name: "Open \(link.url.absoluteString)") { [weak self] in

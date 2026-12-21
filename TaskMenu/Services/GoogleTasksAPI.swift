@@ -15,7 +15,7 @@ actor GoogleTasksAPI: TasksAPIProtocol {
 
     init(
         tokenProvider: any AccessTokenProviding,
-        session: URLSession = .shared,
+        session: URLSession = .googleAPI,
         baseURL: String = SharedConstants.googleTasksBaseURL
     ) {
         self.tokenProvider = tokenProvider
@@ -48,6 +48,16 @@ actor GoogleTasksAPI: TasksAPIProtocol {
         let bodyData = try JSONSerialization.data(withJSONObject: ["title": title])
         let data = try await request(path: "/users/@me/lists", method: "POST", body: bodyData)
         return try decode(TaskList.self, from: data)
+    }
+
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        let bodyData = try JSONSerialization.data(withJSONObject: ["title": title])
+        let data = try await request(path: "/users/@me/lists/\(listId)", method: "PATCH", body: bodyData)
+        return try decode(TaskList.self, from: data)
+    }
+
+    func deleteTaskList(listId: String) async throws {
+        _ = try await request(path: "/users/@me/lists/\(listId)", method: "DELETE")
     }
 
     // MARK: - Tasks
@@ -213,4 +223,18 @@ private struct GoogleTasksErrorResponse: Decodable {
         let domain: String?
         let reason: String?
     }
+}
+
+extension URLSession {
+    /// The session for Google requests. URLSession's default waits a minute
+    /// for a stalled request, so on a network that drops packets (connected
+    /// Wi-Fi with no internet, a dead VPN) the refresh button spun for a
+    /// minute or more per request. 15 s is an idle limit between bytes, not
+    /// a cap on the whole request, so slow but working connections are fine.
+    static let googleAPI: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = 15
+        configuration.waitsForConnectivity = false
+        return URLSession(configuration: configuration)
+    }()
 }
