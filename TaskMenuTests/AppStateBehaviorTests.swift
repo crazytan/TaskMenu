@@ -1180,6 +1180,7 @@ final class AppStateBehaviorTests: XCTestCase {
 
         await state.moveTask(task("a"), by: .down)
         await state.moveTask(task("d"), by: .top)
+        await waitUntil { !MockURLProtocol.requestLog.isEmpty }
         XCTAssertEqual(MockURLProtocol.requestLog.count, 1)
         XCTAssertTrue(MockURLProtocol.requestLog[0].url?.absoluteString.contains("/tasks/a/move") == true)
 
@@ -1264,6 +1265,285 @@ final class AppStateBehaviorTests: XCTestCase {
         await state.flushPendingMoves()
 
         XCTAssertTrue(MockURLProtocol.requestLog.filter { $0.url?.absoluteString.contains("/move") == true }.isEmpty)
+    }
+
+    // MARK: - Move ordering (one request at a time)
+
+    /// A state on the four roots whose moves and fetches go to `api`. Bursts
+    /// are only sent when a test flushes them.
+    private func makeMoveOrderingState(api: HeldMovesTasksAPI) -> AppState {
+        let state = makeState(api: api)
+        state.taskLists = [TaskList(id: "list1", title: "Inbox", selfLink: nil, updated: nil)]
+        state.selectedListId = "list1"
+        state.tasks = fourRoots
+        state.moveCommandSyncDelay = .seconds(600)
+        return state
+    }
+
+    /// Lets everything already able to run on the main actor run, so a
+    /// request that wrongly does not wait has started by the time it returns.
+    private func letQueuedWorkRun() async {
+        for _ in 0..<50 { await Task.yield() }
+    }
+
+    private func press(_ command: TaskMoveCommand, _ id: String, in state: AppState) async {
+        await state.moveTask(state.tasks.first { $0.id == id }!, by: command)
+    }
+
+    func testSecondMoveBurstWaitsForTheFirstRequest() async {
+        let api = HeldMovesTasksAPI(tasks: fourRoots)
+        let state = makeMoveOrderingState(api: api)
+
+        await press(.down, "a", in: state)
+        let first = Task { await state.flushPendingMoves() }
+        await waitUntil { api.moves.count == 1 }
+
+        await press(.down, "a", in: state)
+        XCTAssertEqual(state.rootTasks.map(\.id), ["b", "c", "a", "d"], "moves on screen at once")
+        let second = Task { await state.flushPendingMoves() }
+        await letQueuedWorkRun()
+        XCTAssertEqual(api.moves, ["a after b"], "the second waits")
+
+        api.finishNextMove()
+        await waitUntil { api.moves.count == 2 }
+        api.finishAllMoves()
+        await first.value
+        await second.value
+
+        XCTAssertEqual(api.moves, ["a after b", "a after c"])
+        XCTAssertEqual(api.mostMovesInFlight, 1)
+        XCTAssertEqual(api.order, ["b", "c", "a", "d"])
+        XCTAssertEqual(state.rootTasks.map(\.id), api.order)
+        XCTAssertNil(state.errorMessage)
+    }
+
+    /// Bursts on one task that pile up behind a slow request become one.
+    func testMoveBurstsWaitingForTheSameTaskAreSentAsOne() async {
+        let api = HeldMovesTasksAPI(tasks: fourRoots)
+        let state = makeMoveOrderingState(api: api)
+
+        var flushes: [Task<Void, Never>] = []
+        for _ in 0..<3 {
+            await press(.down, "a", in: state)
+            flushes.append(Task { await state.flushPendingMoves() })
+            await letQueuedWorkRun()
+        }
+        api.finishAllMoves()
+        for flush in flushes { await flush.value }
+
+        XCTAssertEqual(api.moves, ["a after b", "a after d"])
+        XCTAssertEqual(api.order, ["b", "c", "d", "a"])
+        XCTAssertEqual(state.rootTasks.map(\.id), api.order)
+    }
+
+    func testMoveOnAnotherTaskShowsAtOnceWhileARequestIsInFlight() async {
+        let api = HeldMovesTasksAPI(tasks: fourRoots)
+        let state = makeMoveOrderingState(api: api)
+
+        await press(.down, "a", in: state)
+        // The press on d sends a's burst; neither may hold up d on screen.
+        let pressOnD = Task { await self.press(.top, "d", in: state) }
+        await letQueuedWorkRun()
+        XCTAssertEqual(api.moves, ["a after b"])
+        XCTAssertEqual(state.rootTasks.map(\.id), ["d", "b", "a", "c"])
+
+        api.finishAllMoves()
+        await pressOnD.value
+        await state.flushPendingMoves()
+        XCTAssertEqual(api.moves, ["a after b", "d first"])
+        XCTAssertEqual(state.rootTasks.map(\.id), api.order)
+    }
+
+    func testDragWaitsForTheMoveInFlight() async {
+        let api = HeldMovesTasksAPI(tasks: fourRoots)
+        let state = makeMoveOrderingState(api: api)
+
+        await press(.down, "a", in: state)
+        let flush = Task { await state.flushPendingMoves() }
+        await waitUntil { api.moves.count == 1 }
+
+        let d = state.tasks.first { $0.id == "d" }!
+        let drag = Task { await state.moveTask(d, toParent: nil, after: nil) }
+        await letQueuedWorkRun()
+        XCTAssertEqual(api.moves, ["a after b"], "the drag's request waits")
+        XCTAssertEqual(state.rootTasks.map(\.id), ["d", "b", "a", "c"], "the dropped row does not")
+
+        api.finishNextMove()
+        await waitUntil { api.moves.count == 2 }
+        api.finishAllMoves()
+        await flush.value
+        await drag.value
+
+        XCTAssertEqual(api.moves, ["a after b", "d first"])
+        XCTAssertEqual(api.mostMovesInFlight, 1)
+        XCTAssertEqual(state.rootTasks.map(\.id), api.order)
+    }
+
+    func testRefreshWaitsForTheMoveInFlight() async {
+        let api = HeldMovesTasksAPI(tasks: fourRoots)
+        let state = makeMoveOrderingState(api: api)
+
+        await press(.bottom, "a", in: state)
+        let flush = Task { await state.flushPendingMoves() }
+        await waitUntil { api.moves.count == 1 }
+
+        let refreshAll = Task { await state.refreshTasks() }
+        let refreshPane = Task { await state.refreshTasks(in: state.primaryPane) }
+        await letQueuedWorkRun()
+        XCTAssertEqual(api.fetchCount, 0, "no fetch while Google still has the old order")
+        XCTAssertEqual(state.rootTasks.map(\.id), ["b", "c", "d", "a"])
+
+        // A press made during the wait is sent before the fetch too.
+        await press(.up, "a", in: state)
+        api.finishAllMoves()
+        await flush.value
+        await refreshAll.value
+        await refreshPane.value
+
+        XCTAssertEqual(api.moves, ["a after d", "a after c"])
+        XCTAssertGreaterThan(api.fetchCount, 0)
+        XCTAssertEqual(state.rootTasks.map(\.id), ["b", "c", "a", "d"])
+    }
+
+    /// The periodic count sweep also writes the list on screen.
+    func testMenuBarCountSweepSkipsAListWithAnUnsentMove() async {
+        let api = HeldMovesTasksAPI(tasks: fourRoots)
+        let state = makeState(api: api, menuBarCountRefreshInterval: .milliseconds(20))
+        state.taskLists = crossListLists
+        state.selectedListId = "list1"
+        state.tasks = fourRoots
+        state.moveCommandSyncDelay = .seconds(600)
+
+        await press(.down, "a", in: state)
+        state.menuBarCounterMode = .openTasks
+        await waitUntil { api.fetchesByListID["list2", default: 0] >= 3 }
+
+        XCTAssertGreaterThanOrEqual(api.fetchesByListID["list2", default: 0], 3)
+        XCTAssertNil(api.fetchesByListID["list1"])
+        XCTAssertEqual(state.rootTasks.map(\.id), ["b", "a", "c", "d"])
+        state.menuBarCounterMode = .off
+    }
+
+    /// The first request fails while a second burst on the same task is still
+    /// taking presses: nothing jumps back, and the second carries the place.
+    func testFailedMoveIsTakenOverByThePendingBurst() async {
+        let api = HeldMovesTasksAPI(tasks: fourRoots)
+        let state = makeMoveOrderingState(api: api)
+
+        await press(.down, "a", in: state)
+        let first = Task { await state.flushPendingMoves() }
+        await waitUntil { api.moves.count == 1 }
+        // Ends where the first burst did, so it would look like nothing to send.
+        await press(.down, "a", in: state)
+        await press(.up, "a", in: state)
+
+        api.finishNextMove(error: .serverError(500, "boom"))
+        await letQueuedWorkRun()
+        XCTAssertEqual(state.rootTasks.map(\.id), ["b", "a", "c", "d"])
+        api.finishAllMoves()
+        await first.value
+        await state.flushPendingMoves()
+
+        XCTAssertEqual(api.moves, ["a after b", "a after b"])
+        XCTAssertEqual(api.order, ["b", "a", "c", "d"])
+        XCTAssertEqual(state.rootTasks.map(\.id), api.order)
+        XCTAssertNil(state.errorMessage, "nothing was lost")
+    }
+
+    func testFailedMoveIsTakenOverByTheWaitingBurst() async {
+        let api = HeldMovesTasksAPI(tasks: fourRoots)
+        let state = makeMoveOrderingState(api: api)
+
+        await press(.down, "a", in: state)
+        let first = Task { await state.flushPendingMoves() }
+        await waitUntil { api.moves.count == 1 }
+        await press(.down, "a", in: state)
+        let second = Task { await state.flushPendingMoves() }
+        await letQueuedWorkRun()
+
+        api.finishNextMove(error: .serverError(500, "boom"))
+        await waitUntil { api.moves.count == 2 }
+        XCTAssertEqual(state.rootTasks.map(\.id), ["b", "c", "a", "d"])
+        api.finishAllMoves()
+        await first.value
+        await second.value
+
+        XCTAssertEqual(api.order, ["b", "c", "a", "d"])
+        XCTAssertEqual(state.rootTasks.map(\.id), api.order)
+        XCTAssertNil(state.errorMessage)
+    }
+
+    /// When the second fails too, the task goes back to where Google has it,
+    /// not to where the first burst left it.
+    func testTwoFailedMoveBurstsRestoreTheOrderBeforeTheFirst() async {
+        let api = HeldMovesTasksAPI(tasks: fourRoots)
+        let state = makeMoveOrderingState(api: api)
+
+        await press(.down, "a", in: state)
+        let first = Task { await state.flushPendingMoves() }
+        await waitUntil { api.moves.count == 1 }
+        await press(.down, "a", in: state)
+        let second = Task { await state.flushPendingMoves() }
+        await letQueuedWorkRun()
+
+        api.finishNextMove(error: .serverError(500, "boom"))
+        await waitUntil { api.moves.count == 2 }
+        api.finishNextMove(error: .serverError(500, "boom"))
+        await first.value
+        await second.value
+
+        XCTAssertEqual(state.rootTasks.map(\.id), ["a", "b", "c", "d"])
+        XCTAssertEqual(state.rootTasks.map(\.id), api.order)
+        XCTAssertNotNil(state.errorMessage)
+    }
+
+    /// A failed move is undone as if the later move of another task had been
+    /// made without it, which is what Google does.
+    func testFailedMoveKeepsALaterMoveOfAnotherTask() async {
+        let api = HeldMovesTasksAPI(tasks: fourRoots)
+        let state = makeMoveOrderingState(api: api)
+
+        await press(.down, "a", in: state)
+        let pressOnD = Task { await self.press(.top, "d", in: state) }
+        await waitUntil { api.moves.count == 1 }
+        await letQueuedWorkRun()
+
+        api.finishNextMove(error: .serverError(500, "boom"))
+        await pressOnD.value
+        let flush = Task { await state.flushPendingMoves() }
+        await waitUntil { api.moves.count == 2 }
+        api.finishAllMoves()
+        await flush.value
+
+        XCTAssertEqual(api.order, ["d", "a", "b", "c"])
+        XCTAssertEqual(state.rootTasks.map(\.id), api.order)
+        XCTAssertNotNil(state.errorMessage)
+    }
+
+    func testSignOutDropsWaitingMovesAndIgnoresTheOneInFlight() async {
+        let api = HeldMovesTasksAPI(tasks: fourRoots)
+        let state = makeMoveOrderingState(api: api)
+
+        await press(.down, "a", in: state)
+        let first = Task { await state.flushPendingMoves() }
+        await waitUntil { api.moves.count == 1 }
+        await press(.down, "a", in: state)
+        let second = Task { await state.flushPendingMoves() }
+        let b = state.tasks.first { $0.id == "b" }!
+        let drag = Task { await state.moveTask(b, toParent: nil, after: "d") }
+        await letQueuedWorkRun()
+
+        state.signOut()
+        api.finishAllMoves(error: .serverError(500, "boom"))
+        await first.value
+        await second.value
+        await drag.value
+        await letQueuedWorkRun()
+
+        XCTAssertEqual(api.moves, ["a after b"], "nothing more is sent")
+        XCTAssertNil(state.errorMessage)
+        XCTAssertTrue(state.tasks.isEmpty)
+        XCTAssertNil(state.cachedTasks(forListID: "list1"))
     }
 
     // MARK: - moveTask(_:toList:)
@@ -2118,6 +2398,95 @@ final class AppStateBehaviorTests: XCTestCase {
         let removeAllCallCount = await dueDateNotificationService.removeAllCallCount
         XCTAssertEqual(removeAllCallCount, 0)
     }
+}
+
+/// A one-list Google whose move requests stay unanswered until the test
+/// finishes them. Every move and fetch is recorded as it starts.
+@MainActor
+private final class HeldMovesTasksAPI: TasksAPIProtocol {
+    /// Moves in the order they arrived: "a after b", "a first".
+    private(set) var moves: [String] = []
+    private(set) var mostMovesInFlight = 0
+    private(set) var fetchesByListID: [String: Int] = [:]
+    var fetchCount: Int { fetchesByListID.values.reduce(0, +) }
+    var order: [String] { tasksSortedByGooglePosition(tasks).map(\.id) }
+
+    private var tasks: [TaskItem]
+    private var held: [CheckedContinuation<APIError?, Never>] = []
+    private var answersAtOnce = false
+
+    init(tasks: [TaskItem]) {
+        self.tasks = tasks
+    }
+
+    /// Answers the oldest unanswered move.
+    func finishNextMove(error: APIError? = nil) {
+        guard !held.isEmpty else { return XCTFail("no move in flight") }
+        held.removeFirst().resume(returning: error)
+    }
+
+    /// Answers every unanswered move, and later ones as they arrive (those
+    /// always succeed).
+    func finishAllMoves(error: APIError? = nil) {
+        answersAtOnce = true
+        let waiting = held
+        held = []
+        waiting.forEach { $0.resume(returning: error) }
+    }
+
+    func moveTask(
+        listId: String,
+        taskId: String,
+        parentId: String?,
+        previousTaskId: String?,
+        destinationListId: String?
+    ) async throws -> TaskItem {
+        moves.append(previousTaskId.map { "\(taskId) after \($0)" } ?? "\(taskId) first")
+        if !answersAtOnce {
+            let error = await withCheckedContinuation { continuation in
+                held.append(continuation)
+                mostMovesInFlight = max(mostMovesInFlight, held.count)
+            }
+            if let error { throw error }
+        }
+        guard let reordered = tasksReorderedAfterMove(
+            tasks,
+            movedTaskID: taskId,
+            newParentID: parentId,
+            previousTaskID: previousTaskId
+        ), let moved = reordered.first(where: { $0.id == taskId }) else {
+            throw APIError.serverError(400, "Invalid move")
+        }
+        tasks = reordered
+        return moved
+    }
+
+    func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
+        fetchesByListID[listId, default: 0] += 1
+        return listId == "list1" ? tasks : []
+    }
+
+    func listTaskLists() async throws -> [TaskList] { [] }
+
+    func createTaskList(title: String) async throws -> TaskList {
+        throw APIError.serverError(501, "Not implemented")
+    }
+
+    func renameTaskList(listId: String, title: String) async throws -> TaskList {
+        throw APIError.serverError(501, "Not implemented")
+    }
+
+    func deleteTaskList(listId: String) async throws {}
+
+    func createTask(listId: String, title: String, notes: String?, due: String?, parentId: String?) async throws -> TaskItem {
+        throw APIError.serverError(501, "Not implemented")
+    }
+
+    func updateTask(listId: String, taskId: String, task: TaskItem) async throws -> TaskItem {
+        throw APIError.serverError(501, "Not implemented")
+    }
+
+    func deleteTask(listId: String, taskId: String) async throws {}
 }
 
 private actor DelayedTasksAPI: TasksAPIProtocol {

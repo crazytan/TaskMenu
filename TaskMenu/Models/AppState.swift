@@ -1236,6 +1236,8 @@ final class AppState {
             let showingPanes = visiblePanes.filter { $0.selectedListId == listID }
             let wasShown = !showingPanes.isEmpty
             if wasShown && !includingSelectedList { continue }
+            // The answer could predate the move; the next sweep has it.
+            if hasUnconfirmedMove(in: listID) { continue }
             let generation = taskStateGeneration
             let requestIDsByPane = showingPanes.map { ($0, $0.taskLoadRequestID) }
             // Captured before the request for the same stale-write reason as
@@ -1282,7 +1284,7 @@ final class AppState {
     /// the server for every visible pane, one request per distinct list
     /// (concurrently when the panes show different lists).
     func refreshTasks() async {
-        // A fetch would otherwise overwrite the unsent order with Google's.
+        // A fetch would otherwise overwrite an order Google does not have yet.
         await flushPendingMoves()
         var listIDs: [String] = []
         for pane in visiblePanes {
@@ -1551,7 +1553,8 @@ final class AppState {
 
     /// Moves a task under `newParentID` (top level when nil), directly after
     /// sibling `previousTaskID` (first among siblings when nil). Applies the
-    /// reorder optimistically and rolls back if the API move fails. Ignored
+    /// reorder optimistically, sends it after any earlier moves
+    /// (`enqueueMove(_:)`), and rolls back if the API move fails. Ignored
     /// unless `canReorderTasks`: under any other sort the visible order is not
     /// the position order the drop indices describe.
     func moveTask(
@@ -1562,7 +1565,7 @@ final class AppState {
     ) async {
         // A pending Move burst goes first, so Google sees the moves in the
         // order they were made.
-        await flushPendingMoves()
+        enqueuePendingMoveBurst()
         let pane = pane ?? primaryPane
         let tasks = pane.tasks
         // `canReorderTasks(in:)` checks this too; stated here like every
@@ -1600,33 +1603,13 @@ final class AppState {
             tasks = reordered
         }
 
-        do {
-            // The optimistic order already matches the server outcome; exact
-            // server positions reconcile on the next refresh.
-            _ = try await api.moveTask(
-                listId: listId,
-                taskId: task.id,
-                parentId: newParentID,
-                previousTaskId: previousTaskID
-            )
-        } catch {
-            guard isSignedIn else { return }
-            // Undo only the move against the current state, and only while
-            // the task still sits under the parent the optimistic move gave
-            // it, so changes committed during the request are preserved.
-            commitTaskChange(to: listId) { tasks in
-                guard tasks.first(where: { $0.id == task.id })?.parent == newParentID,
-                      let reverted = tasksReorderedAfterMove(
-                        tasks,
-                        movedTaskID: task.id,
-                        newParentID: currentParentID,
-                        previousTaskID: originalPreviousTaskID
-                      )
-                else { return }
-                tasks = reverted
-            }
-            handleError(error)
-        }
+        enqueueMove(TaskMove(
+            taskID: task.id,
+            listID: listId,
+            original: TaskMoveDestination(parentID: currentParentID, previousTaskID: originalPreviousTaskID),
+            destination: TaskMoveDestination(parentID: newParentID, previousTaskID: previousTaskID)
+        ))
+        await moveSender?.value
     }
 
     // MARK: - Move commands
@@ -1635,22 +1618,40 @@ final class AppState {
     /// its one `tasks.move` is sent. Tests shorten or lengthen it.
     @ObservationIgnored var moveCommandSyncDelay: Duration = .milliseconds(500)
 
-    /// A task moved by Move commands whose move has not been sent yet: where
-    /// it was before the burst (for rollback) and the timer that sends it.
-    private struct PendingMoveBurst {
+    /// A move already shown on screen that Google has not confirmed: where the
+    /// task was before it (for rollback) and where it goes.
+    private final class TaskMove {
         let taskID: String
         let listID: String
-        let original: TaskMoveDestination
-        var timer: Task<Void, Never>?
+        var original: TaskMoveDestination
+        var destination: TaskMoveDestination
+
+        init(taskID: String, listID: String, original: TaskMoveDestination, destination: TaskMoveDestination) {
+            self.taskID = taskID
+            self.listID = listID
+            self.original = original
+            self.destination = destination
+        }
     }
 
-    @ObservationIgnored private var pendingMoveBurst: PendingMoveBurst?
+    /// The burst of Move commands still taking presses, and the timer that
+    /// ends it.
+    @ObservationIgnored private var pendingMoveBurst: TaskMove?
+    @ObservationIgnored private var pendingMoveTimer: Task<Void, Never>?
+
+    /// Moves handed over for sending, oldest first. The first one's request is
+    /// in flight; the others wait for it.
+    @ObservationIgnored private var queuedMoves: [TaskMove] = []
+
+    /// Sends `queuedMoves` one at a time; nil when there are none.
+    @ObservationIgnored private var moveSender: Task<Void, Never>?
 
     /// Applies a Move command (menu or keyboard) to `task` in `pane` (the
     /// primary when nil). The list changes at once; Google gets one
     /// `tasks.move` per burst, `moveCommandSyncDelay` after the last press on
     /// the same task, with where the task ended up. A press on another task,
-    /// a drag, or a refresh sends the pending burst first. Ignored unless
+    /// a drag, or a refresh ends the burst early. Never waits for a request:
+    /// moves are sent in order behind the screen (`enqueueMove(_:)`). Ignored unless
     /// `canReorderTasks(in:)` and the command applies
     /// (`taskMoveDestination(for:taskID:in:rootsReversed:)`).
     func moveTask(_ task: TaskItem, by command: TaskMoveCommand, in pane: TaskListPane? = nil) async {
@@ -1658,12 +1659,11 @@ final class AppState {
         guard canReorderTasks(in: pane), let listId = pane.selectedListId else { return }
 
         if let burst = pendingMoveBurst, burst.taskID != task.id || burst.listID != listId {
-            await flushPendingMoves()
+            enqueuePendingMoveBurst()
         }
 
         let tasks = pane.tasks
-        guard pane.selectedListId == listId,
-              let destination = taskMoveDestination(
+        guard let destination = taskMoveDestination(
                 for: command,
                 taskID: task.id,
                 in: tasks,
@@ -1680,69 +1680,148 @@ final class AppState {
             return
         }
 
-        if pendingMoveBurst == nil {
-            pendingMoveBurst = PendingMoveBurst(taskID: task.id, listID: listId, original: original)
+        if let burst = pendingMoveBurst {
+            burst.destination = destination
+        } else {
+            pendingMoveBurst = TaskMove(
+                taskID: task.id,
+                listID: listId,
+                original: original,
+                destination: destination
+            )
         }
         commitTaskChange(to: listId) { tasks in
             tasks = reordered
         }
 
-        pendingMoveBurst?.timer?.cancel()
+        pendingMoveTimer?.cancel()
         let delay = moveCommandSyncDelay
-        pendingMoveBurst?.timer = Task { [weak self] in
+        pendingMoveTimer = Task { [weak self] in
             try? await Task.sleep(for: delay)
-            guard !Task.isCancelled, let self else { return }
-            // This task sends the burst, so the flush must not cancel it.
-            self.pendingMoveBurst?.timer = nil
-            await self.flushPendingMoves()
+            guard !Task.isCancelled else { return }
+            self?.enqueuePendingMoveBurst()
         }
     }
 
-    /// Sends the pending Move burst now, if there is one: one `tasks.move`
-    /// with the task's current place, or nothing when it is back where the
-    /// burst started or gone. On failure the task returns to where it was
-    /// before the burst and `errorMessage` is set.
+    /// Ends the pending Move burst now, if there is one, and waits until
+    /// Google has answered every move, including any made during the wait. A
+    /// fetch started right after it returns cannot bring back an older order.
     func flushPendingMoves() async {
+        enqueuePendingMoveBurst()
+        while let moveSender {
+            await moveSender.value
+            enqueuePendingMoveBurst()
+        }
+    }
+
+    /// Ends the pending Move burst: one move to the task's current place, or
+    /// nothing when it is back where the burst started or gone.
+    private func enqueuePendingMoveBurst() {
         guard let burst = pendingMoveBurst else { return }
         pendingMoveBurst = nil
-        burst.timer?.cancel()
-        guard isSignedIn,
-              let current = taskCurrentPlacement(of: burst.taskID, in: tasks(in: burst.listID)),
+        pendingMoveTimer?.cancel()
+        pendingMoveTimer = nil
+        guard let current = taskCurrentPlacement(of: burst.taskID, in: tasks(in: burst.listID)),
               current != burst.original
         else {
             return
         }
+        burst.destination = current
+        enqueueMove(burst)
+    }
 
-        do {
-            _ = try await api.moveTask(
-                listId: burst.listID,
-                taskId: burst.taskID,
-                parentId: current.parentID,
-                previousTaskId: current.previousTaskID
-            )
-        } catch {
-            guard isSignedIn else { return }
-            // Undo only while the task still sits where the burst left it, so
-            // changes committed during the request are preserved.
-            commitTaskChange(to: burst.listID) { tasks in
-                guard taskCurrentPlacement(of: burst.taskID, in: tasks) == current,
-                      let reverted = tasksReorderedAfterMove(
-                        tasks,
-                        movedTaskID: burst.taskID,
-                        newParentID: burst.original.parentID,
-                        previousTaskID: burst.original.previousTaskID
-                      )
-                else { return }
-                tasks = reverted
+    /// Sends `move`, which is already on screen, once every earlier move has
+    /// been answered: overlapping requests could reach Google out of order.
+    /// A move still waiting is replaced by a newer one of the same task.
+    private func enqueueMove(_ move: TaskMove) {
+        if queuedMoves.count > 1, let last = queuedMoves.last,
+           last.taskID == move.taskID, last.listID == move.listID {
+            last.destination = move.destination
+            return
+        }
+        queuedMoves.append(move)
+        guard moveSender == nil else { return }
+        // Its own task, so nothing that is cancelled (the burst's timer)
+        // takes the request with it.
+        moveSender = Task { await sendQueuedMoves() }
+    }
+
+    private func sendQueuedMoves() async {
+        while let move = queuedMoves.first {
+            var failure: (any Error)?
+            // Deleted or moved to another list while it waited: nothing to send.
+            if tasks(in: move.listID).contains(where: { $0.id == move.taskID }) {
+                do {
+                    // The optimistic order already matches the server outcome;
+                    // exact server positions reconcile on the next refresh.
+                    _ = try await api.moveTask(
+                        listId: move.listID,
+                        taskId: move.taskID,
+                        parentId: move.destination.parentID,
+                        previousTaskId: move.destination.previousTaskID
+                    )
+                } catch {
+                    failure = error
+                }
+                // Signing out emptied the queue; what is in it now, if
+                // anything, belongs to a newer session and its own sender.
+                guard queuedMoves.first === move else { return }
             }
+            queuedMoves.removeFirst()
+            if let failure {
+                undoFailedMove(move, error: failure)
+            }
+        }
+        moveSender = nil
+    }
+
+    /// Takes `failed` out of the order on screen, keeping the moves made after
+    /// it: they are undone newest first, then made again from where Google has
+    /// the tasks, which also corrects their `original`. Changes other than
+    /// moves survive. When a later move of the same task is still to be sent,
+    /// the task stays put and no error shows: that move carries its place.
+    private func undoFailedMove(_ failed: TaskMove, error: any Error) {
+        let laterMoves = (queuedMoves + [pendingMoveBurst].compactMap { $0 }).filter { $0.listID == failed.listID }
+        commitTaskChange(to: failed.listID) { tasks in
+            func place(_ taskID: String, at destination: TaskMoveDestination) {
+                tasks = tasksReorderedAfterMove(
+                    tasks,
+                    movedTaskID: taskID,
+                    newParentID: destination.parentID,
+                    previousTaskID: destination.previousTaskID
+                ) ?? tasks
+            }
+            for move in laterMoves.reversed() {
+                place(move.taskID, at: move.original)
+            }
+            // Only while the task still sits under the parent this move gave it.
+            if tasks.first(where: { $0.id == failed.taskID })?.parent == failed.destination.parentID {
+                place(failed.taskID, at: failed.original)
+            }
+            for move in laterMoves {
+                move.original = taskCurrentPlacement(of: move.taskID, in: tasks) ?? move.original
+                place(move.taskID, at: move.destination)
+            }
+        }
+        if !laterMoves.contains(where: { $0.taskID == failed.taskID }) {
             handleError(error)
         }
     }
 
-    /// Drops a pending Move burst without sending it (sign-out).
+    /// Whether `listID` has a move Google has not confirmed, so a fetch now
+    /// could return the order before it.
+    private func hasUnconfirmedMove(in listID: String) -> Bool {
+        pendingMoveBurst?.listID == listID || queuedMoves.contains { $0.listID == listID }
+    }
+
+    /// Drops every move not sent yet and ignores the answer to the one in
+    /// flight (sign-out).
     private func discardPendingMoves() {
-        pendingMoveBurst?.timer?.cancel()
+        pendingMoveTimer?.cancel()
+        pendingMoveTimer = nil
         pendingMoveBurst = nil
+        queuedMoves = []
+        moveSender = nil
     }
 
     /// Moves a top-level task together with its subtasks from the list `pane`
