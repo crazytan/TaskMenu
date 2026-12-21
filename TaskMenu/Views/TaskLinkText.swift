@@ -191,6 +191,18 @@ final class TaskTitleLinkLabel: NSTextField {
 struct TaskAppLinkConfirmation: Equatable, Sendable {
     let appName: String
     let url: URL
+
+    /// "Open this link in Claude?" with the full URL and the app's icon.
+    /// Return and Escape cancel, so only a deliberate click on "Open in
+    /// Claude" hands the link to the app.
+    var alert: InAppAlert {
+        InAppAlert(
+            icon: .application(opening: url),
+            title: "Open this link in \(appName)?",
+            message: url.absoluteString,
+            buttons: [.cancel, InAppAlert.Button(title: "Open in \(appName)", role: .regular)]
+        )
+    }
 }
 
 /// Opens a link clicked in a task's title or notes. Web and mail links open
@@ -198,7 +210,7 @@ struct TaskAppLinkConfirmation: Equatable, Sendable {
 /// `mailto`) asks first: task text isn't always written by the user (tasks
 /// assigned from Docs comments or Chat spaces, Gmail's "Add to Tasks"), and
 /// unlike a browser, `NSWorkspace` hands the URL straight to the app.
-/// Tests inject `confirmAppLink` and `openURL` so no real alert shows.
+/// Tests inject `confirmAppLink` and `openURL` so nothing really opens.
 @MainActor
 struct TaskLinkOpener {
     var appResolver: TaskAppLinkResolver
@@ -206,10 +218,14 @@ struct TaskLinkOpener {
     var confirmAppLink: @MainActor (TaskAppLinkConfirmation, @escaping @MainActor (Bool) -> Void) -> Void
     var openURL: @MainActor (URL) -> Void
 
+    /// Asks through `alerts`, normally `AppState.alerts`, which the popover
+    /// draws. With a service nothing draws, app links never open.
     static func system(alerts: AlertService = AlertService()) -> TaskLinkOpener {
         TaskLinkOpener(
             appResolver: .system,
-            confirmAppLink: { confirmation, _ in alerts.present(confirmation.alert) { _ in } },
+            confirmAppLink: { confirmation, answer in
+                alerts.present(confirmation.alert) { answer($0.role != .cancel) }
+            },
             openURL: { NSWorkspace.shared.open($0) }
         )
     }
@@ -232,11 +248,8 @@ struct TaskLinkOpener {
     }
 
     /// `open(_:)` for a click `NSTextView` reports: an app link asks once the
-    /// click has been handled. macOS 27 reports the click from inside a
-    /// gesture recognizer's action, and while an alert runs in there, key
-    /// presses mostly wait until it has closed, so Return and Escape did
-    /// nothing. The run loop performs the block rather than the main queue,
-    /// which would stand still, main-actor work included, until the answer.
+    /// text view has finished with the click, so nothing it still does takes
+    /// focus, and with it Return and Escape, from the question.
     func openAfterCurrentEvent(_ url: URL) {
         guard Self.isAppLink(url) else {
             open(url)
@@ -247,68 +260,5 @@ struct TaskLinkOpener {
                 open(url)
             }
         }
-    }
-}
-
-extension TaskAppLinkConfirmation {
-    var alert: InAppAlert {
-        InAppAlert(icon: .application(opening: url), title: "", message: "", buttons: [])
-    }
-
-    /// True while `askWithAlert` waits for an answer. `StatusBarController`
-    /// keeps the popover open meanwhile: the alert is a separate window, so
-    /// clicking its buttons would otherwise count as an outside click.
-    @MainActor private(set) static var isShowing = false
-
-    /// Shows `makeAlert(for:)` and answers whether "Open in Claude" was clicked.
-    /// Tests replace `runAlert` so no real alert shows.
-    @MainActor
-    static func askWithAlert(
-        _ confirmation: TaskAppLinkConfirmation,
-        runAlert: @MainActor (NSAlert) -> NSApplication.ModalResponse = { alert in
-            NSApp.activate()
-            return alert.runModal()
-        }
-    ) -> Bool {
-        let wasShowing = isShowing
-        isShowing = true
-        defer { isShowing = wasShowing }
-        let alert = makeAlert(for: confirmation)
-        let cancel = alert.buttons.first
-        // Return is Cancel's key equivalent, so NSAlert no longer gives it
-        // Escape; catch Escape while the alert runs so it cancels too.
-        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            filterAlertKey(event) { cancel?.performClick(nil) }
-        }
-        defer { monitor.map(NSEvent.removeMonitor) }
-        return runAlert(alert) == .alertSecondButtonReturn
-    }
-
-    /// Swallows Escape and calls `onEscape`; passes every other key through.
-    @MainActor
-    static func filterAlertKey(_ event: NSEvent, onEscape: () -> Void) -> NSEvent? {
-        guard event.type == .keyDown, event.keyCode == 53 else { return event }
-        onEscape()
-        return nil
-    }
-
-    /// "Open this link in Claude?" with the full URL and the app's icon.
-    /// Cancel is the default button (Return cancels, and `askWithAlert` makes
-    /// Escape cancel too), so only
-    /// a deliberate click on "Open in Claude" hands the link to the app.
-    @MainActor
-    static func makeAlert(for confirmation: TaskAppLinkConfirmation) -> NSAlert {
-        let alert = NSAlert()
-        alert.messageText = "Open this link in \(confirmation.appName)?"
-        alert.informativeText = confirmation.url.absoluteString
-        if let appURL = NSWorkspace.shared.urlForApplication(toOpen: confirmation.url) {
-            alert.icon = NSWorkspace.shared.icon(forFile: appURL.path)
-        }
-        // The first button added is the default one (Return).
-        let cancel = alert.addButton(withTitle: "Cancel")
-        cancel.keyEquivalent = "\r"
-        let open = alert.addButton(withTitle: "Open in \(confirmation.appName)")
-        open.keyEquivalent = ""
-        return alert
     }
 }

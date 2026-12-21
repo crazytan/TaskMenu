@@ -7,6 +7,10 @@
 
 ## Unreleased
 
+### Changed
+- **Rename List… and Delete List…** moved from the "…" menu to the list picker, under New List…. They act on the list shown and no longer repeat its name, so the menu keeps one width.
+- **Questions inside the popover** — deleting a list and opening an app link now ask on a card over the dimmed tasks. Nothing else can be clicked until you answer, and Return and Escape cancel. Closing the popover also cancels.
+
 ## v1.8.0 (2026-12-20)
 
 ### Added

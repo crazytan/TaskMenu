@@ -172,8 +172,6 @@ final class StatusBarController: NSObject {
         }
 
         if let globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: eventMask, handler: { [weak self] _ in
-            // Decided now, not in a `Task`: one queued behind a link
-            // confirmation would run after it and close the popover.
             MainActor.assumeIsolated {
                 self?.closePopoverIfClickIsOutside(eventWindow: nil)
             }
@@ -194,8 +192,7 @@ final class StatusBarController: NSObject {
         guard PopoverClickHandling.shouldClosePopover(
             eventWindow: eventWindow,
             popoverWindow: popover.contentViewController?.view.window,
-            statusItemWindow: statusItem.button?.window,
-            isConfirmingLink: TaskAppLinkConfirmation.isShowing
+            statusItemWindow: statusItem.button?.window
         ) else {
             return
         }
@@ -214,9 +211,6 @@ final class StatusBarController: NSObject {
     }
 
     private func closePopover() {
-        // `popoverShouldClose` would refuse; keep the monitors running so
-        // outside clicks still close the popover after the confirmation.
-        guard popoverShouldClose(popover) else { return }
         popover.performClose(nil)
         stopOutsideClickMonitoring()
         setStatusItemHighlighted(false)
@@ -240,11 +234,6 @@ final class StatusBarController: NSObject {
 extension StatusBarController: DeepLinkPopoverPresenting {}
 
 extension StatusBarController: NSPopoverDelegate {
-    /// Also asked when AppKit closes the `.transient` popover by itself.
-    func popoverShouldClose(_ popover: NSPopover) -> Bool {
-        PopoverCloseDecision.shouldClose(isConfirmingLink: TaskAppLinkConfirmation.isShowing)
-    }
-
     func popoverDidShow(_ notification: Notification) {
         setStatusItemHighlighted(true)
         menuPresentationRefreshTrigger.menuDidOpen()
@@ -291,16 +280,6 @@ enum PopoverPresentationDecision {
     }
 }
 
-/// Whether the popover may close at all, whoever asks (AppKit's transient
-/// behavior, an outside click, the status item).
-enum PopoverCloseDecision {
-    /// The app-link confirmation is a separate window, so using it looks like
-    /// leaving the popover; the popover stays open until it is answered.
-    static func shouldClose(isConfirmingLink: Bool) -> Bool {
-        !isConfirmingLink
-    }
-}
-
 enum StatusItemClickRouting {
     /// Right-clicks and Control+left-clicks (the standard secondary-click
     /// equivalent) open the context menu; plain left-clicks toggle the popover.
@@ -317,10 +296,8 @@ enum PopoverClickHandling {
     static func shouldClosePopover(
         eventWindow: NSWindow?,
         popoverWindow: NSWindow?,
-        statusItemWindow: NSWindow?,
-        isConfirmingLink: Bool = false
+        statusItemWindow: NSWindow?
     ) -> Bool {
-        guard PopoverCloseDecision.shouldClose(isConfirmingLink: isConfirmingLink) else { return false }
         guard let eventWindow else { return true }
         if let popoverWindow, eventWindow === popoverWindow { return false }
         if let statusItemWindow, eventWindow === statusItemWindow { return false }

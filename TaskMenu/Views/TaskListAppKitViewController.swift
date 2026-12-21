@@ -21,11 +21,11 @@ final class TaskListAppKitViewController: NSViewController {
     /// The list the header's inline rename field was opened for, nil while
     /// there is none. The field closes when the pane stops showing that list.
     private var renamingListID: String?
-    /// The list whose deletion the header is asking to confirm.
-    private var deleteConfirmation: TaskListDeletionSummary?
+    /// The delete question on screen: its alert, and the list it is about.
+    private var deleteQuestion: (alertID: AlertService.ID, listID: String)?
     /// Set while the task count is fetched before asking, so a second
-    /// request does not start another fetch.
-    private var isFetchingDeletionSummary = false
+    /// request does not start another fetch; cleared to drop the request.
+    private var deletionRequestID: UUID?
 
     private let containerView = NSView()
     private let listPageView = NSStackView()
@@ -141,7 +141,9 @@ final class TaskListAppKitViewController: NSViewController {
         super.viewDidDisappear()
         closeNewListComposer()
         closeRenameField()
-        closeDeleteConfirmation()
+        closeDeleteQuestion()
+        // Or the question would wait for the next time the popover opens.
+        deletionRequestID = nil
     }
 
     private func configureControls() {
@@ -183,13 +185,6 @@ final class TaskListAppKitViewController: NSViewController {
         }
         headerView.onRequestDeleteList = { [weak self] in
             self?.requestDeleteConfirmation()
-        }
-        headerView.onConfirmDeleteList = { [weak self] in
-            self?.confirmDelete()
-        }
-        headerView.onCancelDeleteList = { [weak self] in
-            self?.closeDeleteConfirmation()
-            self?.quickAddView.focusField()
         }
         headerView.onSelectSortOrder = { [weak self] order in
             guard let self, order != pane.sortOrder else { return }
@@ -294,7 +289,7 @@ final class TaskListAppKitViewController: NSViewController {
         // delete question.
         closeNewListComposer()
         closeRenameField()
-        closeDeleteConfirmation()
+        closeDeleteQuestion()
         listFocusBeforeDetail = Self.focusedView(in: listPageView)
 
         // Only the editor that is still on screen may close itself: a save
@@ -581,6 +576,7 @@ final class TaskListAppKitViewController: NSViewController {
     }
 
     private func configureContentView(_ contentView: TaskListContentView) {
+        contentView.linkOpener = .system(alerts: appState.alerts)
         contentView.onOpenTask = { [weak self] task in
             self?.presentTaskDetail(for: task)
         }
@@ -675,7 +671,6 @@ final class TaskListAppKitViewController: NSViewController {
     private func openNewListComposer() {
         guard !isComposingNewList, appState.canCreateTaskList else { return }
         renamingListID = nil
-        deleteConfirmation = nil
         isComposingNewList = true
         renderListScreen()
     }
@@ -708,7 +703,6 @@ final class TaskListAppKitViewController: NSViewController {
               appState.canManageTaskList(listID)
         else { return }
         isComposingNewList = false
-        deleteConfirmation = nil
         renamingListID = listID
         renderListScreen()
     }
@@ -732,42 +726,54 @@ final class TaskListAppKitViewController: NSViewController {
         }
     }
 
-    /// Fetches the task count first, then asks in the header. The question
-    /// is dropped if the pane moved to another list meanwhile.
+    /// Fetches the task count first, then asks through `AppState.alerts`. The
+    /// question is dropped if the pane moved to another list meanwhile.
     private func requestDeleteConfirmation() {
         guard let listID = pane.selectedListId,
               appState.canDeleteTaskList(listID),
-              !isFetchingDeletionSummary
+              deletionRequestID == nil
         else { return }
         closeNewListComposer()
         closeRenameField()
-        isFetchingDeletionSummary = true
+        let requestID = UUID()
+        deletionRequestID = requestID
         Task { [weak self, appState] in
             let summary = await appState.deletionSummary(forList: listID)
-            guard let self else { return }
-            isFetchingDeletionSummary = false
+            guard let self, deletionRequestID == requestID else { return }
+            deletionRequestID = nil
             guard let summary, pane.selectedListId == listID, detailController == nil else { return }
-            deleteConfirmation = summary
-            renderListScreen()
+            askToDelete(summary)
         }
     }
 
-    private func closeDeleteConfirmation() {
-        guard deleteConfirmation != nil else { return }
-        deleteConfirmation = nil
-        renderListScreen()
+    private func askToDelete(_ summary: TaskListDeletionSummary) {
+        let alert = TaskListManagementPresentation.deleteAlert(for: summary)
+        let alertID = appState.alerts.present(alert) { [weak self] button in
+            guard let self else { return }
+            deleteQuestion = nil
+            if button.role == .destructive {
+                deleteList(summary.listID)
+            } else {
+                quickAddView.focusField()
+            }
+        }
+        deleteQuestion = alertID.map { ($0, summary.listID) }
     }
 
-    /// Delete was clicked: the question goes away and the per-list UI resets
-    /// the way a list switch does; `AppState` moves the pane to the next list
-    /// once Google confirms.
-    private func confirmDelete() {
-        guard let summary = deleteConfirmation else { return }
-        closeDeleteConfirmation()
+    /// Takes the question down unanswered, if it is showing.
+    private func closeDeleteQuestion() {
+        guard let deleteQuestion else { return }
+        self.deleteQuestion = nil
+        appState.alerts.dismiss(deleteQuestion.alertID)
+    }
+
+    /// Delete was clicked: the per-list UI resets the way a list switch does;
+    /// `AppState` moves the pane to the next list once Google confirms.
+    private func deleteList(_ listID: String) {
         resetPerListUIState()
         quickAddView.focusField()
         Task { [appState] in
-            await appState.deleteTaskList(summary.listID)
+            await appState.deleteTaskList(listID)
         }
     }
 
@@ -802,8 +808,8 @@ final class TaskListAppKitViewController: NSViewController {
         let listTitle = appState.selectedList(in: pane)?.title ?? "Tasks"
         // A list deleted or switched away from elsewhere (the other pane, a
         // refresh) takes its pending rename or question with it.
-        if let deleteConfirmation, deleteConfirmation.listID != pane.selectedListId {
-            self.deleteConfirmation = nil
+        if let deleteQuestion, deleteQuestion.listID != pane.selectedListId {
+            closeDeleteQuestion()
         }
         if renamingListID != nil, renamingListID != appState.selectedList(in: pane)?.id {
             renamingListID = nil
@@ -823,8 +829,7 @@ final class TaskListAppKitViewController: NSViewController {
             newListNote: appState.isOfflineWithSavedTasks ? AppState.offlineEditingHint : nil,
             canRenameList: selectedListID.map(appState.canManageTaskList) ?? false,
             canDeleteList: selectedListID.map(appState.canDeleteTaskList) ?? false,
-            isDefaultList: selectedListID != nil && selectedListID == appState.defaultTaskListID,
-            deleteConfirmation: deleteConfirmation
+            isDefaultList: selectedListID != nil && selectedListID == appState.defaultTaskListID
         )
         let canEdit = appState.canEditTasks(in: pane)
         quickAddView.render(
@@ -862,7 +867,7 @@ final class TaskListAppKitViewController: NSViewController {
         guard listID != pane.selectedListId else { return }
         closeNewListComposer()
         closeRenameField()
-        closeDeleteConfirmation()
+        closeDeleteQuestion()
         resetPerListUIState()
         Task { [appState, pane] in
             await appState.selectList(listID, in: pane)

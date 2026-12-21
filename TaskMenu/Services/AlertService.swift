@@ -33,27 +33,67 @@ struct InAppAlert: Equatable, Sendable {
     let buttons: [Button]
 }
 
-/// Asks one question at a time.
+/// Asks one question at a time and hands back the answer. Holds no views:
+/// `TaskPopoverViewController` draws `current` as a card (`AlertOverlayView`)
+/// and sends the pressed button to `answer(_:)`.
 @MainActor
 final class AlertService {
     typealias ID = Int
 
+    /// The question showing, if any.
     private(set) var current: InAppAlert?
+    /// Called right after `current` changes, before an answer's callback, so
+    /// the card is gone by the time the callback moves focus or asks again.
     var onChange: (() -> Void)?
 
+    private var currentID: ID = 0
+    private var onAnswer: (@MainActor (InAppAlert.Button) -> Void)?
+
+    /// Shows `alert` and calls `onAnswer` once with the button pressed.
+    /// Returns an ID for `dismiss(_:)`, or nil, without asking, while another
+    /// question waits: one being read is never replaced.
     @discardableResult
     func present(
         _ alert: InAppAlert,
         onAnswer: @escaping @MainActor (InAppAlert.Button) -> Void
     ) -> ID? {
-        nil
+        guard current == nil else { return nil }
+        currentID += 1
+        self.onAnswer = onAnswer
+        current = alert
+        onChange?()
+        return currentID
     }
 
-    func answer(_ button: InAppAlert.Button) {}
+    /// Takes the question down and reports `button`; does nothing when none
+    /// is showing, so a double click answers once.
+    func answer(_ button: InAppAlert.Button) {
+        guard current != nil else { return }
+        let onAnswer = onAnswer
+        clear()
+        onAnswer?(button)
+    }
 
-    func cancel() {}
+    /// Return and Escape.
+    func cancel() {
+        answer(current?.buttons.first { $0.role == .cancel } ?? .cancel)
+    }
 
-    func dismiss(_ id: ID) {}
+    /// Takes down question `id`, if it is still the one showing, unanswered.
+    func dismiss(_ id: ID) {
+        guard id == currentID else { return }
+        dismissCurrent()
+    }
 
-    func dismissCurrent() {}
+    /// Takes down whatever is showing, unanswered.
+    func dismissCurrent() {
+        guard current != nil else { return }
+        clear()
+    }
+
+    private func clear() {
+        current = nil
+        onAnswer = nil
+        onChange?()
+    }
 }
