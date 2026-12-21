@@ -2631,6 +2631,9 @@ final class AppState {
         case continued
         case conflict(PendingEditConflict.Reason, serverTask: TaskItem?)
         case offline
+        /// Google failed for now (rate limit, 5xx): stop, keep the edit and
+        /// those after it, and try again at the next sync trigger.
+        case retryLater
         /// The session ended (sign-out, expired token): stop without saving.
         case stopped
     }
@@ -2697,6 +2700,9 @@ final class AppState {
                 completed += 1
             case .offline:
                 markRequestFailedOffline()
+                savePendingEdits()
+                return
+            case .retryLater:
                 savePendingEdits()
                 return
             case .stopped:
@@ -2903,10 +2909,16 @@ final class AppState {
     }
 
     /// What a failed request means for the replay: offline stops it and
-    /// keeps the edit; an expired session goes through the usual sign-out;
-    /// anything else is reported for review and the replay moves on.
+    /// keeps the edit, and so does a temporary error at Google (a timeout,
+    /// rate limiting, a 5xx), without marking the app offline; the next
+    /// sync trigger (a refresh, opening the menu, a new edit, a network
+    /// change) tries again. An expired session goes through the usual
+    /// sign-out; anything else is reported for review and the replay moves on.
     private func outcome(for error: Error) -> ReplayOutcome {
         if Self.isNetworkError(error) { return .offline }
+        if case let APIError.serverError(status, _) = error, status == 408 || status == 429 || status >= 500 {
+            return .retryLater
+        }
         if let apiError = error as? APIError {
             switch apiError {
             case .unauthorized, .insufficientScope:
@@ -3000,6 +3012,9 @@ final class AppState {
         case .offline:
             markRequestFailedOffline()
             handleError(APIError.networkError(URLError(.notConnectedToInternet)))
+        case .retryLater:
+            // The conflict stays in the list for another try.
+            errorMessage = "Google couldn't save this change right now. Try again in a moment."
         case .conflict(let reason, _):
             if case let .failed(message) = reason {
                 errorMessage = message
