@@ -437,6 +437,27 @@ final class TaskLinkTests: XCTestCase {
         XCTAssertEqual(alert.buttons.last?.keyEquivalent, "", "opening takes a click")
     }
 
+    /// `StatusBarController` keeps the popover open while `isShowing` is true,
+    /// so it must cover the whole alert and clear for every answer.
+    @MainActor
+    func testTheConfirmationIsMarkedShowingOnlyWhileItsAlertRuns() {
+        let confirmation = TaskAppLinkConfirmation(appName: "Claude", url: URL(string: "claude://resume/1")!)
+        let answers: [(NSApplication.ModalResponse, Bool)] = [
+            (.alertFirstButtonReturn, false), (.alertSecondButtonReturn, true), (.abort, false), (.stop, false)
+        ]
+        for (response, opens) in answers {
+            XCTAssertFalse(TaskAppLinkConfirmation.isShowing)
+            var wasShowing = false
+            let answer = TaskAppLinkConfirmation.askWithAlert(confirmation) { _ in
+                wasShowing = TaskAppLinkConfirmation.isShowing
+                return response
+            }
+            XCTAssertEqual(answer, opens)
+            XCTAssertTrue(wasShowing)
+            XCTAssertFalse(TaskAppLinkConfirmation.isShowing)
+        }
+    }
+
     @MainActor
     func testEscapeCancelsTheConfirmationAndOtherKeysPassThrough() throws {
         func key(_ characters: String, _ keyCode: UInt16) throws -> NSEvent {
