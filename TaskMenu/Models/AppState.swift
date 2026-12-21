@@ -1434,6 +1434,9 @@ final class AppState {
         let pane = pane ?? primaryPane
         guard canEditTasks(in: pane) else { return }
         guard let listId = pane.selectedListId else { return }
+        // Hand over a pending Move burst first: its place is counted among
+        // the open tasks, which this changes.
+        enqueuePendingMoveBurst()
         // Toggle from the live value so a rapid second click on a stale row
         // snapshot reverses the first toggle instead of repeating it.
         let original = pane.tasks.first(where: { $0.id == task.id }) ?? task
@@ -1467,11 +1470,7 @@ final class AppState {
             let result = try await api.updateTask(listId: listId, taskId: original.id, task: updated)
             guard isSignedIn else { return }
             // Update with server response
-            commitTaskChange(to: listId) { tasks in
-                if let index = tasks.firstIndex(where: { $0.id == result.id }) {
-                    tasks[index] = result
-                }
-            }
+            commitSavedTask(result, to: listId)
         } catch {
             guard isSignedIn else { return }
             // Revert the optimistic completions on failure and skip the
@@ -1492,11 +1491,7 @@ final class AppState {
             do {
                 let result = try await api.updateTask(listId: listId, taskId: completedChild.id, task: completedChild)
                 guard isSignedIn else { return }
-                commitTaskChange(to: listId) { tasks in
-                    if let index = tasks.firstIndex(where: { $0.id == result.id }) {
-                        tasks[index] = result
-                    }
-                }
+                commitSavedTask(result, to: listId)
             } catch {
                 guard isSignedIn else { return }
                 // Leave the optimistic completion in place; the next refresh reconciles
@@ -1513,11 +1508,7 @@ final class AppState {
         do {
             let result = try await api.updateTask(listId: listId, taskId: task.id, task: task)
             guard isSignedIn else { return }
-            commitTaskChange(to: listId) { tasks in
-                if let index = tasks.firstIndex(where: { $0.id == task.id }) {
-                    tasks[index] = result
-                }
-            }
+            commitSavedTask(result, to: listId)
             await syncDueDateNotificationsIfNeeded()
         } catch {
             guard isSignedIn else { return }
@@ -1650,7 +1641,7 @@ final class AppState {
     /// primary when nil). The list changes at once; Google gets one
     /// `tasks.move` per burst, `moveCommandSyncDelay` after the last press on
     /// the same task, with where the task ended up. A press on another task,
-    /// a drag, or a refresh ends the burst early. Never waits for a request:
+    /// a drag, a completion, or a refresh ends the burst early. Never waits for a request:
     /// moves are sent in order behind the screen (`enqueueMove(_:)`). Ignored unless
     /// `canReorderTasks(in:)` and the command applies
     /// (`taskMoveDestination(for:taskID:in:rootsReversed:)`).
@@ -2058,6 +2049,21 @@ final class AppState {
         taskCacheByListID[listId] = updatedTasks
         publishListToWidget(listId, tasks: updatedTasks)
         scheduleTaskCacheSave()
+    }
+
+    /// Puts Google's answer to a save in place of the task on screen, except
+    /// for its place in the list. A save never moves a task, so the answer
+    /// only repeats where Google has it, which is the old place while a move
+    /// is still to be sent or confirmed. Taking it would undo the move on
+    /// screen, or make a pending one of a neighbour go somewhere else.
+    private func commitSavedTask(_ saved: TaskItem, to listId: String) {
+        commitTaskChange(to: listId) { tasks in
+            guard let index = tasks.firstIndex(where: { $0.id == saved.id }) else { return }
+            var updated = saved
+            updated.parent = tasks[index].parent
+            updated.position = tasks[index].position
+            tasks[index] = updated
+        }
     }
 
     /// Restores the pre-toggle completion status for one task, but only while

@@ -1473,6 +1473,117 @@ final class AppStateBehaviorTests: XCTestCase {
         XCTAssertNil(state.errorMessage)
     }
 
+    // MARK: - Saves around an unconfirmed move
+
+    /// The ways a save reaches Google from a row or the editor.
+    private var savesOfATask: [(name: String, save: (AppState, TaskItem, TaskListPane) async -> Void)] {
+        [
+            ("edit", { state, task, pane in
+                var edited = task
+                edited.title = "Edited"
+                await state.updateTask(edited, in: pane)
+            }),
+            ("due date", { state, task, pane in
+                var edited = task
+                edited.due = "2030-01-02T00:00:00.000Z"
+                await state.updateTask(edited, in: pane)
+            }),
+            ("toggle", { state, task, pane in await state.toggleTask(task, in: pane) })
+        ]
+    }
+
+    /// Google answers a save with the task's old place while a move is still
+    /// to be sent. Neither the moved task's save nor a neighbour's may undo
+    /// the move on screen or change where it goes, in either pane.
+    func testASaveBeforeAMoveIsSentKeepsTheMove() async {
+        for (name, save) in savesOfATask {
+            for savedID in ["a", "b", "c", "d"] {
+                for usesSecondaryPane in [false, true] {
+                    let what = "\(name) of \(savedID), \(usesSecondaryPane ? "secondary" : "primary") pane"
+                    let api = HeldMovesTasksAPI(tasks: fourRoots)
+                    let state = makeMoveOrderingState(api: api)
+                    state.sideBySideListsEnabled = true
+                    state.secondaryPane.selectedListId = "list1"
+                    state.secondaryPane.tasks = state.tasks
+                    let pane = usesSecondaryPane ? state.secondaryPane : state.primaryPane
+                    api.finishAllMoves()
+
+                    await press(.down, "a", in: state)
+                    await press(.down, "a", in: state)
+                    await save(state, state.tasks.first { $0.id == savedID }!, pane)
+
+                    XCTAssertEqual(api.savedTaskIDs, [savedID], what)
+                    for shown in [state.primaryPane, state.secondaryPane] {
+                        XCTAssertEqual(tasksSortedByGooglePosition(shown.tasks).map(\.id), ["b", "c", "a", "d"], what)
+                    }
+                    await state.flushPendingMoves()
+                    XCTAssertEqual(api.order, ["b", "c", "a", "d"], what)
+                    XCTAssertNil(state.errorMessage, what)
+                }
+            }
+        }
+    }
+
+    /// The save's answer, worked out before the move, may also land after the
+    /// move was confirmed.
+    func testASaveAnsweredAfterTheMoveIsConfirmedKeepsTheMove() async {
+        for (name, save) in savesOfATask {
+            for savedID in ["a", "b"] {
+                let api = HeldMovesTasksAPI(tasks: fourRoots)
+                let state = makeMoveOrderingState(api: api)
+                api.finishAllMoves()
+                api.holdsSaves = true
+
+                await press(.down, "a", in: state)
+                let saving = Task { await save(state, state.tasks.first { $0.id == savedID }!, state.primaryPane) }
+                await waitUntil { api.savedTaskIDs == [savedID] }
+                await state.flushPendingMoves()
+                api.finishSaves()
+                await saving.value
+
+                XCTAssertEqual(tasksSortedByGooglePosition(state.tasks).map(\.id), ["b", "a", "c", "d"], "\(name) of \(savedID)")
+                XCTAssertEqual(api.order, ["b", "a", "c", "d"], "\(name) of \(savedID)")
+            }
+        }
+    }
+
+    func testASaveBeforeMakeSubtaskIsSentKeepsTheNewParent() async {
+        for (name, save) in savesOfATask {
+            let api = HeldMovesTasksAPI(tasks: fourRoots)
+            let state = makeMoveOrderingState(api: api)
+            api.finishAllMoves()
+
+            await press(.makeSubtask, "c", in: state)
+            await save(state, state.tasks.first { $0.id == "c" }!, state.primaryPane)
+            XCTAssertEqual(state.subtasks(of: "b").map(\.id), ["c"], name)
+
+            await state.flushPendingMoves()
+            XCTAssertEqual(api.moves, ["c first"], name)
+        }
+    }
+
+    /// Completing a parent saves its open subtasks too; one just moved keeps
+    /// its place.
+    func testCompletingAParentKeepsAMoveAmongItsSubtasks() async {
+        let tasks = [
+            makeTask(id: "p", position: "00000001"),
+            makeTask(id: "p1", parent: "p", position: "00000001"),
+            makeTask(id: "p2", parent: "p", position: "00000002"),
+            makeTask(id: "p3", parent: "p", position: "00000003")
+        ]
+        let api = HeldMovesTasksAPI(tasks: tasks)
+        let state = makeMoveOrderingState(api: api)
+        state.tasks = tasks
+        api.finishAllMoves()
+
+        await press(.up, "p3", in: state)
+        await press(.up, "p3", in: state)
+        await state.toggleTask(state.tasks.first { $0.id == "p" }!)
+
+        XCTAssertEqual(api.savedTaskIDs.sorted(), ["p", "p1", "p2", "p3"])
+        XCTAssertEqual(state.subtasks(of: "p").map(\.id), ["p3", "p1", "p2"])
+    }
+
     /// When the second fails too, the task goes back to where Google has it,
     /// not to where the first burst left it.
     func testTwoFailedMoveBurstsRestoreTheOrderBeforeTheFirst() async {
@@ -2482,8 +2593,32 @@ private final class HeldMovesTasksAPI: TasksAPIProtocol {
         throw APIError.serverError(501, "Not implemented")
     }
 
+    /// Like Google's PATCH: takes everything but the task's place, and answers
+    /// with the place Google has at that moment.
     func updateTask(listId: String, taskId: String, task: TaskItem) async throws -> TaskItem {
-        throw APIError.serverError(501, "Not implemented")
+        guard let index = tasks.firstIndex(where: { $0.id == taskId }) else { throw APIError.serverError(404, "Not found") }
+        var saved = task.stampedAsModified()
+        saved.parent = tasks[index].parent
+        saved.position = tasks[index].position
+        tasks[index] = saved
+        savedTaskIDs.append(taskId)
+        if holdsSaves {
+            await withCheckedContinuation { heldSaves.append($0) }
+        }
+        return saved
+    }
+
+    /// While true, a save's answer waits for `finishSaves()`.
+    var holdsSaves = false
+    /// Tasks saved, in the order the saves arrived.
+    private(set) var savedTaskIDs: [String] = []
+    private var heldSaves: [CheckedContinuation<Void, Never>] = []
+
+    func finishSaves() {
+        holdsSaves = false
+        let waiting = heldSaves
+        heldSaves = []
+        waiting.forEach { $0.resume() }
     }
 
     func deleteTask(listId: String, taskId: String) async throws {}
