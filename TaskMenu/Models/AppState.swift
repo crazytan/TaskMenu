@@ -1956,12 +1956,15 @@ final class AppState {
                 do {
                     // The optimistic order already matches the server outcome;
                     // exact server positions reconcile on the next refresh.
-                    _ = try await api.moveTask(
+                    let moved = try await api.moveTask(
                         listId: move.listID,
                         taskId: move.taskID,
                         parentId: move.destination.parentID,
                         previousTaskId: move.destination.previousTaskID
                     )
+                    if queuedMoves.first === move {
+                        adoptStamp(ofMoved: moved, in: move.listID)
+                    }
                 } catch {
                     failure = error
                 }
@@ -2014,6 +2017,23 @@ final class AppState {
         }
         if !laterMoves.contains(where: { $0.taskID == failed.taskID }) {
             handleError(error)
+        }
+    }
+
+    /// Keeps the `updated` stamp Google gave a task it just moved, so the
+    /// next offline edit of it is checked against Google's current copy, not
+    /// one that only looks changed elsewhere. Only while the local copy has
+    /// the same fields: otherwise the stamp may cover a change this device
+    /// has not seen, which the conflict check must still catch.
+    private func adoptStamp(ofMoved moved: TaskItem, in listID: String) {
+        guard let local = tasks(in: listID).first(where: { $0.id == moved.id }),
+              local.updated != moved.updated,
+              PendingEditQueue.hasSameFields(local, moved)
+        else { return }
+        commitTaskChange(to: listID) { tasks in
+            if let index = tasks.firstIndex(where: { $0.id == moved.id }) {
+                tasks[index] = tasks[index].with(updated: .some(moved.updated))
+            }
         }
     }
 
@@ -2110,7 +2130,7 @@ final class AppState {
         do {
             // The returned position is not comparable with the cached sibling
             // positions (same reason as `addSubtask`); the next refresh reconciles.
-            _ = try await api.moveTask(
+            let moved = try await api.moveTask(
                 listId: sourceListID,
                 taskId: task.id,
                 parentId: nil,
@@ -2118,6 +2138,7 @@ final class AppState {
                 destinationListId: destinationListID
             )
             guard isSignedIn else { return }
+            adoptStamp(ofMoved: moved, in: destinationListID)
             let dueDateNotificationService = dueDateNotificationService
             await enqueueNotificationWork {
                 await dueDateNotificationService.removeNotifications(forTaskIDs: movedIDs, inListID: sourceListID)
