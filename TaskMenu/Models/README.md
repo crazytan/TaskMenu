@@ -16,6 +16,7 @@ Models hold the app's main state container and Google Tasks data shapes. Keep th
 ## AppState Rules
 
 - `reduceTransparency` is a persistent, off-by-default appearance preference for a solid popover background; it applies immediately without rebuilding the task UI.
+- `markdownNotesEnabled` (`Constants.UserDefaults.markdownNotesEnabledKey`) is a persistent, on-by-default preference: the task editor gets a View / Edit switch in place of its "Edit Task" title (View formats the notes, Edit shows the plain text as before) and list previews drop Markdown markers. Editors read it once at load.
 - `notesPreviewEnabled` (`Constants.UserDefaults.notesPreviewEnabledKey`) is a persistent, on-by-default preference for the grey notes preview under task titles in the list; turning it off reloads the rows at their old 34 pt height.
 
 - Treat `AppState` as the only view-facing mutation surface. Views call methods such as `loadTaskLists()`, `createTaskList(title:)`, `renameTaskList(_:to:)`, `deletionSummary(forList:)`, `deleteTaskList(_:)`, `refreshTasks()`, `addTask(title:)`, `addSubtask(title:parentId:)`, `toggleTask(_:)`, `updateTask(_:)`, `deleteTask(_:)`, `moveTask(_:toParent:after:)`, `moveTask(_:toList:)`, `expandTask(_:)`, and update-check helpers. `addTask(title:)` and `addSubtask(title:parentId:)` return the created task so a view can flash the new row.

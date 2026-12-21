@@ -624,7 +624,21 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
                     notes: "Reference: https://developers.google.com/tasks/reference/rest\nQuestions to support@example.com",
                     position: 3
                 ),
-                task("completed-root", "Completed root task", notes: "Completed notes are dimmed.", status: .completed, position: 4),
+                task(
+                    "markdown-task",
+                    "Prepare launch review",
+                    notes: """
+                    # Agenda
+                    **Owner:** Sam, due _Friday_
+                    - [x] Draft the release notes
+                    - [ ] Check `v1.8` build
+                    - [ ] Ask design for screenshots
+                    Spec: [launch doc](https://example.com/launch)
+                    > Keep it under 30 minutes
+                    """,
+                    position: 4
+                ),
+                task("completed-root", "Completed root task", notes: "Completed notes are dimmed.", status: .completed, position: 5),
                 task("completed-child", "Completed subtask aligned left", status: .completed, parent: "active-parent", position: 1)
             ],
             "seeded-due-dates": [

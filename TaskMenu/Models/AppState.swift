@@ -258,6 +258,15 @@ final class AppState {
         }
     }
 
+    /// Notes formatted as Markdown (#42): a View mode in the editor and
+    /// marker-free list previews. Display only; notes are saved as typed.
+    /// Persisted; on by default.
+    var markdownNotesEnabled: Bool {
+        didSet {
+            userDefaults.set(markdownNotesEnabled, forKey: Constants.UserDefaults.markdownNotesEnabledKey)
+        }
+    }
+
     /// Two-pane popover preference. Persisted; off by default. Turning it on
     /// while signed in gives the secondary pane a list and loads it; turning
     /// it off tears nothing down, so the secondary remembers its selection.
@@ -717,6 +726,9 @@ final class AppState {
         self.reduceTransparency = userDefaults.bool(forKey: Constants.UserDefaults.reduceTransparencyKey)
         self.notesPreviewEnabled = userDefaults.object(
             forKey: Constants.UserDefaults.notesPreviewEnabledKey
+        ) as? Bool ?? true
+        self.markdownNotesEnabled = userDefaults.object(
+            forKey: Constants.UserDefaults.markdownNotesEnabledKey
         ) as? Bool ?? true
         self.isSignedIn = authService.isSignedIn
         self.googleAccountProfile = authService.accountProfile

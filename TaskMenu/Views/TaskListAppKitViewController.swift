@@ -892,6 +892,7 @@ final class TaskListAppKitViewController: NSViewController {
             _ = pane.isSortReversed
             _ = appState.sideBySideListsEnabled
             _ = appState.notesPreviewEnabled
+            _ = appState.markdownNotesEnabled
         } onChange: { [weak self] in
             self?.renderListScreen()
         }
