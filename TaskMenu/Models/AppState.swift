@@ -2540,7 +2540,7 @@ final class AppState {
     private func savePendingEdits() {
         guard isSignedIn, !isDemoMode else { return }
         if pendingEdits.isEmpty, pendingEditConflicts.isEmpty {
-            pendingEditStore.clear()
+            pendingEditStore.clearQueue()
             return
         }
         pendingEditStore.save(PendingEditSnapshot(

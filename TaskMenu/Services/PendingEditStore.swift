@@ -26,7 +26,15 @@ struct PendingEditSnapshot: Codable, Sendable, Equatable {
 protocol PendingEditStoring: Sendable {
     func load() -> PendingEditSnapshot?
     func save(_ snapshot: PendingEditSnapshot)
+    /// Sign-out: removes everything saved, files set aside included.
     func clear()
+    /// The queue was sent: removes the saved queue, but keeps anything set
+    /// aside because it could not be read.
+    func clearQueue()
+}
+
+extension PendingEditStoring {
+    func clearQueue() { clear() }
 }
 
 /// Default for tests and `--testing-window`: remembers nothing.
@@ -38,8 +46,15 @@ struct NoOpPendingEditStore: PendingEditStoring {
 
 /// One JSON file in Application Support, not Caches: these are the user's
 /// unsent changes, and the system may purge Caches.
+///
+/// A file this version cannot read (damaged, or saved by a newer version
+/// with another schema) is never deleted: it is renamed to
+/// `PendingEdits-unreadable-<time>.json` beside it, so the edits it holds
+/// can still be recovered, and the app starts a new queue. Sign-out's
+/// `clear()` removes those files too.
 struct FilePendingEditStore: PendingEditStoring {
     static let fileName = "PendingEdits.json"
+    static let setAsidePrefix = "PendingEdits-unreadable-"
 
     let fileURL: URL
 
@@ -60,10 +75,28 @@ struct FilePendingEditStore: PendingEditStoring {
         guard let snapshot = try? JSONDecoder().decode(PendingEditSnapshot.self, from: data),
               snapshot.schemaVersion == PendingEditSnapshot.currentSchemaVersion
         else {
-            clear()
+            setAside()
             return nil
         }
         return snapshot
+    }
+
+    /// Moves the queue file out of the way, keeping its contents.
+    private func setAside() {
+        let stamp = ISO8601DateFormatter().string(from: Date())
+            .replacingOccurrences(of: ":", with: "-")
+        let directory = fileURL.deletingLastPathComponent()
+        var destination = directory.appendingPathComponent("\(Self.setAsidePrefix)\(stamp).json")
+        var attempt = 1
+        while FileManager.default.fileExists(atPath: destination.path) {
+            attempt += 1
+            destination = directory.appendingPathComponent("\(Self.setAsidePrefix)\(stamp)-\(attempt).json")
+        }
+        do {
+            try FileManager.default.moveItem(at: fileURL, to: destination)
+        } catch {
+            // Left in place if it cannot be moved.
+        }
     }
 
     func save(_ snapshot: PendingEditSnapshot) {
@@ -79,7 +112,16 @@ struct FilePendingEditStore: PendingEditStoring {
         }
     }
 
-    func clear() {
+    func clearQueue() {
         try? FileManager.default.removeItem(at: fileURL)
+    }
+
+    func clear() {
+        clearQueue()
+        let directory = fileURL.deletingLastPathComponent()
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        for name in names where name.hasPrefix(Self.setAsidePrefix) {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        }
     }
 }
