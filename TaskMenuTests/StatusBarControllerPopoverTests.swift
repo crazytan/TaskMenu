@@ -1,7 +1,8 @@
 import XCTest
 @testable import TaskMenu
 
-/// Covers the idempotency guard behind `StatusBarController.showPopover()`.
+/// Covers the idempotency guard behind `StatusBarController.showPopover()` and
+/// the veto behind its `popoverShouldClose(_:)`.
 ///
 /// `showPopover()` itself is not driven end to end here: `StatusBarController`
 /// keeps its `NSStatusItem`/`NSPopover` `private` (no existing test in this
@@ -22,5 +23,12 @@ final class StatusBarControllerPopoverTests: XCTestCase {
         // This is the idempotency guarantee: a second `showPopover()` call
         // while the popover is visible must not toggle it closed.
         XCTAssertFalse(PopoverPresentationDecision.shouldPresent(isPopoverAlreadyShown: true))
+    }
+
+    /// What `popoverShouldClose(_:)` answers, for AppKit's own transient close
+    /// as well as the controller's.
+    func testPopoverMayCloseExceptWhileConfirmingALink() {
+        XCTAssertTrue(PopoverCloseDecision.shouldClose(isConfirmingLink: false))
+        XCTAssertFalse(PopoverCloseDecision.shouldClose(isConfirmingLink: true))
     }
 }

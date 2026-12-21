@@ -209,7 +209,7 @@ struct TaskLinkOpener {
     static var system: TaskLinkOpener {
         TaskLinkOpener(
             appResolver: .system,
-            confirmAppLink: TaskAppLinkConfirmation.askWithAlert,
+            confirmAppLink: { TaskAppLinkConfirmation.askWithAlert($0) },
             openURL: { NSWorkspace.shared.open($0) }
         )
     }
@@ -232,9 +232,24 @@ struct TaskLinkOpener {
 }
 
 extension TaskAppLinkConfirmation {
+    /// True while `askWithAlert` waits for an answer. `StatusBarController`
+    /// keeps the popover open meanwhile: the alert is a separate window, so
+    /// clicking its buttons would otherwise count as an outside click.
+    @MainActor private(set) static var isShowing = false
+
     /// Shows `makeAlert(for:)` and answers whether "Open in Claude" was clicked.
+    /// Tests replace `runAlert` so no real alert shows.
     @MainActor
-    static func askWithAlert(_ confirmation: TaskAppLinkConfirmation) -> Bool {
+    static func askWithAlert(
+        _ confirmation: TaskAppLinkConfirmation,
+        runAlert: @MainActor (NSAlert) -> NSApplication.ModalResponse = { alert in
+            NSApp.activate()
+            return alert.runModal()
+        }
+    ) -> Bool {
+        let wasShowing = isShowing
+        isShowing = true
+        defer { isShowing = wasShowing }
         let alert = makeAlert(for: confirmation)
         let cancel = alert.buttons.first
         // Return is Cancel's key equivalent, so NSAlert no longer gives it
@@ -243,8 +258,7 @@ extension TaskAppLinkConfirmation {
             filterAlertKey(event) { cancel?.performClick(nil) }
         }
         defer { monitor.map(NSEvent.removeMonitor) }
-        NSApp.activate()
-        return alert.runModal() == .alertSecondButtonReturn
+        return runAlert(alert) == .alertSecondButtonReturn
     }
 
     /// Swallows Escape and calls `onEscape`; passes every other key through.
