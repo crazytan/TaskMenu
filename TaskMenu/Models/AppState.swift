@@ -914,6 +914,7 @@ final class AppState {
         // flight sees the new generation and stops after its current request.
         sessionGeneration += 1
         pendingEditInFlightID = nil
+        adoptedTaskIDs = [:]
         pendingEditSyncTask?.cancel()
         pendingEdits = PendingEditQueue()
         pendingEditConflicts = []
@@ -1533,6 +1534,7 @@ final class AppState {
     /// reconcile on the next refresh.
     @discardableResult
     func addSubtask(title: String, parentId: String, in pane: TaskListPane? = nil) async -> TaskItem? {
+        let parentId = currentTaskID(parentId)
         let pane = pane ?? primaryPane
         guard let listId = pane.selectedListId else { return nil }
         if shouldQueueEdit(to: listId) {
@@ -1562,6 +1564,7 @@ final class AppState {
     }
 
     func toggleTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
+        let task = withCurrentTaskIDs(task)
         let pane = pane ?? primaryPane
         guard let listId = pane.selectedListId else { return }
         // Hand over a pending Move burst first: its place is counted among
@@ -1656,6 +1659,7 @@ final class AppState {
     }
 
     func updateTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
+        let task = withCurrentTaskIDs(task)
         let pane = pane ?? primaryPane
         guard let listId = pane.selectedListId else { return }
         if shouldQueueEdit(to: listId) {
@@ -1691,6 +1695,7 @@ final class AppState {
     }
 
     func deleteTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
+        let task = withCurrentTaskIDs(task)
         let pane = pane ?? primaryPane
         guard let listId = pane.selectedListId else { return }
         if shouldQueueEdit(to: listId) {
@@ -1751,6 +1756,9 @@ final class AppState {
         after previousTaskID: String?,
         in pane: TaskListPane? = nil
     ) async {
+        let task = withCurrentTaskIDs(task)
+        let newParentID = newParentID.map(currentTaskID)
+        let previousTaskID = previousTaskID.map(currentTaskID)
         // A pending Move burst goes first, so Google sees the moves in the
         // order they were made.
         enqueuePendingMoveBurst()
@@ -1840,6 +1848,7 @@ final class AppState {
     /// `canReorderTasks(in:)` and the command applies
     /// (`taskMoveDestination(for:taskID:in:rootsReversed:)`).
     func moveTask(_ task: TaskItem, by command: TaskMoveCommand, in pane: TaskListPane? = nil) async {
+        let task = withCurrentTaskIDs(task)
         let pane = pane ?? primaryPane
         guard canReorderTasks(in: pane), let listId = pane.selectedListId else { return }
 
@@ -2057,6 +2066,7 @@ final class AppState {
     /// is undone with `errorMessage` set if the API call fails. Subtasks are
     /// never moved on their own, since that would leave their parent behind.
     func moveTask(_ task: TaskItem, toList destinationListID: String, from pane: TaskListPane? = nil) async {
+        let task = withCurrentTaskIDs(task)
         let pane = pane ?? primaryPane
         let tasks = pane.tasks
         guard let sourceListID = pane.selectedListId,
@@ -2628,6 +2638,22 @@ final class AppState {
     /// Google's copy of each list fetched by this replay, for the conflict
     /// check; tasks this replay wrote skip the check.
     private var replayServerTasks: [String: [TaskItem]] = [:]
+    /// Temporary ids of tasks Google has created since, with their real ids.
+    /// A copy taken before the swap (an open editor) still carries the
+    /// temporary id; every task mutation maps it first (`currentTaskID`).
+    private var adoptedTaskIDs: [String: String] = [:]
+
+    /// The id Google knows `id` by: the real one once a task created offline
+    /// has been sent.
+    private func currentTaskID(_ id: String) -> String {
+        adoptedTaskIDs[id] ?? id
+    }
+
+    /// `task` with its id and parent mapped through `currentTaskID`.
+    private func withCurrentTaskIDs(_ task: TaskItem) -> TaskItem {
+        task.with(id: currentTaskID(task.id), parent: .some(task.parent.map(currentTaskID)))
+    }
+
     /// The queued edit whose request is in flight: edits made meanwhile are
     /// queued after it, never merged into it (`PendingEditQueue.enqueue`).
     private var pendingEditInFlightID: UUID?
@@ -2836,6 +2862,7 @@ final class AppState {
     /// Swaps a task's temporary id for Google's, in the queue, the list, and
     /// its subtasks' parent links.
     private func adoptCreatedTask(temporaryID: String, created: TaskItem, in listID: String) {
+        adoptedTaskIDs[temporaryID] = created.id
         pendingEdits.replaceTaskID(temporaryID, with: created.id)
         pendingEdits.rebase(taskID: created.id, updated: created.updated)
         commitTaskChange(to: listID) { tasks in
