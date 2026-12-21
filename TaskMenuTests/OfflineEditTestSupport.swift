@@ -22,6 +22,7 @@ actor ServerTasksAPI: TasksAPIProtocol {
     private var pausedContinuation: CheckedContinuation<Void, Never>?
     private(set) var isPaused = false
     private var lostReplies: [String: Bool] = [:]
+    private var stampsMoves = false
 
     init(taskLists: [TaskList], tasksByListID: [String: [TaskItem]]) {
         self.taskLists = taskLists
@@ -50,6 +51,12 @@ actor ServerTasksAPI: TasksAPIProtocol {
     /// when the app quits.
     func loseReply(startingWith prefix: String, hanging: Bool = false) {
         lostReplies[prefix] = hanging
+    }
+
+    /// Whether a move gives the moved task a new `updated` stamp. Whether
+    /// Google does is not documented; the default keeps the stamp.
+    func setStampsMoves(_ stamps: Bool) {
+        stampsMoves = stamps
     }
 
     func resume() {
@@ -137,6 +144,11 @@ actor ServerTasksAPI: TasksAPIProtocol {
             }
         }
         throw APIError.networkError(URLError(.networkConnectionLost))
+    }
+
+    private func restampedIfMoved(_ taskID: String, in tasks: [TaskItem]) -> [TaskItem] {
+        guard stampsMoves else { return tasks }
+        return tasks.map { $0.id == taskID ? Self.copy($0, updated: nextUpdated()) : $0 }
     }
 
     private func nextUpdated() -> String {
@@ -255,9 +267,9 @@ actor ServerTasksAPI: TasksAPIProtocol {
                 previousTaskId: previousTaskId
             ) else { throw APIError.serverError(400, nil) }
             tasksByListID[listId] = result.source
-            tasksByListID[destinationListId] = result.destination
+            tasksByListID[destinationListId] = restampedIfMoved(taskId, in: result.destination)
             try await reply(to: line)
-            return result.movedTask
+            return tasksByListID[destinationListId]?.first { $0.id == taskId } ?? result.movedTask
         }
         guard let reordered = tasksReorderedAfterMove(
             source,
@@ -265,9 +277,9 @@ actor ServerTasksAPI: TasksAPIProtocol {
             newParentID: parentId,
             previousTaskID: previousTaskId
         ) else { throw APIError.serverError(400, nil) }
-        tasksByListID[listId] = reordered
+        tasksByListID[listId] = restampedIfMoved(taskId, in: reordered)
         try await reply(to: line)
-        return reordered.first { $0.id == taskId } ?? source[0]
+        return tasksByListID[listId]?.first { $0.id == taskId } ?? source[0]
     }
 }
 
