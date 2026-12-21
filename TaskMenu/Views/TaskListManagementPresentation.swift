@@ -15,6 +15,11 @@ enum TaskListManagementPresentation {
     /// account's default list.
     static let defaultListDeleteNote = "The default list can't be deleted"
 
+    /// The question asked before deleting a list.
+    static func deleteAlert(for summary: TaskListDeletionSummary) -> InAppAlert {
+        InAppAlert(icon: .warning, title: "", message: "", buttons: [])
+    }
+
     /// The confirmation's question, with every task counted, subtasks and
     /// completed tasks included.
     static func deleteConfirmationTitle(for summary: TaskListDeletionSummary) -> String {

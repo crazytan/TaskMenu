@@ -128,7 +128,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
     /// Opens a link clicked in the notes (or pressed with VoiceOver), asking
     /// first for an app link. Tests inject one that records instead of opening.
-    var linkOpener: TaskLinkOpener = .system
+    var linkOpener: TaskLinkOpener = .system()
 
     func textDidChange(_ notification: Notification) {
         notesPlaceholderLabel.isHidden = !notesTextView.string.isEmpty

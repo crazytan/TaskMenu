@@ -200,8 +200,8 @@ final class TaskListHeaderView: NSView {
     }
 
     var isRefreshEnabled: Bool { refreshButton.isEnabled }
-    /// For tests: the list picker's "New List…" item.
-    var newListMenuItemForTesting: NSMenuItem? { newListMenuItem }
+    /// For tests: the list picker's menu, as it would pop up now.
+    var listPickerMenu: NSMenu? { listPopup.menu }
     /// For tests: what a click on the Refresh button does.
     func pressRefresh() { refreshButton.onPress?() }
 

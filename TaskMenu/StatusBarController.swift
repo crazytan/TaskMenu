@@ -318,7 +318,7 @@ enum PopoverClickHandling {
         eventWindow: NSWindow?,
         popoverWindow: NSWindow?,
         statusItemWindow: NSWindow?,
-        isConfirmingLink: Bool
+        isConfirmingLink: Bool = false
     ) -> Bool {
         guard PopoverCloseDecision.shouldClose(isConfirmingLink: isConfirmingLink) else { return false }
         guard let eventWindow else { return true }

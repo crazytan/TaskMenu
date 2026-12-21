@@ -377,36 +377,19 @@ final class TaskLinkTests: XCTestCase {
         }
     }
 
-    /// macOS 27 reports a click on a notes link from inside a gesture
-    /// recognizer's action, where an alert gets no Return or Escape. So the
-    /// question must wait until the click has been handled, and must not hold
-    /// up the main queue (main-actor work) while it shows.
+    /// The question takes keyboard focus, so it waits until the text view has
+    /// finished with the click.
     @MainActor
     func testAppLinkInNotesAsksOnlyAfterTheClickIsHandled() throws {
         let (controller, notes, links) = try notesWithAppLink(confirm: false)
-        var asked = 0
-        var mainQueueRan = false
-        controller.linkOpener.confirmAppLink = { _ in
-            asked += 1
-            DispatchQueue.main.async { mainQueueRan = true }
-            // Stands in for the alert's own loop.
-            let deadline = Date().addingTimeInterval(1)
-            while !mainQueueRan, Date() < deadline {
-                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-            }
-            return false
-        }
 
         notes.clicked(onLink: claudeURL, at: (notes.string as NSString).range(of: "claude://").location)
-        XCTAssertEqual(asked, 0, "not while the click is being handled")
+        XCTAssertTrue(links.confirmations.isEmpty, "not while the click is being handled")
 
-        let deadline = Date().addingTimeInterval(10)
-        while asked == 0, Date() < deadline {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-        }
-        XCTAssertEqual(asked, 1)
-        XCTAssertTrue(mainQueueRan, "the main queue runs while the question shows")
+        waitForConfirmation(links)
+        XCTAssertEqual(links.confirmations.count, 1)
         XCTAssertTrue(links.openedURLs.isEmpty)
+        withExtendedLifetime(controller) {}
     }
 
     /// `clicked(onLink:at:)` is the path both a mouse click and VoiceOver's
@@ -463,60 +446,58 @@ final class TaskLinkTests: XCTestCase {
     func testAnAppLinkWithNoNamedAppStillAsksAndNamesItsScheme() {
         let links = LinkOpenRecorder(confirmAnswer: false)
         let opener = links.opener(appResolver: TaskAppLinkResolver { _ in nil })
-        XCTAssertFalse(opener.open(URL(string: "slack://channel?id=C1")!))
+        opener.open(URL(string: "slack://channel?id=C1")!)
         XCTAssertEqual(links.confirmations.map(\.appName), ["slack"])
         XCTAssertTrue(links.openedURLs.isEmpty)
     }
 
     @MainActor
-    func testTheConfirmationNamesTheAppShowsTheFullURLAndDefaultsToCancel() {
+    func testTheConfirmationNamesTheAppShowsTheFullURLAndOffersCancelFirst() {
         let url = URL(string: "claude://claude.ai/code/session_01AbC?prompt=Run%20the%20tests&x=1")!
-        let alert = TaskAppLinkConfirmation.makeAlert(for: TaskAppLinkConfirmation(appName: "Claude", url: url))
+        let alert = TaskAppLinkConfirmation(appName: "Claude", url: url).alert
 
-        XCTAssertEqual(alert.messageText, "Open this link in Claude?")
-        XCTAssertEqual(alert.informativeText, url.absoluteString)
-        XCTAssertEqual(alert.buttons.map(\.title), ["Cancel", "Open in Claude"])
-        XCTAssertEqual(alert.buttons.first?.keyEquivalent, "\r", "Return cancels")
-        XCTAssertEqual(alert.buttons.last?.keyEquivalent, "", "opening takes a click")
+        XCTAssertEqual(alert.title, "Open this link in Claude?")
+        XCTAssertEqual(alert.message, url.absoluteString)
+        XCTAssertEqual(alert.icon, .application(opening: url))
+        XCTAssertEqual(alert.buttons, [.cancel, .init(title: "Open in Claude", role: .regular)])
     }
 
-    /// `StatusBarController` keeps the popover open while `isShowing` is true,
-    /// so it must cover the whole alert and clear for every answer.
+    /// The real opener asks through the alert service, and only its "Open in
+    /// …" button opens the link.
     @MainActor
-    func testTheConfirmationIsMarkedShowingOnlyWhileItsAlertRuns() {
-        let confirmation = TaskAppLinkConfirmation(appName: "Claude", url: URL(string: "claude://resume/1")!)
-        let answers: [(NSApplication.ModalResponse, Bool)] = [
-            (.alertFirstButtonReturn, false), (.alertSecondButtonReturn, true), (.abort, false), (.stop, false)
-        ]
-        for (response, opens) in answers {
-            XCTAssertFalse(TaskAppLinkConfirmation.isShowing)
-            var wasShowing = false
-            let answer = TaskAppLinkConfirmation.askWithAlert(confirmation) { _ in
-                wasShowing = TaskAppLinkConfirmation.isShowing
-                return response
-            }
-            XCTAssertEqual(answer, opens)
-            XCTAssertTrue(wasShowing)
-            XCTAssertFalse(TaskAppLinkConfirmation.isShowing)
+    func testTheSystemOpenerAsksThroughTheAlertService() throws {
+        for (role, opens) in [(InAppAlert.Button.Role.cancel, false), (.regular, true)] {
+            let alerts = AlertService()
+            var opener = TaskLinkOpener.system(alerts: alerts)
+            opener.appResolver = Self.claudeResolver
+            var opened: [URL] = []
+            opener.openURL = { opened.append($0) }
+
+            opener.open(claudeURL)
+            XCTAssertTrue(opened.isEmpty, "nothing opens before the answer")
+            let alert = try XCTUnwrap(alerts.current)
+            XCTAssertEqual(alert, TaskAppLinkConfirmation(appName: "Claude", url: claudeURL).alert)
+            alerts.answer(try XCTUnwrap(alert.buttons.first { $0.role == role }))
+            XCTAssertEqual(opened, opens ? [claudeURL] : [])
         }
     }
 
+    /// The editor and the list ask through their app state's service, the one
+    /// the popover draws.
     @MainActor
-    func testEscapeCancelsTheConfirmationAndOtherKeysPassThrough() throws {
-        func key(_ characters: String, _ keyCode: UInt16) throws -> NSEvent {
-            try XCTUnwrap(NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
-                context: nil, characters: characters, charactersIgnoringModifiers: characters,
-                isARepeat: false, keyCode: keyCode
-            ))
-        }
-        var cancelled = 0
-        XCTAssertNil(TaskAppLinkConfirmation.filterAlertKey(try key("\u{1b}", 53)) { cancelled += 1 })
-        XCTAssertEqual(cancelled, 1, "Escape presses Cancel")
+    func testTheEditorAsksThroughTheAppStatesAlertService() throws {
+        let task = makeTask(id: "1", title: "Task", notes: "Resume claude://resume/1")
+        let state = makeIsolatedAppState()
+        state.tasks = [task]
+        let controller = TaskDetailAppKitViewController(appState: state, task: task, onDismiss: {})
+        _ = controller.view
+        controller.linkOpener.appResolver = Self.claudeResolver
+        controller.linkOpener.openURL = { _ in XCTFail("opened without an answer") }
 
-        let returnKey = try key("\r", 36)
-        XCTAssertTrue(TaskAppLinkConfirmation.filterAlertKey(returnKey) { cancelled += 1 } === returnKey)
-        XCTAssertEqual(cancelled, 1, "Return is left to the default button (Cancel)")
+        controller.linkOpener.open(claudeURL)
+        XCTAssertEqual(state.alerts.current?.title, "Open this link in Claude?")
+        state.alerts.cancel()
+        XCTAssertNil(state.alerts.current)
     }
 
     // MARK: - Helpers
@@ -648,7 +629,7 @@ final class TaskLinkTests: XCTestCase {
     }
 }
 
-/// Stands in for the alert and `NSWorkspace` in link tests: records each
+/// Stands in for the question and `NSWorkspace` in link tests: records each
 /// app-link confirmation (answered with `confirmAnswer`) and each opened URL.
 @MainActor
 final class LinkOpenRecorder {
@@ -663,9 +644,9 @@ final class LinkOpenRecorder {
     func opener(appResolver: TaskAppLinkResolver) -> TaskLinkOpener {
         TaskLinkOpener(
             appResolver: appResolver,
-            confirmAppLink: { [unowned self] confirmation in
+            confirmAppLink: { [unowned self] confirmation, answer in
                 confirmations.append(confirmation)
-                return confirmAnswer
+                answer(confirmAnswer)
             },
             openURL: { [unowned self] url in openedURLs.append(url) }
         )

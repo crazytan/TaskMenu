@@ -39,10 +39,8 @@ final class TaskListAppKitViewController: NSViewController {
     func canOpenTasks() -> Bool { contentView.canOpenTasks }
     /// Presses the header's Refresh button, as a click would.
     func pressRefreshButton() { headerView.pressRefresh() }
-    /// The list picker's "New List…" item as it would pop up now.
-    var newListMenuItem: NSMenuItem? { headerView.newListMenuItemForTesting }
-    /// The header's "…" menu as it would pop up now.
-    func overflowMenu() -> NSMenu { headerView.overflowMenu() }
+    /// The list picker's menu as it would pop up now.
+    var listPickerMenu: NSMenu? { headerView.listPickerMenu }
     private let searchBarView = TaskSearchBarView()
     private let quickAddView = TaskQuickAddView()
     private let contentView = TaskListContentView()

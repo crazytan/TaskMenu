@@ -202,14 +202,14 @@ struct TaskAppLinkConfirmation: Equatable, Sendable {
 @MainActor
 struct TaskLinkOpener {
     var appResolver: TaskAppLinkResolver
-    /// True to open. `.system` shows `TaskAppLinkConfirmation.askWithAlert`.
-    var confirmAppLink: @MainActor (TaskAppLinkConfirmation) -> Bool
+    /// Asks, then calls back with true to open.
+    var confirmAppLink: @MainActor (TaskAppLinkConfirmation, @escaping @MainActor (Bool) -> Void) -> Void
     var openURL: @MainActor (URL) -> Void
 
-    static var system: TaskLinkOpener {
+    static func system(alerts: AlertService = AlertService()) -> TaskLinkOpener {
         TaskLinkOpener(
             appResolver: .system,
-            confirmAppLink: { TaskAppLinkConfirmation.askWithAlert($0) },
+            confirmAppLink: { confirmation, _ in alerts.present(confirmation.alert) { _ in } },
             openURL: { NSWorkspace.shared.open($0) }
         )
     }
@@ -219,15 +219,16 @@ struct TaskLinkOpener {
         !["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "")
     }
 
-    /// Opens `url`, asking first for an app link. Returns whether it opened.
-    @discardableResult
-    func open(_ url: URL) -> Bool {
-        if Self.isAppLink(url) {
-            let appName = appResolver.appName(url) ?? url.scheme ?? "another app"
-            guard confirmAppLink(TaskAppLinkConfirmation(appName: appName, url: url)) else { return false }
+    /// Opens `url`, asking first for an app link.
+    func open(_ url: URL) {
+        guard Self.isAppLink(url) else {
+            openURL(url)
+            return
         }
-        openURL(url)
-        return true
+        let appName = appResolver.appName(url) ?? url.scheme ?? "another app"
+        confirmAppLink(TaskAppLinkConfirmation(appName: appName, url: url)) { [openURL] confirmed in
+            if confirmed { openURL(url) }
+        }
     }
 
     /// `open(_:)` for a click `NSTextView` reports: an app link asks once the
@@ -243,13 +244,17 @@ struct TaskLinkOpener {
         }
         RunLoop.main.perform {
             MainActor.assumeIsolated {
-                _ = open(url)
+                open(url)
             }
         }
     }
 }
 
 extension TaskAppLinkConfirmation {
+    var alert: InAppAlert {
+        InAppAlert(icon: .application(opening: url), title: "", message: "", buttons: [])
+    }
+
     /// True while `askWithAlert` waits for an answer. `StatusBarController`
     /// keeps the popover open meanwhile: the alert is a separate window, so
     /// clicking its buttons would otherwise count as an outside click.
