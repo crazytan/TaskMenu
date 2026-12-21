@@ -267,6 +267,17 @@ enum MarkdownNotesParser {
 /// list preview show.
 @MainActor
 enum MarkdownNotesRenderer {
+    /// The grey behind code. Resolved each time it is drawn:
+    /// `withAlphaComponent` alone would keep the light or dark variant that
+    /// was current when the notes were rendered.
+    private static let codeBackground = NSColor(name: nil) { appearance in
+        var color = NSColor.clear
+        appearance.performAsCurrentDrawingAppearance {
+            color = NSColor.secondaryLabelColor.withAlphaComponent(0.12)
+        }
+        return color
+    }
+
     static func render(
         _ source: String,
         font: NSFont,
@@ -306,7 +317,7 @@ enum MarkdownNotesRenderer {
                     attributes: [
                         .font: mono,
                         .foregroundColor: color,
-                        .backgroundColor: NSColor.secondaryLabelColor.withAlphaComponent(0.12)
+                        .backgroundColor: codeBackground
                     ]
                 ))
             case .rule:
@@ -392,7 +403,7 @@ enum MarkdownNotesRenderer {
                 let size = (attributes[.font] as? NSFont)?.pointSize ?? 13
                 output.addAttributes([
                     .font: NSFont.monospacedSystemFont(ofSize: size - 1, weight: .regular),
-                    .backgroundColor: NSColor.secondaryLabelColor.withAlphaComponent(0.12)
+                    .backgroundColor: codeBackground
                 ], range: spanRange)
             case .link(let url):
                 // An app link with no app to open it stays plain text, as

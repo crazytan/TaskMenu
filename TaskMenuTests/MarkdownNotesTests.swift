@@ -109,6 +109,24 @@ final class MarkdownNotesTests: XCTestCase {
         XCTAssertEqual(rendered.attribute(.link, at: linkStart, effectiveRange: nil) as? URL, URL(string: "https://example.com/launch"))
     }
 
+    /// The code background must follow light and dark mode while the notes
+    /// stay on screen, not keep the look they were rendered in.
+    func testCodeBackgroundFollowsTheAppearanceItIsDrawnIn() throws {
+        for source in ["`code`", "```\ncode\n```"] {
+            let rendered = MarkdownNotesRenderer.render(source, font: .systemFont(ofSize: 13), color: .labelColor)
+            let background = try XCTUnwrap(rendered.attribute(.backgroundColor, at: 0, effectiveRange: nil) as? NSColor)
+            func white(in name: NSAppearance.Name) throws -> CGFloat {
+                var resolved: NSColor?
+                try XCTUnwrap(NSAppearance(named: name)).performAsCurrentDrawingAppearance {
+                    resolved = background.usingColorSpace(.sRGB)
+                }
+                return try XCTUnwrap(resolved).redComponent
+            }
+            XCTAssertLessThan(try white(in: .aqua), 0.5, source)
+            XCTAssertGreaterThan(try white(in: .darkAqua), 0.5, source)
+        }
+    }
+
     func testRenderedChecklistsShowBoxesThatAreNotLinks() {
         let source = "- [ ] Check build\n- [x] Draft notes"
         let rendered = MarkdownNotesRenderer.render(source, font: .systemFont(ofSize: 13), color: .labelColor)
