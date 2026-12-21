@@ -844,6 +844,13 @@ final class TaskListAppKitViewController: NSViewController {
     }
 
     private func renderListContent() {
+        // The inline subtask field goes with its parent: deleted, completed or
+        // nested, here, in the other pane or by a refresh. Left set, it would
+        // keep Move and dragging switched off with no field on screen.
+        if let parentID = addingSubtaskParentID,
+           !pane.tasks.contains(where: { $0.id == parentID && $0.parent == nil && !$0.isCompleted }) {
+            closeAddSubtaskField()
+        }
         contentView.render(
             appState: appState,
             pane: pane,

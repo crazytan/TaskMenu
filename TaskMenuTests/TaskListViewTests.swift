@@ -1037,6 +1037,63 @@ final class TaskListViewTests: XCTestCase {
         XCTAssertEqual(outline.selectedRow, 2)
     }
 
+    /// Deleting, completing or nesting the task whose inline subtask field is
+    /// open takes the field away, so Move and dragging come back.
+    @MainActor
+    func testLosingTheParentOfTheSubtaskFieldBringsMoveAndDraggingBack() async throws {
+        let losses: [(String, (AppState) -> Void)] = [
+            ("deleted", { $0.tasks.removeAll { $0.id == "b" || $0.parent == "b" } }),
+            ("completed", { state in
+                for index in state.tasks.indices where ["b", "b1"].contains(state.tasks[index].id) {
+                    state.tasks[index].isCompleted = true
+                }
+            }),
+            ("nested", { state in
+                state.tasks.removeAll { $0.id == "b1" }
+                state.tasks[state.tasks.firstIndex { $0.id == "b" }!].parent = "a"
+            })
+        ]
+        for (what, lose) in losses {
+            let state = makeMoveCommandState()
+            state.isSignedIn = true
+            let page = TaskListAppKitViewController(
+                appState: state, pane: state.primaryPane, onOpenSettings: {}, onRequestClose: {}
+            )
+            let content = try XCTUnwrap(findContentView(in: page.view))
+            let outline = try XCTUnwrap(findOutlineView(in: content))
+            func canMoveAndDrag() -> Bool {
+                let titles = (content.contextMenu(forRow: 0)?.items ?? []).map(\.title)
+                let writer = outline.item(atRow: 0).flatMap { content.outlineView(outline, pasteboardWriterForItem: $0) }
+                XCTAssertEqual(titles.contains("Move Down"), writer != nil, "\(what): Move and dragging go together")
+                return writer != nil
+            }
+            XCTAssertTrue(canMoveAndDrag())
+
+            content.onBeginAddSubtask?(try XCTUnwrap(state.tasks.first { $0.id == "b" }))
+            XCTAssertTrue(rowTitles(in: outline).contains("<add subtask>"))
+            XCTAssertFalse(canMoveAndDrag(), "\(what): off while the field is open")
+
+            // A change elsewhere leaves the field open.
+            state.tasks.append(makeTask(id: "d", title: "D", position: "0009"))
+            for _ in 0..<200 where !rowTitles(in: outline).contains("D") {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            XCTAssertTrue(rowTitles(in: outline).contains("<add subtask>"), what)
+
+            lose(state)
+            for _ in 0..<200 where rowTitles(in: outline).contains("<add subtask>") {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            XCTAssertFalse(rowTitles(in: outline).contains("<add subtask>"), what)
+            XCTAssertTrue(canMoveAndDrag(), "\(what): back once the parent is gone")
+        }
+    }
+
+    @MainActor
+    private func findContentView(in view: NSView) -> TaskListContentView? {
+        (view as? TaskListContentView) ?? view.subviews.lazy.compactMap { self.findContentView(in: $0) }.first
+    }
+
     /// The list scrolls to a moved row once, when the move shows; later
     /// renders (a refresh, a completed task) leave the scroll position alone.
     @MainActor
