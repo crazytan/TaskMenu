@@ -63,10 +63,17 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
     ///   of it, and its offline-created subtasks. Deleting a task Google
     ///   knows replaces its queued updates and moves, and keeps Google's copy
     ///   as the base for the conflict check.
-    mutating func enqueue(_ kind: PendingEdit.Kind, id: UUID = UUID()) {
+    ///
+    /// `sentID` names the edit whose request is in flight. It is never
+    /// merged into or dropped: it leaves the queue when Google answers, and
+    /// would take a newer change with it. A change to the same task is
+    /// queued after it instead, and deleting a task whose create is in
+    /// flight queues a delete that follows the create's real id.
+    mutating func enqueue(_ kind: PendingEdit.Kind, id: UUID = UUID(), sending sentID: UUID? = nil) {
         switch kind {
         case let .update(listID, before, after):
             if let createIndex = edits.lastIndex(where: { $0.createsTask(after.id) }),
+               edits[createIndex].id != sentID,
                case let .createTask(createListID, created) = edits[createIndex].kind {
                 var folded = after
                 folded.parent = created.parent
@@ -74,6 +81,7 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                 return
             }
             if let updateIndex = edits.lastIndex(where: { $0.updatesTask(after.id) }),
+               edits[updateIndex].id != sentID,
                case let .update(_, firstBefore, _) = edits[updateIndex].kind {
                 if Self.hasSameFields(firstBefore, after) {
                     edits.remove(at: updateIndex)
@@ -86,8 +94,9 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
             edits.append(PendingEdit(id: id, kind: kind))
         case let .delete(listID, task):
             let offlineIDs = offlineCreatedSubtree(of: task.id)
-            if offlineIDs.contains(task.id) {
-                edits.removeAll { edit in offlineIDs.contains { edit.refersToTask($0) } }
+            let createIsSent = edits.contains { $0.id == sentID && $0.createsTask(task.id) }
+            if offlineIDs.contains(task.id), !createIsSent {
+                edits.removeAll { edit in edit.id != sentID && offlineIDs.contains { edit.refersToTask($0) } }
                 return
             }
             var base = task
@@ -99,8 +108,9 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                 base = moved
             }
             edits.removeAll { edit in
-                edit.updatesTask(task.id) || edit.movesTask(task.id)
-                    || offlineIDs.contains { edit.refersToTask($0) }
+                edit.id != sentID
+                    && (edit.updatesTask(task.id) || edit.movesTask(task.id)
+                        || offlineIDs.contains { edit.refersToTask($0) })
             }
             edits.append(PendingEdit(id: id, kind: .delete(listID: listID, task: base)))
         case .createList, .createTask, .move:

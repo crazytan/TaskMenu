@@ -913,6 +913,7 @@ final class AppState {
         // Unsynced edits belong to the account that is leaving. A replay in
         // flight sees the new generation and stops after its current request.
         sessionGeneration += 1
+        pendingEditInFlightID = nil
         pendingEditSyncTask?.cancel()
         pendingEdits = PendingEditQueue()
         pendingEditConflicts = []
@@ -2499,7 +2500,7 @@ final class AppState {
     /// at once when Google looks reachable (edits made while earlier ones
     /// wait still go through the queue, so Google gets them in order).
     private func queueEdit(_ kind: PendingEdit.Kind) {
-        pendingEdits.enqueue(kind)
+        pendingEdits.enqueue(kind, sending: pendingEditInFlightID)
         savePendingEdits()
         // The edit is already on screen; save it with the tasks so an
         // offline relaunch shows it too. The queue is not re-applied at
@@ -2627,6 +2628,9 @@ final class AppState {
     /// Google's copy of each list fetched by this replay, for the conflict
     /// check; tasks this replay wrote skip the check.
     private var replayServerTasks: [String: [TaskItem]] = [:]
+    /// The queued edit whose request is in flight: edits made meanwhile are
+    /// queued after it, never merged into it (`PendingEditQueue.enqueue`).
+    private var pendingEditInFlightID: UUID?
     private var replayWrittenTaskIDs: Set<String> = []
 
     private func replayPendingEdits(generation: Int) async {
@@ -2645,7 +2649,9 @@ final class AppState {
 
         while let edit = pendingEdits.edits.first {
             guard generation == sessionGeneration, !Task.isCancelled else { return }
+            pendingEditInFlightID = edit.id
             let outcome = await replay(edit, checkingConflicts: true)
+            pendingEditInFlightID = nil
             guard generation == sessionGeneration else { return }
             switch outcome {
             case .sent:
