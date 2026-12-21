@@ -940,6 +940,80 @@ final class TaskListViewTests: XCTestCase {
         XCTAssertEqual(moves.last?.1, .moveOutOfParent)
     }
 
+    /// A Move shortcut that does nothing must not reach `NSOutlineView`, which
+    /// would read it as an arrow key and select another row; the next press
+    /// would then move that one.
+    @MainActor
+    func testMoveShortcutThatCannotApplyIsUsedUpWithoutChangingTheSelection() throws {
+        let state = makeMoveCommandState()
+        state.tasks.append(makeTask(id: "done", title: "Done", status: .completed, position: "0004"))
+        let content = makeHostedContentView()
+        let outline = try XCTUnwrap(findOutlineView(in: content) as? TaskListOutlineView)
+        let window = try XCTUnwrap(outline.window)
+        var moves: [String] = []
+        content.onMoveTaskCommand = { task, _ in moves.append(task.id) }
+
+        let up = String(UnicodeScalar(NSUpArrowFunctionKey)!)
+        let down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+        let shortcuts: [(name: String, keyCode: UInt16, characters: String, flags: NSEvent.ModifierFlags)] = [
+            ("Move Up", 126, up, [.option, .command]),
+            ("Move Down", 125, down, [.option, .command]),
+            ("Move to Top", 126, up, [.option, .command, .shift]),
+            ("Move to Bottom", 125, down, [.option, .command, .shift]),
+            ("Make Subtask", 30, "]", [.command]),
+            ("Move Out of Parent", 33, "[", [.command])
+        ]
+        /// Presses `names` on `row` (-1 for no selection) both ways a key can
+        /// arrive: as a key equivalent and as a plain key press.
+        func press(_ names: [String]? = nil, on row: Int, _ what: String, line: UInt = #line) throws {
+            for shortcut in shortcuts where names?.contains(shortcut.name) ?? true {
+                let event = try XCTUnwrap(NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: shortcut.flags, timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil,
+                    characters: shortcut.characters, charactersIgnoringModifiers: shortcut.characters,
+                    isARepeat: false, keyCode: shortcut.keyCode
+                ))
+                outline.selectRowIndexes(row < 0 ? [] : IndexSet(integer: row), byExtendingSelection: false)
+                XCTAssertTrue(window.makeFirstResponder(outline))
+                XCTAssertTrue(outline.performKeyEquivalent(with: event), "\(shortcut.name), \(what)", line: line)
+                XCTAssertEqual(outline.selectedRow, row, "\(shortcut.name) as a key equivalent, \(what)", line: line)
+                outline.keyDown(with: event)
+                XCTAssertEqual(outline.selectedRow, row, "\(shortcut.name) as a key press, \(what)", line: line)
+            }
+        }
+        func render(showCompleted: Bool = false, addingSubtaskParentID: String? = nil) {
+            content.render(
+                appState: state, showCompleted: showCompleted,
+                expandedCompletedSubtaskParentIDs: [], addingSubtaskParentID: addingSubtaskParentID
+            )
+        }
+
+        // Rows: A, B, B1, C.
+        render()
+        try press(["Move Up", "Move to Top", "Move Out of Parent"], on: 0, "first row")
+        try press(["Move Down", "Move to Bottom", "Move Out of Parent"], on: 3, "last row")
+        try press(["Move Up", "Move Down", "Move to Top", "Move to Bottom", "Make Subtask"], on: 2, "only subtask")
+        try press(on: -1, "nothing selected")
+
+        render(addingSubtaskParentID: "b")
+        try press(on: 0, "while adding a subtask")
+
+        render(showCompleted: true)
+        let doneRow = try XCTUnwrap(rowTitles(in: outline).firstIndex(of: "Done"))
+        try press(on: doneRow, "completed row")
+
+        state.taskSortOrder = .dueDate
+        render()
+        try press(on: 0, "sorted by due date")
+
+        state.taskSortOrder = .myOrder
+        state.searchText = "C"
+        render()
+        try press(on: 0, "searching")
+
+        XCTAssertTrue(moves.isEmpty)
+    }
+
     /// The moved row stays selected after the list re-renders in its new order.
     @MainActor
     func testMovedRowStaysSelectedAfterTheReorder() throws {

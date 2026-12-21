@@ -402,7 +402,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             self?.linkOpener.open(url)
         }
         outlineView.onMoveCommand = { [weak self] command in
-            self?.performMoveCommand(command) ?? false
+            self?.performMoveCommand(command)
         }
         outlineView.registerForDraggedTypes([Self.taskDragType])
         outlineView.setDraggingSourceOperationMask(.move, forLocal: true)
@@ -535,9 +535,9 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         onMoveTaskCommand?(task, command)
     }
 
-    /// Applies a Move command's shortcut to the selected row. Returns false
-    /// (so the key goes on as usual) when no open task row is selected or
-    /// the command cannot apply to it.
+    /// Applies a Move command's shortcut to the selected row. Returns false,
+    /// having done nothing, when no open task row is selected or the command
+    /// cannot apply to it.
     @discardableResult
     func performMoveCommand(_ command: TaskMoveCommand) -> Bool {
         guard isMoveCommandAllowed,
@@ -1698,8 +1698,8 @@ enum TaskListKeyboardCommands {
 final class TaskListOutlineView: NSOutlineView {
     var menuForRow: ((Int) -> NSMenu?)?
     var onActivateSelectedRow: (() -> Void)?
-    /// A Move shortcut was pressed; returns whether it was used.
-    var onMoveCommand: ((TaskMoveCommand) -> Bool)?
+    /// A Move shortcut was pressed. The key is used up whatever this does.
+    var onMoveCommand: ((TaskMoveCommand) -> Void)?
     var onOpenLink: ((URL) -> Void)?
     /// Test seam: where the link-press tracking loop reads its next mouse
     /// event. Nil in the app, which reads the window's event queue.
@@ -1821,13 +1821,18 @@ final class TaskListOutlineView: NSOutlineView {
         return super.performKeyEquivalent(with: event)
     }
 
+    /// Whether `event` is a Move shortcut. It is then used up even when the
+    /// command does nothing (last row, another sort, no selection): passed on,
+    /// `NSOutlineView` reads ⌥⌘↓ as a plain arrow key and selects another
+    /// row, which the next press would move.
     private func handleMoveShortcut(_ event: NSEvent) -> Bool {
         guard let command = TaskMoveCommand(
             keyCode: event.keyCode,
             characters: event.charactersIgnoringModifiers ?? "",
             modifierFlags: event.modifierFlags
         ) else { return false }
-        return onMoveCommand?(command) ?? false
+        onMoveCommand?(command)
+        return true
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
