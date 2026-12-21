@@ -2798,6 +2798,12 @@ final class AppState {
                 )
                 guard isSignedIn else { return .stopped }
                 recordWrite(result)
+                if let destinationListID {
+                    // The task and its subtasks changed lists: copies of
+                    // either list fetched before the move no longer show it.
+                    replayServerTasks[listID] = nil
+                    replayServerTasks[destinationListID] = nil
+                }
                 return .sent
             }
         } catch {

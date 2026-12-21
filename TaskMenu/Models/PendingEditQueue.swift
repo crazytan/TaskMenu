@@ -59,10 +59,11 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
     /// - An update of a task created offline is folded into its create.
     /// - Successive updates of one task become one, keeping the first
     ///   `before` (Google's copy); one that ends where it started is dropped.
+    ///   Updates on either side of a move of the task stay apart.
     /// - Deleting a task created offline drops its create, every later edit
     ///   of it, and its offline-created subtasks. Deleting a task Google
     ///   knows replaces its queued updates and moves, and keeps Google's copy
-    ///   as the base for the conflict check.
+    ///   as the base for the conflict check, and the list Google has it in.
     ///
     /// `sentID` names the edit whose request is in flight. It is never
     /// merged into or dropped: it leaves the queue when Google answers, and
@@ -82,6 +83,9 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
             }
             if let updateIndex = edits.lastIndex(where: { $0.updatesTask(after.id) }),
                edits[updateIndex].id != sentID,
+               // A move in between may take the task to another list: the
+               // earlier update is sent before it, in the old list.
+               !edits[(updateIndex + 1)...].contains(where: { $0.movesTask(after.id) }),
                case let .update(_, firstBefore, _) = edits[updateIndex].kind {
                 if Self.hasSameFields(firstBefore, after) {
                     edits.remove(at: updateIndex)
@@ -99,20 +103,31 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                 edits.removeAll { edit in edit.id != sentID && offlineIDs.contains { edit.refersToTask($0) } }
                 return
             }
+            // The first queued update or move of the task holds Google's
+            // copy and the list Google has it in: a later move to another
+            // list is dropped with it, so the delete goes to that list.
             var base = task
-            if let firstUpdate = edits.first(where: { $0.updatesTask(task.id) }),
-               case let .update(_, before, _) = firstUpdate.kind {
-                base = before
-            } else if let firstMove = edits.first(where: { $0.movesTask(task.id) }),
-                      case let .move(_, moved, _, _, _) = firstMove.kind {
-                base = moved
+            var deleteListID = listID
+            if let first = edits.first(where: { edit in
+                edit.id != sentID && (edit.updatesTask(task.id) || edit.movesTask(task.id))
+            }) {
+                switch first.kind {
+                case let .update(firstListID, before, _):
+                    base = before
+                    deleteListID = firstListID
+                case let .move(firstListID, moved, _, _, _):
+                    base = moved
+                    deleteListID = firstListID
+                default:
+                    break
+                }
             }
             edits.removeAll { edit in
                 edit.id != sentID
                     && (edit.updatesTask(task.id) || edit.movesTask(task.id)
                         || offlineIDs.contains { edit.refersToTask($0) })
             }
-            edits.append(PendingEdit(id: id, kind: .delete(listID: listID, task: base)))
+            edits.append(PendingEdit(id: id, kind: .delete(listID: deleteListID, task: base)))
         case .createList, .createTask, .move:
             edits.append(PendingEdit(id: id, kind: kind))
         }
