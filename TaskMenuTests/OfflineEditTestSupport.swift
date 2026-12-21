@@ -385,7 +385,7 @@ class OfflineEditTestCase: XCTestCase {
         try? keychain.save(key: Constants.Keychain.expirationKey, string: futureExpiration)
     }
 
-    func makeState() -> AppState {
+    func makeState(pendingEditStore: (any PendingEditStoring)? = nil) -> AppState {
         AppState(
             authService: GoogleAuthService(keychain: keychain, session: MockURLProtocol.mockSession()),
             api: api,
@@ -395,7 +395,7 @@ class OfflineEditTestCase: XCTestCase {
             widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher(),
             taskCacheStore: cacheStore,
             taskCacheSaveDelay: .zero,
-            pendingEditStore: editStore,
+            pendingEditStore: pendingEditStore ?? editStore,
             networkMonitor: monitor
         )
     }

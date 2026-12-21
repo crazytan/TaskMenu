@@ -2,8 +2,9 @@ import XCTest
 @testable import TaskMenu
 
 /// `FilePendingEditStore` against a temporary directory: round trip of every
-/// edit kind and of conflicts, missing, corrupt, and newer-schema files,
-/// `clear()`, and the Application Support default location.
+/// edit kind and of conflicts, missing files, corrupt and newer-schema files
+/// kept aside rather than deleted (#30 review, case 9), `clear()`, and the
+/// Application Support default location.
 final class PendingEditStoreTests: XCTestCase {
     private var directoryURL: URL!
 
@@ -72,22 +73,62 @@ final class PendingEditStoreTests: XCTestCase {
         XCTAssertEqual(loaded.conflicts.count, 1)
     }
 
-    func testCorruptFileLoadsAsNilAndIsRemoved() throws {
+    /// Files in the store's directory other than the live queue file.
+    private func filesSetAside(by store: FilePendingEditStore) throws -> [URL] {
+        let contents = (try? FileManager.default.contentsOfDirectory(
+            at: directoryURL,
+            includingPropertiesForKeys: nil
+        )) ?? []
+        return contents.filter { $0.lastPathComponent != store.fileURL.lastPathComponent }
+    }
+
+    func testCorruptFileLoadsAsNilAndIsKeptAside() throws {
         let store = FilePendingEditStore(directoryURL: directoryURL)
         try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         try Data("not json".utf8).write(to: store.fileURL)
 
         XCTAssertNil(store.load())
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.fileURL.path))
+        let aside = try filesSetAside(by: store)
+        XCTAssertEqual(aside.count, 1)
+        XCTAssertEqual(try aside.first.map { try Data(contentsOf: $0) }, Data("not json".utf8))
     }
 
-    func testNewerSchemaLoadsAsNil() {
+    func testNewerSchemaLoadsAsNilAndIsKeptAside() throws {
         let store = FilePendingEditStore(directoryURL: directoryURL)
         var future = makeSnapshot()
         future.schemaVersion = PendingEditSnapshot.currentSchemaVersion + 1
         store.save(future)
+        let saved = try Data(contentsOf: store.fileURL)
 
         XCTAssertNil(store.load())
+        let aside = try filesSetAside(by: store)
+        XCTAssertEqual(aside.count, 1)
+        XCTAssertEqual(try aside.first.map { try Data(contentsOf: $0) }, saved)
+    }
+
+    func testASaveAfterAFileWasSetAsideKeepsIt() throws {
+        let store = FilePendingEditStore(directoryURL: directoryURL)
+        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: store.fileURL)
+        XCTAssertNil(store.load())
+
+        let snapshot = makeSnapshot()
+        store.save(snapshot)
+
+        XCTAssertEqual(store.load(), snapshot)
+        XCTAssertEqual(try filesSetAside(by: store).count, 1)
+    }
+
+    func testClearAlsoRemovesFilesSetAside() throws {
+        let store = FilePendingEditStore(directoryURL: directoryURL)
+        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: store.fileURL)
+        XCTAssertNil(store.load())
+
+        store.clear()
+
+        XCTAssertEqual(try filesSetAside(by: store), [])
     }
 
     func testClearRemovesTheFile() {
@@ -106,5 +147,30 @@ final class PendingEditStoreTests: XCTestCase {
 
         XCTAssertTrue(applicationSupport.contains { path.hasPrefix($0.path) }, path)
         XCTAssertFalse(caches.contains { path.hasPrefix($0.path) }, path)
+    }
+}
+
+/// The app with a real `FilePendingEditStore` whose file could not be read
+/// at launch: emptying the queue later must not delete the file set aside.
+@MainActor
+final class AppStateUnreadableQueueFileTests: OfflineEditTestCase {
+    func testSyncingTheQueueKeepsTheFileSetAsideAtLaunch() async throws {
+        let directoryURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TaskMenu.AppStateUnreadableQueueFileTests.\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directoryURL) }
+        let fileStore = FilePendingEditStore(directoryURL: directoryURL)
+        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: fileStore.fileURL)
+
+        let state = makeState(pendingEditStore: fileStore)
+        await state.loadTaskLists()
+        await api.setOffline(true)
+        monitor.send(false)
+        await state.toggleTask(try XCTUnwrap(liveTask("t2", in: state)))
+        await goOnline(state)
+
+        XCTAssertEqual(state.pendingEditCount, 0)
+        let names = try FileManager.default.contentsOfDirectory(atPath: directoryURL.path)
+        XCTAssertEqual(names.filter { $0.hasPrefix("PendingEdits-unreadable-") }.count, 1, "\(names)")
     }
 }
