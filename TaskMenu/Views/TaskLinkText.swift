@@ -229,6 +229,24 @@ struct TaskLinkOpener {
         openURL(url)
         return true
     }
+
+    /// `open(_:)` for a click `NSTextView` reports: an app link asks once the
+    /// click has been handled. macOS 27 reports the click from inside a
+    /// gesture recognizer's action, and while an alert runs in there, key
+    /// presses mostly wait until it has closed, so Return and Escape did
+    /// nothing. The run loop performs the block rather than the main queue,
+    /// which would stand still, main-actor work included, until the answer.
+    func openAfterCurrentEvent(_ url: URL) {
+        guard Self.isAppLink(url) else {
+            open(url)
+            return
+        }
+        RunLoop.main.perform {
+            MainActor.assumeIsolated {
+                _ = open(url)
+            }
+        }
+    }
 }
 
 extension TaskAppLinkConfirmation {

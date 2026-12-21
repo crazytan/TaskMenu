@@ -368,6 +368,47 @@ final class TaskLinkTests: XCTestCase {
         return (controller, try XCTUnwrap(findNotesTextView(in: controller.view)), links)
     }
 
+    /// The notes ask once the click has been handled; runs the run loop until then.
+    @MainActor
+    private func waitForConfirmation(_ links: LinkOpenRecorder) {
+        let deadline = Date().addingTimeInterval(10)
+        while links.confirmations.isEmpty, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+    }
+
+    /// macOS 27 reports a click on a notes link from inside a gesture
+    /// recognizer's action, where an alert gets no Return or Escape. So the
+    /// question must wait until the click has been handled, and must not hold
+    /// up the main queue (main-actor work) while it shows.
+    @MainActor
+    func testAppLinkInNotesAsksOnlyAfterTheClickIsHandled() throws {
+        let (controller, notes, links) = try notesWithAppLink(confirm: false)
+        var asked = 0
+        var mainQueueRan = false
+        controller.linkOpener.confirmAppLink = { _ in
+            asked += 1
+            DispatchQueue.main.async { mainQueueRan = true }
+            // Stands in for the alert's own loop.
+            let deadline = Date().addingTimeInterval(1)
+            while !mainQueueRan, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            return false
+        }
+
+        notes.clicked(onLink: claudeURL, at: (notes.string as NSString).range(of: "claude://").location)
+        XCTAssertEqual(asked, 0, "not while the click is being handled")
+
+        let deadline = Date().addingTimeInterval(10)
+        while asked == 0, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertEqual(asked, 1)
+        XCTAssertTrue(mainQueueRan, "the main queue runs while the question shows")
+        XCTAssertTrue(links.openedURLs.isEmpty)
+    }
+
     /// `clicked(onLink:at:)` is the path both a mouse click and VoiceOver's
     /// press on a link take in `NSTextView`; it ends in the editor's delegate.
     @MainActor
@@ -377,6 +418,7 @@ final class TaskLinkTests: XCTestCase {
         XCTAssertEqual(notes.textStorage?.attribute(.link, at: start, effectiveRange: nil) as? URL, claudeURL)
 
         notes.clicked(onLink: claudeURL, at: start)
+        waitForConfirmation(links)
         XCTAssertEqual(links.confirmations, [TaskAppLinkConfirmation(appName: "Claude", url: claudeURL)])
         XCTAssertEqual(links.openedURLs, [claudeURL])
         withExtendedLifetime(controller) {}
@@ -388,6 +430,7 @@ final class TaskLinkTests: XCTestCase {
         let start = (notes.string as NSString).range(of: "claude://").location
 
         notes.clicked(onLink: claudeURL, at: start)
+        waitForConfirmation(links)
         XCTAssertEqual(links.confirmations.count, 1)
         XCTAssertTrue(links.openedURLs.isEmpty, "Cancel opens nothing, and NSTextView does not open it either")
         withExtendedLifetime(controller) {}

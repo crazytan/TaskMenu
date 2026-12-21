@@ -141,7 +141,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         guard let url else { return false }
         // Handled either way: a cancelled app link must not fall through to
         // NSTextView's own opening.
-        linkOpener.open(url)
+        linkOpener.openAfterCurrentEvent(url)
         return true
     }
 
