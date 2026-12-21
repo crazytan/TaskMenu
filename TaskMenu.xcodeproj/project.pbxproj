@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0160F697FC50F95BF7BD6C05 /* AppStateEditsDuringSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA15EBEC2CF49754B59BA13E /* AppStateEditsDuringSyncTests.swift */; };
 		01FB860663F8A58E5E49425E /* AppStateWidgetPublishingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5E9C8AE4C528271425E17D /* AppStateWidgetPublishingTests.swift */; };
 		021D8C6BC3C40E2DA406BE50 /* MetricKitService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 220E8145372B626FB6D267C7 /* MetricKitService.swift */; };
 		049C10A8CE7256506352D430 /* TaskListWidgetEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9481D447F5849F9B6BD00D71 /* TaskListWidgetEntry.swift */; };
@@ -318,6 +319,7 @@
 		C5B8A7F41A4630E064FCD37E /* AppStateTaskCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStateTaskCacheTests.swift; sourceTree = "<group>"; };
 		C79B44669D075555352A0BB4 /* GoogleTasksAPITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoogleTasksAPITests.swift; sourceTree = "<group>"; };
 		C91F3768B0EAD72D3F457249 /* TaskMoveCommandTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskMoveCommandTests.swift; sourceTree = "<group>"; };
+		CA15EBEC2CF49754B59BA13E /* AppStateEditsDuringSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStateEditsDuringSyncTests.swift; sourceTree = "<group>"; };
 		CA29CC9DF525A8AC91F65FBD /* TaskWidgetSnapshotPublisher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskWidgetSnapshotPublisher.swift; sourceTree = "<group>"; };
 		CABB6C0FC94D3778F0B76D8D /* SettingsScrollPositionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsScrollPositionTests.swift; sourceTree = "<group>"; };
 		D1CB4065F3608E0DFEEBFDE3 /* TaskWidgetChangeSignal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskWidgetChangeSignal.swift; sourceTree = "<group>"; };
@@ -502,6 +504,7 @@
 				6B93FDE7C7496E8E5C974961 /* AlertCardViewTests.swift */,
 				F6BF063AE5CE68556E9C36FC /* AlertServiceTests.swift */,
 				1C0C7E5843F31C5163A17D3D /* AppStateBehaviorTests.swift */,
+				CA15EBEC2CF49754B59BA13E /* AppStateEditsDuringSyncTests.swift */,
 				9B592C73BABFFDE27D8405F3 /* AppStateOfflineEditTests.swift */,
 				3A979C839636E908571F294C /* AppStateReplayTests.swift */,
 				E91559350FEAA39F9C24712B /* AppStateSavedTasksHandOffTests.swift */,
@@ -760,6 +763,7 @@
 				EC4C3F1B6005471C8ED5EB1D /* AlertCardViewTests.swift in Sources */,
 				AC3EB8B389E2D8CA55735584 /* AlertServiceTests.swift in Sources */,
 				DFD21FE92BBBBD402B0B05A1 /* AppStateBehaviorTests.swift in Sources */,
+				0160F697FC50F95BF7BD6C05 /* AppStateEditsDuringSyncTests.swift in Sources */,
 				E262F5E5B2346CC6326E9249 /* AppStateOfflineEditTests.swift in Sources */,
 				1CC546CF36B7A41450BC8944 /* AppStateReplayTests.swift in Sources */,
 				93309A142420C79B09EDB8D6 /* AppStateSavedTasksHandOffTests.swift in Sources */,
