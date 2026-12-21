@@ -204,7 +204,7 @@ final class AppStateReplayTests: OfflineEditTestCase {
         let state = await makeOfflineState()
         try await completeOffline("t2", in: state)
         try await completeOffline("t3", in: state)
-        await api.failWrite(startingWith: "update t2", with: APIError.serverError(500, "Backend error"))
+        await api.failWrite(startingWith: "update t2", with: APIError.serverError(400, "Invalid value"))
 
         await goOnline(state)
 
@@ -215,6 +215,49 @@ final class AppStateReplayTests: OfflineEditTestCase {
         guard case .failed = conflict.reason else {
             return XCTFail("Expected a failed edit, got \(conflict.reason)")
         }
+    }
+
+    // Case 8 (#30 review): a temporary error at Google (5xx, 429) keeps the
+    // edit and those after it queued, in order, for the next try.
+    func testAServerErrorKeepsTheEditQueuedForALaterTry() async throws {
+        let state = await makeOfflineState()
+        try await completeOffline("t2", in: state)
+        try await completeOffline("t3", in: state)
+        await api.failWrite(startingWith: "update t2", with: APIError.serverError(503, "Backend error"))
+
+        await goOnline(state)
+
+        var writes = await api.writes
+        XCTAssertEqual(writes, [])
+        XCTAssertEqual(state.pendingEditCount, 2)
+        XCTAssertEqual(state.pendingEditConflicts.count, 0)
+
+        // The next refresh (opening the menu) tries again.
+        await state.loadTaskLists()
+        await state.waitForPendingEditSync()
+
+        writes = await api.writes
+        XCTAssertEqual(writes, ["update t2 Call Sam completed", "update t3 Book flights completed"])
+        XCTAssertEqual(state.pendingEditCount, 0)
+        XCTAssertEqual(state.pendingEditConflicts.count, 0)
+    }
+
+    func testRateLimitingKeepsTheEditQueuedForALaterTry() async throws {
+        let state = await makeOfflineState()
+        try await completeOffline("t2", in: state)
+        await api.failWrite(startingWith: "update t2", with: APIError.serverError(429, "Rate Limit Exceeded"))
+
+        await goOnline(state)
+
+        XCTAssertEqual(state.pendingEditCount, 1)
+        XCTAssertEqual(state.pendingEditConflicts.count, 0)
+
+        await state.loadTaskLists()
+        await state.waitForPendingEditSync()
+
+        let writes = await api.writes
+        XCTAssertEqual(writes, ["update t2 Call Sam completed"])
+        XCTAssertEqual(state.pendingEditCount, 0)
     }
 
     func testOnlyOneReplayRunsAtATime() async throws {
