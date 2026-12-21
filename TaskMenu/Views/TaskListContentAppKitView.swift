@@ -76,9 +76,12 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// The pane's tasks at render time, so the row menu can tell which Move
     /// commands apply without reaching back into `AppState`.
     private var moveCommandTasks: [TaskItem] = []
-    /// Set by a Move command: the row that should stay selected, and be
-    /// scrolled into view, once the list re-renders in its new order.
+    /// Set by a Move command: the row that should stay selected once the list
+    /// re-renders in its new order.
     private var taskIDToKeepSelected: String?
+    /// Where `taskIDToKeepSelected` was before the move, until the render that
+    /// shows it elsewhere has scrolled it into view.
+    private var placementBeforeMove: TaskMoveDestination?
     /// True inside `render`, whose row changes move the selection by themselves.
     private var isRenderingRows = false
     private var pendingFlashTaskIDs: Set<String> = []
@@ -185,17 +188,25 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         hasRenderedOnce = true
     }
 
-    /// After a Move command, re-selects the moved row at its new place.
+    /// After a Move command, re-selects the moved row at its new place, and
+    /// scrolls to it in the one render that shows the move. Later renders
+    /// (a refresh, a completed task) leave the scroll position alone.
     private func reselectMovedTask() {
-        guard let taskID = taskIDToKeepSelected,
-              let node = nodeByTaskID[taskID]
-        else { return }
+        guard let taskID = taskIDToKeepSelected else { return }
+        var showsMove = false
+        if let placementBeforeMove, taskCurrentPlacement(of: taskID, in: moveCommandTasks) != placementBeforeMove {
+            self.placementBeforeMove = nil
+            showsMove = true
+        }
+        guard let node = nodeByTaskID[taskID] else { return }
         let row = outlineView.row(forItem: node)
         guard row >= 0 else { return }
         if outlineView.selectedRow != row {
             outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         }
-        outlineView.scrollRowToVisible(row)
+        if showsMove {
+            outlineView.scrollRowToVisible(row)
+        }
     }
 
     /// Row animations look wrong when the whole list swaps with the empty
@@ -532,6 +543,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
 
     private func requestMove(_ task: TaskItem, _ command: TaskMoveCommand) {
         taskIDToKeepSelected = task.id
+        placementBeforeMove = taskCurrentPlacement(of: task.id, in: moveCommandTasks)
         onMoveTaskCommand?(task, command)
     }
 
@@ -852,6 +864,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         let selectedTaskID = (outlineView.item(atRow: outlineView.selectedRow) as? TaskOutlineNode)?.task?.id
         if selectedTaskID != taskID {
             taskIDToKeepSelected = nil
+            placementBeforeMove = nil
         }
     }
 

@@ -1037,6 +1037,45 @@ final class TaskListViewTests: XCTestCase {
         XCTAssertEqual(outline.selectedRow, 2)
     }
 
+    /// The list scrolls to a moved row once, when the move shows; later
+    /// renders (a refresh, a completed task) leave the scroll position alone.
+    @MainActor
+    func testTheListScrollsToAMovedRowOnlyWhenTheMoveShows() throws {
+        let state = makeIsolatedAppState()
+        state.tasks = (0..<40).map { makeTask(id: "t\($0)", title: "T\($0)", position: String(format: "%04d", $0)) }
+        let content = makeHostedContentView()
+        let render = { content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: []) }
+        content.widthAnchor.constraint(equalToConstant: 360).isActive = true
+        content.heightAnchor.constraint(equalToConstant: 400).isActive = true
+        render()
+        content.window?.layoutIfNeeded()
+        let outline = try XCTUnwrap(findOutlineView(in: content))
+        var requested: (task: TaskItem, command: TaskMoveCommand)?
+        content.onMoveTaskCommand = { requested = ($0, $1) }
+
+        outline.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        XCTAssertTrue(content.performMoveCommand(.bottom))
+        render()
+        XCTAssertEqual(content.scrollOffset.y, 0, "nothing moved yet")
+
+        let move = try XCTUnwrap(requested)
+        let target = try XCTUnwrap(
+            taskMoveDestination(for: move.command, taskID: move.task.id, in: state.tasks, rootsReversed: false)
+        )
+        state.tasks = try XCTUnwrap(tasksReorderedAfterMove(
+            state.tasks, movedTaskID: move.task.id, newParentID: target.parentID, previousTaskID: target.previousTaskID
+        ))
+        render()
+        XCTAssertEqual(outline.selectedRow, 39)
+        XCTAssertTrue(outline.rows(in: outline.visibleRect).contains(39), "scrolled to the row's new place")
+
+        content.restoreScrollOffset(.zero)
+        state.tasks[5].isCompleted = true
+        render()
+        XCTAssertEqual(content.scrollOffset.y, 0, "a later render must not scroll back to it")
+        XCTAssertEqual(outline.selectedRow, 38, "still selected")
+    }
+
     /// Reversing reorders every root at once, so it takes the plain-reload
     /// path like a sort change instead of animating a diff.
     @MainActor
