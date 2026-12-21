@@ -4,7 +4,9 @@ import XCTest
 
 /// The "…" menu's Rename and Delete items, the inline rename field and the
 /// header's delete confirmation, plus their wording. Keyboard tests host the
-/// header in a window and send real key events to whatever holds focus.
+/// header in a window that is never key, wait for the header's deferred focus
+/// change, and hand keys straight to what holds focus, never through the real
+/// event queue.
 @MainActor
 final class TaskListManagementViewTests: XCTestCase {
     private var window: NSWindow?
@@ -60,9 +62,44 @@ final class TaskListManagementViewTests: XCTestCase {
         )
     }
 
-    /// Lets the header's deferred focus changes run.
-    private func settle() {
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    /// Runs the main run loop until `condition` holds. The header moves focus
+    /// in a `DispatchQueue.main.async` block, which a busy CI runner can take
+    /// longer to reach than any short fixed delay.
+    private func wait(
+        _ what: String,
+        timeout: TimeInterval = 10,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        until condition: () -> Bool
+    ) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            if Date() > deadline {
+                XCTFail("timed out waiting for \(what)", file: file, line: line)
+                return
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+    }
+
+    /// The rename field's editor, once the header has given the field focus.
+    private func focusedRenameEditor(
+        in header: TaskListHeaderView,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws -> NSTextView {
+        let field = try XCTUnwrap(renameField(in: header), file: file, line: line)
+        wait("the rename field to take focus", file: file, line: line) {
+            guard let editor = field.currentEditor() else { return false }
+            return window?.firstResponder === editor
+        }
+        return try XCTUnwrap(field.currentEditor() as? NSTextView, file: file, line: line)
+    }
+
+    private func waitForConfirmationFocus(file: StaticString = #filePath, line: UInt = #line) {
+        wait("the delete confirmation to take focus", file: file, line: line) {
+            window?.firstResponder is TaskListDeleteConfirmationView
+        }
     }
 
     private func keyEvent(_ characters: String, keyCode: UInt16) -> NSEvent {
@@ -82,6 +119,35 @@ final class TaskListManagementViewTests: XCTestCase {
 
     private var returnKey: NSEvent { keyEvent("\r", keyCode: 36) }
     private var escapeKey: NSEvent { keyEvent("\u{1b}", keyCode: 53) }
+
+    /// Types a key in the rename field: nothing else in the window may claim
+    /// it, then the field editor runs the command AppKit binds to it. That goes
+    /// through the field's delegate and action without relying on the
+    /// system's text input handling.
+    private func press(
+        _ event: NSEvent,
+        as command: Selector,
+        in editor: NSTextView,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        XCTAssertTrue(window?.firstResponder === editor, "the field holds focus", file: file, line: line)
+        XCTAssertFalse(
+            window?.performKeyEquivalent(with: event) ?? true,
+            "nothing takes the key from the field",
+            file: file,
+            line: line
+        )
+        editor.doCommand(by: command)
+    }
+
+    private func pressReturn(in editor: NSTextView, file: StaticString = #filePath, line: UInt = #line) {
+        press(returnKey, as: #selector(NSResponder.insertNewline(_:)), in: editor, file: file, line: line)
+    }
+
+    private func pressEscape(in editor: NSTextView, file: StaticString = #filePath, line: UInt = #line) {
+        press(escapeKey, as: #selector(NSResponder.cancelOperation(_:)), in: editor, file: file, line: line)
+    }
 
     /// Sends a key press to the window's first responder, as typing would.
     private func press(_ event: NSEvent) throws {
@@ -196,14 +262,13 @@ final class TaskListManagementViewTests: XCTestCase {
         let popup = try XCTUnwrap(allSubviews(of: header).compactMap { $0 as? NSPopUpButton }.first)
 
         render(header, isRenamingList: true)
-        settle()
+        let editor = try focusedRenameEditor(in: header)
 
         let field = try XCTUnwrap(renameField(in: header))
         XCTAssertTrue(popup.isHidden)
         XCTAssertFalse(field.isHiddenOrHasHiddenAncestor)
         XCTAssertEqual(field.stringValue, "Groceries")
-        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView, "the field takes focus")
-        XCTAssertTrue(window?.firstResponder === editor)
+        XCTAssertTrue(window?.firstResponder === editor, "the field takes focus")
         XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: 9), "the whole title is selected")
 
         render(header)
@@ -218,11 +283,10 @@ final class TaskListManagementViewTests: XCTestCase {
         header.onCommitRenameList = { committed.append($0) }
         header.onCancelRenameList = { cancels += 1 }
         render(header, isRenamingList: true)
-        settle()
-        let editor = try XCTUnwrap(renameField(in: header)?.currentEditor() as? NSTextView)
+        let editor = try focusedRenameEditor(in: header)
 
         editor.string = "  Errands "
-        try press(returnKey)
+        pressReturn(in: editor)
 
         XCTAssertEqual(committed, ["Errands"])
         XCTAssertEqual(cancels, 0)
@@ -235,18 +299,17 @@ final class TaskListManagementViewTests: XCTestCase {
         header.onCommitRenameList = { committed.append($0) }
         header.onCancelRenameList = { cancels += 1 }
         render(header, isRenamingList: true)
-        settle()
         let field = try XCTUnwrap(renameField(in: header))
-        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        let editor = try focusedRenameEditor(in: header)
 
         editor.string = "   "
-        try press(returnKey)
+        pressReturn(in: editor)
         XCTAssertEqual(cancels, 1)
 
         window?.makeFirstResponder(field)
         let editorAgain = try XCTUnwrap(field.currentEditor() as? NSTextView)
         editorAgain.string = " Groceries "
-        try press(returnKey)
+        pressReturn(in: editorAgain)
         XCTAssertEqual(cancels, 2)
         XCTAssertTrue(committed.isEmpty)
     }
@@ -258,11 +321,10 @@ final class TaskListManagementViewTests: XCTestCase {
         header.onCommitRenameList = { committed.append($0) }
         header.onCancelRenameList = { cancels += 1 }
         render(header, isRenamingList: true)
-        settle()
-        let editor = try XCTUnwrap(renameField(in: header)?.currentEditor() as? NSTextView)
+        let editor = try focusedRenameEditor(in: header)
 
         editor.string = "Errands"
-        try press(escapeKey)
+        pressEscape(in: editor)
 
         XCTAssertEqual(cancels, 1)
         XCTAssertTrue(committed.isEmpty)
@@ -273,7 +335,7 @@ final class TaskListManagementViewTests: XCTestCase {
     func testConfirmationShowsTheCountAndDestructiveDelete() throws {
         let header = makeHostedHeader()
         render(header, deleteConfirmation: summary(total: 14, completed: 5))
-        settle()
+        waitForConfirmationFocus()
 
         let labels = visibleLabels(in: header)
         XCTAssertTrue(labels.contains("Delete “Groceries” and its 14 tasks?"), "\(labels)")
@@ -298,7 +360,7 @@ final class TaskListManagementViewTests: XCTestCase {
         header.onConfirmDeleteList = { confirms += 1 }
         header.onCancelDeleteList = { cancels += 1 }
         render(header, deleteConfirmation: summary(total: 0, completed: 0))
-        settle()
+        waitForConfirmationFocus()
 
         try XCTUnwrap(visibleButton("Cancel", in: header)).performClick(nil)
         XCTAssertEqual(cancels, 1)
@@ -313,7 +375,7 @@ final class TaskListManagementViewTests: XCTestCase {
         header.onConfirmDeleteList = { confirms += 1 }
         header.onCancelDeleteList = { cancels += 1 }
         render(header, deleteConfirmation: summary(total: 3, completed: 0))
-        settle()
+        waitForConfirmationFocus()
 
         try press(returnKey)
         XCTAssertEqual(cancels, 1, "Return picks the default button, Cancel")
@@ -327,7 +389,7 @@ final class TaskListManagementViewTests: XCTestCase {
     func testConfirmationTakesFocus() throws {
         let header = makeHostedHeader()
         render(header, deleteConfirmation: summary(total: 3, completed: 1))
-        settle()
+        waitForConfirmationFocus()
 
         let responder = try XCTUnwrap(window?.firstResponder as? NSView)
         XCTAssertTrue(responder.isDescendant(of: header))
