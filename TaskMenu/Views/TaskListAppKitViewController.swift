@@ -754,7 +754,7 @@ final class TaskListAppKitViewController: NSViewController {
             if button.role == .destructive {
                 deleteList(summary.listID)
             } else {
-                quickAddView.focusField()
+                quickAddView.focusFieldIfNeeded()
             }
         }
         deleteQuestion = alertID.map { ($0, summary.listID) }
@@ -771,7 +771,7 @@ final class TaskListAppKitViewController: NSViewController {
     /// `AppState` moves the pane to the next list once Google confirms.
     private func deleteList(_ listID: String) {
         resetPerListUIState()
-        quickAddView.focusField()
+        quickAddView.focusFieldIfNeeded()
         Task { [appState] in
             await appState.deleteTaskList(listID)
         }

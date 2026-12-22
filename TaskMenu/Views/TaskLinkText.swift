@@ -193,14 +193,15 @@ struct TaskAppLinkConfirmation: Equatable, Sendable {
     let url: URL
 
     /// "Open this link in Claude?" with the full URL and the app's icon.
-    /// Return and Escape cancel, so only a deliberate click on "Open in
-    /// Claude" hands the link to the app.
+    /// Return and Escape cancel, so only a deliberate press of "Open" hands
+    /// the link to the app. The button leaves the app's name to the title: a
+    /// long one ("Visual Studio Code") doesn't fit on it.
     var alert: InAppAlert {
         InAppAlert(
             icon: .application(opening: url),
             title: "Open this link in \(appName)?",
             message: url.absoluteString,
-            buttons: [.cancel, InAppAlert.Button(title: "Open in \(appName)", role: .regular)]
+            buttons: [.cancel, InAppAlert.Button(title: "Open", role: .regular)]
         )
     }
 }

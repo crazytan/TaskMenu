@@ -8,6 +8,9 @@ final class AlertHostView: NSVisualEffectView {
     private var overlay: AlertOverlayView?
     /// What had focus before the question, given it back afterwards.
     private weak var previousFocus: NSView?
+    /// The selection when `previousFocus` is a field being edited: focusing a
+    /// field selects its whole text, and the next key would replace a draft.
+    private var previousSelection: NSRange?
 
     /// Shows `alert`, replacing any card already up, or takes the card down
     /// when nil.
@@ -19,8 +22,12 @@ final class AlertHostView: NSVisualEffectView {
             if hadFocus { restoreFocus() }
         }
         guard let alert else { return }
-        previousFocus = focusedView
+        rememberFocus()
         let overlay = AlertOverlayView(alert: alert, onAnswer: onAnswer)
+        overlay.onFocusLost = { [weak self, weak overlay] in
+            guard let self, let overlay else { return }
+            reclaimFocus(for: overlay)
+        }
         addSubview(overlay)
         TaskMenuAppKit.pin(overlay, to: self)
         self.overlay = overlay
@@ -30,6 +37,21 @@ final class AlertHostView: NSVisualEffectView {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard let overlay else { return super.performKeyEquivalent(with: event) }
         return overlay.performKeyEquivalent(with: event)
+    }
+
+    /// A view underneath can still ask for focus, such as an editor closing
+    /// when its save lands. The card takes it straight back, so Return and
+    /// Escape keep cancelling, and that view gets focus once the card is gone.
+    private func reclaimFocus(for overlay: AlertOverlayView) {
+        guard overlay === self.overlay, !overlay.containsFocus else { return }
+        if focusedView != nil { rememberFocus() }
+        overlay.takeFocus()
+    }
+
+    private func rememberFocus() {
+        previousFocus = focusedView
+        let editor = window?.firstResponder as? NSTextView
+        previousSelection = editor?.isFieldEditor == true ? editor?.selectedRange() : nil
     }
 
     /// The focused view; a field being edited stands for its field editor.
@@ -45,6 +67,11 @@ final class AlertHostView: NSVisualEffectView {
         guard let window else { return }
         if let previousFocus, previousFocus.window === window, !previousFocus.isHiddenOrHasHiddenAncestor,
            window.makeFirstResponder(previousFocus) {
+            if let previousSelection,
+               let editor = (previousFocus as? NSControl)?.currentEditor(),
+               NSMaxRange(previousSelection) <= editor.string.utf16.count {
+                editor.selectedRange = previousSelection
+            }
             return
         }
         window.makeFirstResponder(nil)
@@ -60,6 +87,9 @@ final class AlertOverlayView: NSView {
     private static let padding: CGFloat = 16
     /// Leaves part of a line showing when a long message scrolls.
     private static let maxMessageHeight: CGFloat = 150
+
+    /// Called after focus moved off a card button, once the move is complete.
+    var onFocusLost: (() -> Void)?
 
     private let alert: InAppAlert
     private let onAnswer: (InAppAlert.Button) -> Void
@@ -210,6 +240,10 @@ final class AlertOverlayView: NSView {
             button.onCancelKey = { [alert, onAnswer] in
                 onAnswer(alert.buttons.first { $0.role == .cancel } ?? .cancel)
             }
+            button.onResignFocus = { [weak self] in
+                // Mid-change now; the next view has focus only afterwards.
+                DispatchQueue.main.async { self?.onFocusLost?() }
+            }
             button.onTab = { [weak self] backwards in self?.moveFocus(backwards: backwards) }
             return button
         }
@@ -258,6 +292,7 @@ private final class AlertButton: NSButton {
     let isCancel: Bool
     var onCancelKey: (() -> Void)?
     var onTab: ((_ backwards: Bool) -> Void)?
+    var onResignFocus: (() -> Void)?
     private let onPress: () -> Void
 
     init(_ model: InAppAlert.Button, onPress: @escaping () -> Void) {
@@ -283,6 +318,12 @@ private final class AlertButton: NSButton {
     }
 
     override var acceptsFirstResponder: Bool { true }
+
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        onResignFocus?()
+        return true
+    }
 
     @objc private func press() {
         onPress()

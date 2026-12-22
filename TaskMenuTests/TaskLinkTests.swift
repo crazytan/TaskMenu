@@ -459,11 +459,11 @@ final class TaskLinkTests: XCTestCase {
         XCTAssertEqual(alert.title, "Open this link in Claude?")
         XCTAssertEqual(alert.message, url.absoluteString)
         XCTAssertEqual(alert.icon, .application(opening: url))
-        XCTAssertEqual(alert.buttons, [.cancel, .init(title: "Open in Claude", role: .regular)])
+        XCTAssertEqual(alert.buttons, [.cancel, .init(title: "Open", role: .regular)])
     }
 
-    /// The real opener asks through the alert service, and only its "Open in
-    /// …" button opens the link.
+    /// The real opener asks through the alert service, and only its "Open"
+    /// button opens the link.
     @MainActor
     func testTheSystemOpenerAsksThroughTheAlertService() throws {
         for (role, opens) in [(InAppAlert.Button.Role.cancel, false), (.regular, true)] {

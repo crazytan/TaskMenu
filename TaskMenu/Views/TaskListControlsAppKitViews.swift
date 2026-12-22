@@ -146,7 +146,7 @@ final class TaskListHeaderView: NSView {
         self.isDefaultList = isDefaultList
         rebuildListMenu(taskLists: taskLists, selectedListID: selectedListID)
         listPopup.attributedTitle = headerTitle(listTitle: listTitle)
-        // The menu always ends with "New List…", so the picker stays usable
+        // The menu always offers "New List…", so the picker stays usable
         // with one list, or none.
         listPopup.isEnabled = true
         let mode: ComposerMode = if isRenamingList, let selectedListID, let selectedTitle {
@@ -653,6 +653,17 @@ final class TaskQuickAddView: NSView {
 
     var placeholder: String { field.placeholderString ?? "" }
     var isFieldEnabled: Bool { field.isEnabled }
+
+    private var isEditing: Bool {
+        guard let editor = field.currentEditor() else { return false }
+        return window?.firstResponder === editor
+    }
+
+    /// `focusField()` unless the field already has focus, where it would
+    /// select the whole draft and lose the caret.
+    func focusFieldIfNeeded() {
+        if !isEditing { focusField() }
+    }
 
     func focusField() {
         DispatchQueue.main.async { [weak self] in

@@ -11,6 +11,11 @@
 - **Rename List… and Delete List…** moved from the "…" menu to the list picker, under New List…. They act on the list shown and no longer repeat its name, so the menu keeps one width.
 - **Questions inside the popover** — deleting a list and opening an app link now ask on a card over the dimmed tasks. Nothing else can be clicked until you answer, and Return and Escape cancel. Closing the popover also cancels.
 
+### Fixed
+- Return and Escape keep cancelling a question when a subtask's edit screen closes behind it.
+- Cancelling a question keeps the caret where it was in a half-typed task instead of selecting the whole text.
+- The button that opens an app link says "Open", so a long app name is no longer cut off.
+
 ## v1.8.0 (2026-12-20)
 
 ### Added

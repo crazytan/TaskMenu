@@ -154,6 +154,18 @@ final class AlertCardViewTests: XCTestCase {
         XCTAssertEqual(scroll.documentVisibleRect.minY, 0, accuracy: 0.5, "starts at the top")
     }
 
+    func testAnAppLinksButtonsFitALongAppName() throws {
+        _ = try makePopover()
+        let url = try XCTUnwrap(URL(string: "vscode://file/x"))
+        let alert = TaskAppLinkConfirmation(appName: "Visual Studio Code", url: url).alert
+        ask(alert)
+        XCTAssertNotNil(label("Open this link in Visual Studio Code?"))
+        for title in alert.buttons.map(\.title) {
+            let button = try XCTUnwrap(button(title))
+            XCTAssertLessThanOrEqual(button.intrinsicContentSize.width, button.frame.width)
+        }
+    }
+
     // MARK: - Blocking
 
     func testNothingUnderTheCardCanBeClicked() throws {
@@ -220,6 +232,101 @@ final class AlertCardViewTests: XCTestCase {
         XCTAssertTrue(window.firstResponder === button("Cancel"))
         state?.alerts.cancel()
         XCTAssertTrue(window.firstResponder === outline)
+    }
+
+    /// A save landing closes its subtask editor, which hands focus to the
+    /// parent's editor; with a card up, the card keeps the keyboard.
+    func testASubtaskEditorClosingInTheOtherPaneLeavesFocusOnTheCard() async throws {
+        for (characters, keyCode) in [("\r", 36), ("\u{1b}", 53)] as [(String, UInt16)] {
+            answers = []
+            let (state, popover) = try makePopover(sideBySide: true)
+            let window = try XCTUnwrap(window)
+            let pane = try XCTUnwrap(popover.children.first as? TaskListAppKitViewController)
+            pane.prefersReducedMotion = { true }
+            pane.presentTaskDetail(for: state.tasks[0])
+            pane.detailController?.onOpenSubtask?(TaskItem(
+                id: "c1", title: "Oat", notes: nil, status: .needsAction, due: nil,
+                selfLink: nil, parent: "t1", position: nil, updated: nil
+            ))
+            let subtask = try XCTUnwrap(pane.subtaskDetailController)
+            ask()
+            XCTAssertTrue(window.firstResponder === button("Cancel"))
+
+            subtask.cancelOperation(nil)
+            XCTAssertNil(pane.subtaskDetailController)
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertTrue(window.firstResponder === button("Cancel"))
+            try press(try key(characters, keyCode))
+            XCTAssertEqual(answers, ["Cancel"], "key \(keyCode)")
+            let focused = try XCTUnwrap(window.firstResponder as? NSView)
+            let editor = try XCTUnwrap(pane.detailController).view
+            XCTAssertTrue(focused.isDescendant(of: editor), "\(focused)")
+            window.close()
+        }
+    }
+
+    /// Without a card the parent's editor takes focus as before.
+    func testASubtaskEditorClosingWithoutACardFocusesTheParentEditor() async throws {
+        let (state, popover) = try makePopover()
+        let pane = try XCTUnwrap(popover.children.first as? TaskListAppKitViewController)
+        pane.prefersReducedMotion = { true }
+        pane.presentTaskDetail(for: state.tasks[0])
+        pane.detailController?.onOpenSubtask?(TaskItem(
+            id: "c1", title: "Oat", notes: nil, status: .needsAction, due: nil,
+            selfLink: nil, parent: "t1", position: nil, updated: nil
+        ))
+        try XCTUnwrap(pane.subtaskDetailController).cancelOperation(nil)
+        try await Task.sleep(for: .milliseconds(50))
+        let focused = try XCTUnwrap(window?.firstResponder as? NSView)
+        XCTAssertTrue(focused.isDescendant(of: try XCTUnwrap(pane.detailController).view))
+    }
+
+    private func quickAddField(in popover: TaskPopoverViewController) throws -> TaskMenuTextField {
+        try XCTUnwrap(allSubviews(of: popover.view).compactMap { $0 as? TaskMenuTextField }
+            .first { $0.placeholderString?.hasPrefix("Add a task") == true })
+    }
+
+    /// Focusing a field selects its text, so the next key would replace a
+    /// half-typed draft.
+    func testADraftKeepsItsCaretOrSelection() throws {
+        let (state, popover) = try makePopover()
+        let field = try quickAddField(in: popover)
+        for selection in [NSRange(location: 8, length: 0), NSRange(location: 4, length: 2)] {
+            field.stringValue = "Buy milk"
+            XCTAssertTrue(try XCTUnwrap(window).makeFirstResponder(field))
+            try XCTUnwrap(field.currentEditor()).selectedRange = selection
+            ask()
+            state.alerts.cancel()
+            XCTAssertEqual(field.currentEditor()?.selectedRange, selection)
+            XCTAssertEqual(field.stringValue, "Buy milk")
+        }
+    }
+
+    /// Cancelling a delete question also asks for quick-add focus.
+    func testADraftKeepsItsCaretAfterADeleteQuestion() async throws {
+        let (state, popover) = try makePopover()
+        state.selectedListId = "two"
+        let pane = try XCTUnwrap(popover.children.first as? TaskListAppKitViewController)
+        func deleteItem() -> NSMenuItem? {
+            pane.listPickerMenu?.items.first { $0.title == TaskListManagementPresentation.deleteMenuTitle }
+        }
+        for _ in 0..<200 where deleteItem()?.isEnabled != true {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let field = try quickAddField(in: popover)
+        field.stringValue = "Buy milk"
+        XCTAssertTrue(try XCTUnwrap(window).makeFirstResponder(field))
+        try XCTUnwrap(field.currentEditor()).selectedRange = NSRange(location: 3, length: 0)
+        let item = try XCTUnwrap(deleteItem())
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+        for _ in 0..<200 where state.alerts.current == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNotNil(state.alerts.current)
+
+        state.alerts.cancel()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(field.currentEditor()?.selectedRange, NSRange(location: 3, length: 0))
     }
 
     func testReturnEnterAndEscapeCancel() throws {
