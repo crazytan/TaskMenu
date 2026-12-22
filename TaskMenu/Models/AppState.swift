@@ -2765,7 +2765,12 @@ final class AppState {
                         recordWrite(serverTask)
                         return .sent
                     }
-                    return .conflict(.changedElsewhere, serverTask: serverTask)
+                    // A new stamp over the same fields is not a change this
+                    // edit would overwrite: Google restamps a task and its
+                    // subtasks when they move to another list.
+                    if !Self.onlyStampChanged(for: edit, base: base, serverTask: serverTask) {
+                        return .conflict(.changedElsewhere, serverTask: serverTask)
+                    }
                 }
             } else {
                 if case .delete = edit.kind { return .sent }
@@ -2914,6 +2919,19 @@ final class AppState {
                 .sorted { ($0.position ?? "") < ($1.position ?? "") }
             guard let index = siblings.firstIndex(where: { $0.id == serverTask.id }) else { return false }
             return (index > 0 ? siblings[index - 1].id : nil) == previousID
+        default:
+            return false
+        }
+    }
+
+    /// Whether Google's copy differs from the one an update or delete was
+    /// made on only by its `updated` stamp: the same title, notes, status and
+    /// due date. A move still needs the stamps to agree, since another
+    /// device's reorder changes no field.
+    private static func onlyStampChanged(for edit: PendingEdit, base: TaskItem, serverTask: TaskItem) -> Bool {
+        switch edit.kind {
+        case .update, .delete:
+            return PendingEditQueue.hasSameFields(serverTask, base)
         default:
             return false
         }
