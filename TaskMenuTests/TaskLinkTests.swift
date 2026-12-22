@@ -285,6 +285,8 @@ final class TaskLinkTests: XCTestCase {
         let controller = TaskDetailAppKitViewController(appState: state, task: task, onDismiss: {})
         _ = controller.view
 
+        // Typing happens in Edit; notes with text open in View (#42).
+        controller.setNotesMode(.edit, focus: false)
         let notes = try XCTUnwrap(findNotesTextView(in: controller.view))
         notes.string = "Now see https://new.example.com"
         controller.textDidChange(Notification(name: NSText.didChangeNotification, object: notes))

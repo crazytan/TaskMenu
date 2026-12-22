@@ -60,6 +60,7 @@ enum Constants {
         static let reduceTransparencyKey = "reduceTransparency"
         static let sideBySideListsEnabledKey = "sideBySideListsEnabled"
         static let notesPreviewEnabledKey = "notesPreviewEnabled"
+        static let markdownNotesEnabledKey = "markdownNotesEnabled"
         /// Last list each pane showed, restored on launch when it still exists.
         static let primarySelectedListIdKey = "primarySelectedListId"
         static let secondarySelectedListIdKey = "secondarySelectedListId"

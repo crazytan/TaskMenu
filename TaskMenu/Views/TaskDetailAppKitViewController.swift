@@ -3,6 +3,10 @@ import AppKit
 @MainActor
 private enum TaskDetailViewMetrics {
     static let horizontalInset: CGFloat = 12
+    /// The notes box: its height in Edit and for short notes, and the most
+    /// View mode grows it to (#42).
+    static let notesMinHeight: CGFloat = 62
+    static let notesMaxHeight: CGFloat = 200
     static let subtaskRowHeight: CGFloat = 32
     static let maxVisibleSubtaskRows: CGFloat = 5
     /// Rows the subtask list keeps when the editor runs short of height (a
@@ -45,7 +49,19 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private let rootStack = TaskDetailRootView()
     /// Internal so tests can type into it before a save or move.
     let titleField = TaskTitleField()
-    private let notesTextView = NSTextView()
+    /// Internal so tests can read and type into the notes.
+    let notesTextView = NSTextView()
+    /// Whether this editor formats notes as Markdown (#42), read once at
+    /// load so a Settings change never swaps controls under the cursor.
+    let formatsMarkdown: Bool
+    /// View shows the formatted notes, Edit the raw text. Without Markdown
+    /// formatting the editor is always in Edit.
+    private(set) var notesMode: TaskDetailNotesMode = .edit
+    /// The raw notes while the View mode shows their formatted copy.
+    private var notesSource: String
+    /// Internal so tests can switch modes and inspect the header.
+    private(set) var notesModeControl: NSSegmentedControl?
+    private var defaultLinkTextAttributes: [NSAttributedString.Key: Any] = [:]
     private let notesPlaceholderLabel = TaskMenuAppKit.label(
         "Notes",
         font: .systemFont(ofSize: 13),
@@ -71,6 +87,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private weak var dueDateCalendarButton: NSButton?
     private var dueDateCalendarOverlay: NSView?
     private(set) weak var backButton: NSButton?
+    /// The notes box's wanted height; View mode fits it to the notes.
+    private(set) var notesHeightConstraint: NSLayoutConstraint?
     private let appStateObserver = TaskMenuAppStateObserver()
 
     var taskID: String { task.id }
@@ -88,6 +106,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         self.task = task
         self.dueDateState = TaskDetailDueDateState(task: task)
         self.backTitle = backTitle
+        self.formatsMarkdown = appState.markdownNotesEnabled
+        self.notesSource = task.notes ?? ""
         self.onDismiss = onDismiss
         linkOpener = .system(alerts: appState.alerts)
         super.init(nibName: nil, bundle: nil)
@@ -116,6 +136,10 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         renderDueDateControls()
         renderSubtasks()
         observeAppState()
+        // Notes open formatted when there are any; new or empty notes open
+        // ready to type.
+        let hasNotes = !notesSource.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        setNotesMode(formatsMarkdown && hasNotes ? .view : .edit, focus: false)
     }
 
     override func cancelOperation(_ sender: Any?) {
@@ -132,6 +156,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     var linkOpener: TaskLinkOpener
 
     func textDidChange(_ notification: Notification) {
+        guard notesMode == .edit else { return }
         notesPlaceholderLabel.isHidden = !notesTextView.string.isEmpty
         TaskLinkText.applyLinks(to: notesTextView, appResolver: linkOpener.appResolver)
     }
@@ -179,18 +204,128 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         doneButton.controlSize = .small
         stack.addArrangedSubview(doneButton)
 
-        let title = TaskMenuAppKit.label(
-            "Edit Task",
-            font: .boldSystemFont(ofSize: 13),
-            color: .labelColor
-        )
-        container.addSubview(title)
-        NSLayoutConstraint.activate([
-            title.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            title.centerYAnchor.constraint(equalTo: stack.centerYAnchor)
-        ])
+        guard formatsMarkdown else {
+            let title = TaskMenuAppKit.label(
+                "Edit Task",
+                font: .boldSystemFont(ofSize: 13),
+                color: .labelColor
+            )
+            container.addSubview(title)
+            NSLayoutConstraint.activate([
+                title.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+                title.centerYAnchor.constraint(equalTo: stack.centerYAnchor)
+            ])
+            return container
+        }
 
+        // The View / Edit switch takes the title's place (#42). Back gives up
+        // a little width so the centered switch always clears it in the
+        // 320 pt popover.
+        backButton.widthAnchor.constraint(lessThanOrEqualToConstant: 90).isActive = true
+        let modeControl = NSSegmentedControl(
+            labels: ["View", "Edit"],
+            trackingMode: .selectOne,
+            target: self,
+            action: #selector(notesModeChanged(_:))
+        )
+        modeControl.controlSize = .small
+        modeControl.segmentStyle = .rounded
+        modeControl.translatesAutoresizingMaskIntoConstraints = false
+        modeControl.setAccessibilityLabel("Notes mode")
+        modeControl.setToolTip("Show the notes formatted", forSegment: 0)
+        modeControl.setToolTip("Edit the notes as plain text", forSegment: 1)
+        container.addSubview(modeControl)
+        NSLayoutConstraint.activate([
+            modeControl.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            modeControl.centerYAnchor.constraint(equalTo: stack.centerYAnchor)
+        ])
+        notesModeControl = modeControl
         return container
+    }
+
+    @objc private func notesModeChanged(_ sender: NSSegmentedControl) {
+        setNotesMode(sender.selectedSegment == 0 ? .view : .edit, focus: true)
+    }
+
+    /// Switches the notes between the formatted View and the raw Edit text.
+    /// Internal so tests can drive it.
+    func setNotesMode(_ mode: TaskDetailNotesMode, focus: Bool) {
+        let mode: TaskDetailNotesMode = formatsMarkdown ? mode : .edit
+        if notesMode == .edit {
+            notesSource = notesTextView.string
+        }
+        notesMode = mode
+        notesModeControl?.selectedSegment = mode == .view ? 0 : 1
+
+        // Undo history belongs to the raw text; the formatted copy is not an edit.
+        notesTextView.undoManager?.removeAllActions(withTarget: notesTextView)
+        if let storage = notesTextView.textStorage {
+            notesTextView.undoManager?.removeAllActions(withTarget: storage)
+        }
+        switch mode {
+        case .view:
+            renderNotesView()
+            if focus, view.window?.firstResponder === notesTextView {
+                view.window?.makeFirstResponder(nil)
+            }
+        case .edit:
+            let attributes = plainNotesAttributes
+            notesTextView.isEditable = true
+            notesTextView.linkTextAttributes = defaultLinkTextAttributes
+            notesTextView.textStorage?.setAttributedString(NSAttributedString(string: notesSource, attributes: attributes))
+            notesTextView.typingAttributes = attributes
+            TaskLinkText.applyLinks(to: notesTextView, appResolver: linkOpener.appResolver)
+            notesPlaceholderLabel.isHidden = !notesSource.isEmpty
+            if focus {
+                view.window?.makeFirstResponder(notesTextView)
+                notesTextView.setSelectedRange(NSRange(location: (notesSource as NSString).length, length: 0))
+            }
+        }
+    }
+
+    private var plainNotesAttributes: [NSAttributedString.Key: Any] {
+        [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor]
+    }
+
+    private func renderNotesView() {
+        notesTextView.isEditable = false
+        notesTextView.isSelectable = true
+        // Rendered links carry their own color and underline; the view adds
+        // only the pointing hand.
+        notesTextView.linkTextAttributes = [.cursor: NSCursor.pointingHand]
+        notesTextView.textStorage?.setAttributedString(MarkdownNotesRenderer.render(
+            notesSource,
+            font: .systemFont(ofSize: 13),
+            color: .labelColor,
+            appResolver: linkOpener.appResolver
+        ))
+        notesPlaceholderLabel.isHidden = !notesSource.isEmpty
+        fitNotesHeightToRenderedText()
+    }
+
+    /// Grows the notes box to show the formatted notes without scrolling,
+    /// between `notesMinHeight` and `notesMaxHeight`. Edit mode keeps the
+    /// height View gave it, so switching modes doesn't make the editor jump.
+    private func fitNotesHeightToRenderedText() {
+        guard let storage = notesTextView.textStorage else { return }
+        let inset = notesTextView.textContainerInset
+        let padding = notesTextView.textContainer?.lineFragmentPadding ?? 5
+        // Bezel border (1 pt each side) and the text container's insets.
+        let textWidth = TaskDetailViewMetrics.contentWidth - 2 - inset.width * 2 - padding * 2
+        let bounds = storage.boundingRect(
+            with: NSSize(width: textWidth, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading]
+        )
+        let wanted = ceil(bounds.height) + inset.height * 2 + 2
+        notesHeightConstraint?.constant = min(
+            max(wanted, TaskDetailViewMetrics.notesMinHeight),
+            TaskDetailViewMetrics.notesMaxHeight
+        )
+    }
+
+    /// The notes as they would be saved, whichever mode shows them.
+    var currentNotesText: String {
+        notesMode == .edit ? notesTextView.string : notesSource
     }
 
     private func content() -> NSView {
@@ -260,6 +395,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         scrollView.borderType = .bezelBorder
         scrollView.drawsBackground = false
 
+        defaultLinkTextAttributes = notesTextView.linkTextAttributes ?? [:]
         notesTextView.string = task.notes ?? ""
         notesTextView.font = .systemFont(ofSize: 13)
         notesTextView.textColor = .labelColor
@@ -279,10 +415,18 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             notesPlaceholderLabel.topAnchor.constraint(equalTo: notesTextView.topAnchor, constant: 5)
         ])
 
+        // View mode grows the box to fit the formatted notes, up to
+        // `notesMaxHeight`; it gives way before Delete Task does but after
+        // the subtask list's preferred height (740).
+        let height = scrollView.heightAnchor.constraint(equalToConstant: TaskDetailViewMetrics.notesMinHeight)
+        height.priority = NSLayoutConstraint.Priority(rawValue: 745)
         NSLayoutConstraint.activate([
             scrollView.widthAnchor.constraint(equalToConstant: TaskDetailViewMetrics.contentWidth),
-            scrollView.heightAnchor.constraint(equalToConstant: 62)
+            scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: TaskDetailViewMetrics.notesMinHeight),
+            scrollView.heightAnchor.constraint(lessThanOrEqualToConstant: TaskDetailViewMetrics.notesMaxHeight),
+            height
         ])
+        notesHeightConstraint = height
         return scrollView
     }
 
@@ -836,7 +980,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// cannot drift.
     private func editedTaskFromFields() -> TaskItem {
         task.title = TaskDetailEditing.effectiveTitle(fieldText: titleField.stringValue, existingTitle: task.title)
-        let notes = notesTextView.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        let notes = currentNotesText.trimmingCharacters(in: .whitespacesAndNewlines)
         task.notes = notes.isEmpty ? nil : notes
         if dueDateState.isEnabled, let dueDatePicker {
             dueDateState.selection = dueDatePicker.dateValue
@@ -1153,4 +1297,10 @@ final class TaskDetailRootView: NSStackView {
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
     }
+}
+
+/// How the editor shows the notes (#42).
+enum TaskDetailNotesMode: Equatable, Sendable {
+    case view
+    case edit
 }
