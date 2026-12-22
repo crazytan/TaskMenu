@@ -1,0 +1,4 @@
+interface:
+  display_name: "TaskMenu PR Review"
+  short_description: "Review a TaskMenu PR, with owner UI sign-off"
+  default_prompt: "Use $review-pr to review TaskMenu pull request <number>."
