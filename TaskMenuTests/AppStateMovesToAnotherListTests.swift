@@ -135,4 +135,76 @@ final class AppStateMovesToAnotherListTests: OfflineEditTestCase {
         XCTAssertFalse(list2.contains { $0.id == "t2" })
         assertNoConflicts(state)
     }
+    // A move to another list gives the moved task and its subtasks a new
+    // `updated` on Google (measured 2026-12-22), while the reply carries only
+    // the task: a subtask edited afterwards is not a change made elsewhere.
+    func testEditingASubtaskAfterItsParentMovedToAnotherListOnlineIsSent() async throws {
+        let state = makeState()
+        await state.loadTaskLists()
+        await state.selectList("list2")
+        await state.selectList("list1")
+        await state.moveTask(try XCTUnwrap(liveTask("t1", in: state)), toList: "list2")
+        await api.setOffline(true)
+        monitor.send(false)
+        await state.selectList("list2")
+
+        try await edit("t1a", in: state) { $0.title = "Oat milk" }
+        await goOnline(state)
+
+        let server = await api.serverTasks(in: "list2").first { $0.id == "t1a" }
+        XCTAssertEqual(server?.title, "Oat milk")
+        assertNoConflicts(state)
+    }
+
+    func testEditingASubtaskAfterItsParentMovedToAnotherListOfflineIsSent() async throws {
+        let state = await makeOfflineStateWithBothLists()
+        await state.moveTask(try XCTUnwrap(liveTask("t1", in: state)), toList: "list2")
+        await state.selectList("list2")
+
+        try await edit("t1a", in: state) { $0.title = "Oat milk" }
+        await goOnline(state)
+
+        let writes = await api.writes
+        XCTAssertEqual(writes, ["move t1 to list2", "update t1a Oat milk"])
+        assertNoConflicts(state)
+    }
+
+    func testDeletingASubtaskAfterItsParentMovedToAnotherListOnlineDeletesIt() async throws {
+        let state = makeState()
+        await state.loadTaskLists()
+        await state.selectList("list2")
+        await state.selectList("list1")
+        await state.moveTask(try XCTUnwrap(liveTask("t1", in: state)), toList: "list2")
+        await api.setOffline(true)
+        monitor.send(false)
+        await state.selectList("list2")
+
+        await state.deleteTask(try XCTUnwrap(liveTask("t1a", in: state)))
+        await goOnline(state)
+
+        let list2 = await api.serverTasks(in: "list2")
+        XCTAssertFalse(list2.contains { $0.id == "t1a" })
+        assertNoConflicts(state)
+    }
+
+    // The guard: a subtask really changed on another device after the move
+    // is still a conflict.
+    func testASubtaskChangedElsewhereAfterItsParentMovedIsStillAConflict() async throws {
+        let state = makeState()
+        await state.loadTaskLists()
+        await state.selectList("list2")
+        await state.selectList("list1")
+        await state.moveTask(try XCTUnwrap(liveTask("t1", in: state)), toList: "list2")
+        await api.setOffline(true)
+        monitor.send(false)
+        await state.selectList("list2")
+        await api.editElsewhere("t1a", in: "list2", title: "Skim milk")
+
+        try await edit("t1a", in: state) { $0.notes = "2 litres" }
+        await goOnline(state)
+
+        XCTAssertEqual(state.pendingEditConflicts.map(\.reason), [.changedElsewhere])
+        let server = await api.serverTasks(in: "list2").first { $0.id == "t1a" }
+        XCTAssertEqual(server?.title, "Skim milk")
+    }
 }

@@ -53,8 +53,10 @@ actor ServerTasksAPI: TasksAPIProtocol {
         lostReplies[prefix] = hanging
     }
 
-    /// Whether a move gives the moved task a new `updated` stamp. Whether
-    /// Google does is not documented; the default keeps the stamp.
+    /// Whether a move within a list gives the moved task a new `updated`
+    /// stamp. Google's doesn't (measured 2026-12-22: a reorder or nesting
+    /// changes only the etag), so the default keeps it. A move to another
+    /// list always restamps the whole moved tree, as Google does.
     func setStampsMoves(_ stamps: Bool) {
         stampsMoves = stamps
     }
@@ -267,7 +269,13 @@ actor ServerTasksAPI: TasksAPIProtocol {
                 previousTaskId: previousTaskId
             ) else { throw APIError.serverError(400, nil) }
             tasksByListID[listId] = result.source
-            tasksByListID[destinationListId] = restampedIfMoved(taskId, in: result.destination)
+            // Google gives the moved task and every subtask that moved with
+            // it one new `updated`; the reply carries only the task.
+            let stamp = nextUpdated()
+            let movedIDs = Set(taskIDsIncludingDescendants(of: taskId, in: result.destination))
+            tasksByListID[destinationListId] = result.destination.map {
+                movedIDs.contains($0.id) ? Self.copy($0, updated: stamp) : $0
+            }
             try await reply(to: line)
             return tasksByListID[destinationListId]?.first { $0.id == taskId } ?? result.movedTask
         }
