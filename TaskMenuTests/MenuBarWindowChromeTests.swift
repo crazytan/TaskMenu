@@ -94,8 +94,7 @@ final class MenuBarWindowChromeTests: XCTestCase {
         XCTAssertFalse(PopoverClickHandling.shouldClosePopover(
             eventWindow: popoverWindow,
             popoverWindow: popoverWindow,
-            statusItemWindow: statusWindow,
-            isConfirmingLink: false
+            statusItemWindow: statusWindow
         ))
     }
 
@@ -106,8 +105,7 @@ final class MenuBarWindowChromeTests: XCTestCase {
         XCTAssertFalse(PopoverClickHandling.shouldClosePopover(
             eventWindow: statusWindow,
             popoverWindow: popoverWindow,
-            statusItemWindow: statusWindow,
-            isConfirmingLink: false
+            statusItemWindow: statusWindow
         ))
     }
 
@@ -119,28 +117,13 @@ final class MenuBarWindowChromeTests: XCTestCase {
         XCTAssertTrue(PopoverClickHandling.shouldClosePopover(
             eventWindow: otherWindow,
             popoverWindow: popoverWindow,
-            statusItemWindow: statusWindow,
-            isConfirmingLink: false
+            statusItemWindow: statusWindow
         ))
         XCTAssertTrue(PopoverClickHandling.shouldClosePopover(
             eventWindow: nil,
             popoverWindow: popoverWindow,
-            statusItemWindow: statusWindow,
-            isConfirmingLink: false
+            statusItemWindow: statusWindow
         ))
-    }
-
-    /// The link confirmation is another window of this app, and a click in
-    /// another app has no window; neither may close the popover meanwhile.
-    func testPopoverClickHandlingKeepsPopoverOpenWhileConfirmingALink() {
-        for eventWindow in [NSWindow(), nil] {
-            XCTAssertFalse(PopoverClickHandling.shouldClosePopover(
-                eventWindow: eventWindow,
-                popoverWindow: NSWindow(),
-                statusItemWindow: NSWindow(),
-                isConfirmingLink: true
-            ))
-        }
     }
 
     func testStatusItemClickRoutingShowsContextMenuForRightAndControlClicks() {

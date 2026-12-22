@@ -89,6 +89,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         self.dueDateState = TaskDetailDueDateState(task: task)
         self.backTitle = backTitle
         self.onDismiss = onDismiss
+        linkOpener = .system(alerts: appState.alerts)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -128,7 +129,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
     /// Opens a link clicked in the notes (or pressed with VoiceOver), asking
     /// first for an app link. Tests inject one that records instead of opening.
-    var linkOpener: TaskLinkOpener = .system
+    var linkOpener: TaskLinkOpener
 
     func textDidChange(_ notification: Notification) {
         notesPlaceholderLabel.isHidden = !notesTextView.string.isEmpty

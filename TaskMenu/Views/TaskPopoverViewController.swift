@@ -13,7 +13,7 @@ final class TaskPopoverViewController: NSViewController {
     private let appState: AppState
     private let onRequestClose: () -> Void
     private let onContentSizeChanged: (NSSize) -> Void
-    private let backgroundView = NSVisualEffectView()
+    private let backgroundView = AlertHostView()
     private let opaqueBackgroundView = NSBox()
     private let rootStack = NSStackView()
     private var widthConstraint: NSLayoutConstraint?
@@ -73,11 +73,30 @@ final class TaskPopoverViewController: NSViewController {
         super.viewDidLoad()
         renderIfNeeded(force: true)
         observeAppState()
+        appState.alerts.onChange = { [weak self] in
+            self?.renderAlert()
+        }
+        renderAlert()
     }
 
     override func viewDidAppear() {
         super.viewDidAppear()
         MenuBarWindowChrome.applyLiquidGlassSupport(to: view.window)
+    }
+
+    /// A question does not outlive the popover it was asked in; dropping it
+    /// opens or deletes nothing.
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        appState.alerts.dismissCurrent()
+    }
+
+    /// Over everything in the popover, so both panes, the task editor and the
+    /// demo banner are blocked until the question is answered.
+    private func renderAlert() {
+        backgroundView.show(appState.alerts.current) { [appState] button in
+            appState.alerts.answer(button)
+        }
     }
 
     private var desiredMode: Mode {
@@ -94,6 +113,8 @@ final class TaskPopoverViewController: NSViewController {
         opaqueBackgroundView.isHidden = !appState.reduceTransparency
         let mode = desiredMode
         if force || currentMode != mode {
+            // What it asked about (a list, a task's link) is going away.
+            if currentMode != nil { appState.alerts.dismissCurrent() }
             render(mode)
         } else {
             updateSignedOutState()

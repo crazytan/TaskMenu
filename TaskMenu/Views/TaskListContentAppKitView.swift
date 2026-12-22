@@ -45,7 +45,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// Opens a link clicked in a task title (or chosen from a row's VoiceOver
     /// actions), asking first for an app link, and finds the app links in
     /// titles. Tests inject one that records instead of opening.
-    var linkOpener: TaskLinkOpener = .system
+    var linkOpener: TaskLinkOpener = .system()
 
     private static let taskDragType = NSPasteboard.PasteboardType("dev.crazytan.TaskMenu.task-drag")
 

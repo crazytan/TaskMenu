@@ -122,7 +122,7 @@ final class OfflineSavedTasksViewTests: XCTestCase {
         let list = makeList(state)
         await state.bootstrapSignedInState()
         await state.selectList("list2")
-        await wait("the Work list") { self.menuItem(of: list, startingWith: "Rename List")?.title.contains("Work") == true }
+        await wait("the Work list") { self.menuItem(of: list, startingWith: "Work")?.state == .on }
 
         XCTAssertEqual(menuItem(of: list, startingWith: "Rename List")?.isEnabled, false)
         XCTAssertEqual(menuItem(of: list, startingWith: "Delete List")?.isEnabled, false)
@@ -143,19 +143,19 @@ final class OfflineSavedTasksViewTests: XCTestCase {
         let state = makeState(api: api)
         let list = makeList(state)
         await state.bootstrapSignedInState()
-        await wait("the offline hint") { list.newListMenuItem?.subtitle == AppState.offlineEditingHint }
+        await wait("the offline hint") { menuItem(of: list, startingWith: "New List")?.subtitle == AppState.offlineEditingHint }
 
-        XCTAssertEqual(list.newListMenuItem?.isEnabled, false)
+        XCTAssertEqual(menuItem(of: list, startingWith: "New List")?.isEnabled, false)
 
         await api.setOffline(false)
         list.pressRefreshButton()
-        await wait("New List… to come back") { list.newListMenuItem?.isEnabled == true }
-        XCTAssertNil(list.newListMenuItem?.subtitle)
+        await wait("New List… to come back") { menuItem(of: list, startingWith: "New List")?.isEnabled == true }
+        XCTAssertNil(menuItem(of: list, startingWith: "New List")?.subtitle)
         XCTAssertNotNil(state.savedTasksDate, "only the tasks were fetched")
     }
 
     private func menuItem(of list: TaskListAppKitViewController, startingWith prefix: String) -> NSMenuItem? {
-        list.overflowMenu().items.first { $0.title.hasPrefix(prefix) }
+        list.listPickerMenu?.items.first { $0.title.hasPrefix(prefix) }
     }
 
     func testTheRefreshButtonComesBackAfterASlowFailure() async {

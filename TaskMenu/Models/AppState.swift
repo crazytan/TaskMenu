@@ -167,6 +167,8 @@ final class AppState {
     var isSignedIn = false
     var isLoading = false
     var errorMessage: String?
+    /// Questions the popover asks over its content, one at a time.
+    let alerts = AlertService()
     var googleAccountProfile: GoogleAccountProfile?
     /// Whether the app is running on sample data instead of a Google account.
     /// `authService` is untouched in demo mode, so `isSignedIn` is true here

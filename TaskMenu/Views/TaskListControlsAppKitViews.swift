@@ -15,19 +15,15 @@ final class TaskListHeaderView: NSView {
     var onCommitNewList: ((String) -> Void)?
     /// Escape or an empty Enter in the inline new-list field.
     var onCancelNewList: (() -> Void)?
-    /// "Rename List …" was chosen from the "…" menu.
+    /// "Rename List…" was chosen from the list picker.
     var onBeginRenameList: (() -> Void)?
     /// Enter in the rename field with a trimmed title that differs from the
     /// list's current one.
     var onCommitRenameList: ((String) -> Void)?
     /// Escape, or Enter with a blank or unchanged title, in the rename field.
     var onCancelRenameList: (() -> Void)?
-    /// "Delete List …" was chosen from the "…" menu.
+    /// "Delete List…" was chosen from the list picker.
     var onRequestDeleteList: (() -> Void)?
-    /// "Delete" in the header's confirmation.
-    var onConfirmDeleteList: (() -> Void)?
-    /// "Cancel", Return or Escape in the header's confirmation.
-    var onCancelDeleteList: (() -> Void)?
     /// Retitles the sign-out item, which leaves the demo instead.
     var isDemoMode = false
     /// Selected state of the two-column layout button.
@@ -48,7 +44,10 @@ final class TaskListHeaderView: NSView {
     private let listSwitcherContainer = NSView()
     private let newListContainer = NSView()
     private let newListField = TaskMenuTextField(placeholder: "List name")
+    /// The picker's items that act instead of switching lists.
     private weak var newListMenuItem: NSMenuItem?
+    private weak var renameListMenuItem: NSMenuItem?
+    private weak var deleteListMenuItem: NSMenuItem?
     /// Active while composing: asks for more width than the header has at a
     /// priority just above the picker's hugging, so the field grows to fill
     /// what the buttons leave instead of hugging the hidden picker's title.
@@ -73,19 +72,14 @@ final class TaskListHeaderView: NSView {
     /// Last rendered composer state; visibility and the field's text only
     /// change on transitions so background re-renders never clear typing.
     private var composerMode = ComposerMode.none
-    /// The list the "…" menu's Rename and Delete items name, nil without one.
-    private var menuListTitle: String?
     private var canRenameList = true
     /// Off while lists can't be created (read-only); `newListNote` says why.
     private var canCreateList = true
     private var newListNote: String?
     private var canDeleteList = false
     private var isDefaultList = false
-    /// Replaces the header row while a delete waits for confirmation.
-    private let deleteConfirmationView = TaskListDeleteConfirmationView()
-    private let mainRow = NSView()
-    /// Selected list from the last render, restored after "New List…" moves
-    /// the popup's selection onto itself.
+    /// Selected list from the last render, restored after "New List…",
+    /// "Rename List…" or "Delete List…" moves the popup's selection onto itself.
     private var lastSelectedListID: String?
     private let refreshButton = TaskMenuActionButton(
         symbolName: "arrow.clockwise",
@@ -138,14 +132,13 @@ final class TaskListHeaderView: NSView {
         newListNote: String? = nil,
         canRenameList: Bool = true,
         canDeleteList: Bool = false,
-        isDefaultList: Bool = false,
-        deleteConfirmation: TaskListDeletionSummary? = nil
+        isDefaultList: Bool = false
     ) {
         self.sortOrder = sortOrder
         self.isSortReversed = isSortReversed
         updateSortButton()
         lastSelectedListID = selectedListID
-        menuListTitle = taskLists.first { $0.id == selectedListID }?.title
+        let selectedTitle = taskLists.first { $0.id == selectedListID }?.title
         self.canRenameList = canRenameList
         self.canCreateList = canCreateList
         self.newListNote = newListNote
@@ -156,8 +149,8 @@ final class TaskListHeaderView: NSView {
         // The menu always ends with "New List…", so the picker stays usable
         // with one list, or none.
         listPopup.isEnabled = true
-        let mode: ComposerMode = if isRenamingList, let selectedListID, let menuListTitle {
-            .rename(listID: selectedListID, originalTitle: menuListTitle)
+        let mode: ComposerMode = if isRenamingList, let selectedListID, let selectedTitle {
+            .rename(listID: selectedListID, originalTitle: selectedTitle)
         } else if isComposingNewList {
             .newList
         } else {
@@ -190,7 +183,6 @@ final class TaskListHeaderView: NSView {
                 focusNewListField(selectingAll: mode != .newList)
             }
         }
-        renderDeleteConfirmation(deleteConfirmation)
         refreshButton.isEnabled = !isLoading
         if isLoading {
             showRefreshSpinner()
@@ -200,50 +192,24 @@ final class TaskListHeaderView: NSView {
     }
 
     var isRefreshEnabled: Bool { refreshButton.isEnabled }
-    /// For tests: the list picker's "New List…" item.
-    var newListMenuItemForTesting: NSMenuItem? { newListMenuItem }
+    /// For tests: the list picker's menu, as it would pop up now.
+    var listPickerMenu: NSMenu? { listPopup.menu }
     /// For tests: what a click on the Refresh button does.
     func pressRefresh() { refreshButton.onPress?() }
 
     private func setup() {
         translatesAutoresizingMaskIntoConstraints = false
 
-        // The header row and the delete confirmation stack vertically; the
-        // stack view drops whichever is hidden, so the header takes the
-        // height of the one showing.
-        let outerStack = NSStackView()
-        outerStack.orientation = .vertical
-        outerStack.alignment = .width
-        outerStack.spacing = 0
-        addSubview(outerStack)
-        TaskMenuAppKit.pin(outerStack, to: self)
-
-        mainRow.translatesAutoresizingMaskIntoConstraints = false
         let stack = NSStackView()
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 4
-        mainRow.addSubview(stack)
+        addSubview(stack)
         TaskMenuAppKit.pin(
             stack,
-            to: mainRow,
+            to: self,
             insets: NSEdgeInsets(top: 9, left: 10, bottom: 8, right: 10)
         )
-        outerStack.addArrangedSubview(mainRow)
-        deleteConfirmationView.isHidden = true
-        deleteConfirmationView.onCancel = { [weak self] in
-            self?.onCancelDeleteList?()
-        }
-        deleteConfirmationView.onConfirm = { [weak self] in
-            self?.onConfirmDeleteList?()
-        }
-        outerStack.addArrangedSubview(deleteConfirmationView)
-        // `.width` alignment alone lets the question hug its text and sit
-        // flush right, so both rows are pinned to the header's full width.
-        NSLayoutConstraint.activate([
-            mainRow.widthAnchor.constraint(equalTo: outerStack.widthAnchor),
-            deleteConfirmationView.widthAnchor.constraint(equalTo: outerStack.widthAnchor)
-        ])
 
         listPopup.isBordered = false
         listPopup.font = .systemFont(ofSize: 14)
@@ -420,26 +386,6 @@ final class TaskListHeaderView: NSView {
         }
     }
 
-    /// Swaps the header row for the confirmation, or back. The confirmation
-    /// takes focus so Return and Escape reach it rather than the quick-add
-    /// field.
-    private func renderDeleteConfirmation(_ summary: TaskListDeletionSummary?) {
-        let wasShowing = !deleteConfirmationView.isHidden
-        if let summary {
-            deleteConfirmationView.render(summary)
-        }
-        guard (summary != nil) != wasShowing else { return }
-        mainRow.isHidden = summary != nil
-        deleteConfirmationView.isHidden = summary == nil
-        deleteConfirmationView.setDefaultButtonEnabled(summary != nil)
-        if summary != nil {
-            DispatchQueue.main.async { [weak self] in
-                guard let self, !self.deleteConfirmationView.isHidden else { return }
-                self.window?.makeFirstResponder(self.deleteConfirmationView)
-            }
-        }
-    }
-
     private func rebuildListMenu(
         taskLists: [TaskList],
         selectedListID: String?
@@ -470,11 +416,41 @@ final class TaskListHeaderView: NSView {
         }
         menu.addItem(newListItem)
         newListMenuItem = newListItem
+        if taskLists.contains(where: { $0.id == selectedListID }) {
+            addListActions(to: menu)
+        }
 
         listPopup.menu = menu
         if let selectedIndex = taskLists.firstIndex(where: { $0.id == selectedListID }) {
             listPopup.selectItem(at: selectedIndex)
         }
+    }
+
+    /// Rename and Delete act on the list shown.
+    private func addListActions(to menu: NSMenu) {
+        let renameItem = NSMenuItem(
+            title: TaskListManagementPresentation.renameMenuTitle,
+            action: #selector(renameListMenuItemSelected(_:)),
+            keyEquivalent: ""
+        )
+        renameItem.target = self
+        // Off while the list is read-only (saved tasks shown offline).
+        renameItem.isEnabled = canRenameList
+        menu.addItem(renameItem)
+        renameListMenuItem = renameItem
+
+        let deleteItem = NSMenuItem(
+            title: TaskListManagementPresentation.deleteMenuTitle,
+            action: #selector(deleteListMenuItemSelected(_:)),
+            keyEquivalent: ""
+        )
+        deleteItem.target = self
+        deleteItem.isEnabled = canDeleteList && !isDefaultList
+        if isDefaultList {
+            deleteItem.subtitle = TaskListManagementPresentation.defaultListDeleteNote
+        }
+        menu.addItem(deleteItem)
+        deleteListMenuItem = deleteItem
     }
 
     private func headerTitle(listTitle: String) -> NSAttributedString {
@@ -575,28 +551,6 @@ final class TaskListHeaderView: NSView {
         menu.addItem(ClosureMenuItem(title: "Settings…") { [weak self] in
             self?.onOpenSettings?()
         })
-        if let menuListTitle {
-            menu.addItem(.separator())
-            let renameItem = ClosureMenuItem(
-                title: TaskListManagementPresentation.renameMenuTitle(listTitle: menuListTitle)
-            ) { [weak self] in
-                self?.onBeginRenameList?()
-            }
-            // Off while the list is read-only (saved tasks shown offline).
-            renameItem.isEnabled = canRenameList
-            menu.addItem(renameItem)
-            let deleteItem = ClosureMenuItem(
-                title: TaskListManagementPresentation.deleteMenuTitle(listTitle: menuListTitle)
-            ) { [weak self] in
-                self?.onRequestDeleteList?()
-            }
-            deleteItem.isEnabled = canDeleteList && !isDefaultList
-            if isDefaultList {
-                deleteItem.subtitle = TaskListManagementPresentation.defaultListDeleteNote
-            }
-            menu.addItem(deleteItem)
-            menu.addItem(.separator())
-        }
         menu.addItem(ClosureMenuItem(title: isDemoMode ? "Exit demo" : "Sign out") { [weak self] in
             self?.onSignOut?()
         })
@@ -614,10 +568,16 @@ final class TaskListHeaderView: NSView {
     @objc private func listSelectionChanged(_ sender: NSPopUpButton) {
         if let listID = sender.selectedItem?.representedObject as? String {
             onSelectList?(listID)
-        } else if let selectedItem = sender.selectedItem, selectedItem === newListMenuItem {
+        } else if let selectedItem = sender.selectedItem {
             // AppKit may dispatch through the item's action, the popup's
             // action, or both; the controller side is idempotent.
-            beginNewList()
+            if selectedItem === newListMenuItem {
+                beginNewList()
+            } else if selectedItem === renameListMenuItem {
+                beginRenameList()
+            } else if selectedItem === deleteListMenuItem {
+                requestDeleteList()
+            }
         }
     }
 
@@ -630,140 +590,39 @@ final class TaskListHeaderView: NSView {
         beginNewList()
     }
 
+    @objc private func renameListMenuItemSelected(_ sender: NSMenuItem) {
+        beginRenameList()
+    }
+
+    @objc private func deleteListMenuItemSelected(_ sender: NSMenuItem) {
+        requestDeleteList()
+    }
+
     private func beginNewList() {
-        // The popup just moved its selection to "New List…"; put it back on
-        // the current list so nothing flashes when the picker returns.
+        restoreSelectedList()
+        guard canCreateList else { return }
+        onBeginNewList?()
+    }
+
+    private func beginRenameList() {
+        restoreSelectedList()
+        onBeginRenameList?()
+    }
+
+    private func requestDeleteList() {
+        restoreSelectedList()
+        onRequestDeleteList?()
+    }
+
+    /// The popup just moved its selection to an action item; put it back on
+    /// the current list so the picker keeps naming it.
+    private func restoreSelectedList() {
         if let lastSelectedListID,
            let index = listPopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == lastSelectedListID }) {
             listPopup.selectItem(at: index)
         } else {
             listPopup.select(nil)
         }
-        guard canCreateList else { return }
-        onBeginNewList?()
-    }
-}
-
-/// The header's "Delete …?" question: what the list holds, Cancel as the
-/// default button, and a destructive Delete. Return and Escape cancel; only a
-/// click on Delete deletes.
-@MainActor
-final class TaskListDeleteConfirmationView: NSView {
-    var onCancel: (() -> Void)?
-    var onConfirm: (() -> Void)?
-
-    private let titleLabel = NSTextField(wrappingLabelWithString: "")
-    private let detailLabel = NSTextField(wrappingLabelWithString: "")
-    private let cancelButton = NSButton(title: "Cancel", target: nil, action: nil)
-    private let deleteButton = NSButton(title: "Delete", target: nil, action: nil)
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        setup()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override var acceptsFirstResponder: Bool { true }
-
-    func render(_ summary: TaskListDeletionSummary) {
-        titleLabel.stringValue = TaskListManagementPresentation.deleteConfirmationTitle(for: summary)
-        detailLabel.stringValue = TaskListManagementPresentation.deleteConfirmationDetail(for: summary)
-        setAccessibilityLabel(titleLabel.stringValue)
-    }
-
-    /// Return belongs to Cancel only while the question shows, so a hidden
-    /// confirmation never claims the key from the rest of the window.
-    func setDefaultButtonEnabled(_ enabled: Bool) {
-        cancelButton.keyEquivalent = enabled ? "\r" : ""
-    }
-
-    override func keyDown(with event: NSEvent) {
-        switch event.keyCode {
-        case 53, 36, 76: // Escape, Return, keypad Enter
-            onCancel?()
-        default:
-            super.keyDown(with: event)
-        }
-    }
-
-    override func cancelOperation(_ sender: Any?) {
-        onCancel?()
-    }
-
-    private func setup() {
-        translatesAutoresizingMaskIntoConstraints = false
-        wantsLayer = true
-        setAccessibilityElement(true)
-        setAccessibilityRole(.group)
-
-        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        titleLabel.textColor = .labelColor
-        titleLabel.maximumNumberOfLines = 2
-        detailLabel.font = .systemFont(ofSize: 12)
-        detailLabel.textColor = .secondaryLabelColor
-        detailLabel.maximumNumberOfLines = 2
-        for label in [titleLabel, detailLabel] {
-            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            // Below the page stack's 260 edge constraints: a label hugging
-            // its text at 250 would otherwise pull the whole header in from
-            // the leading edge.
-            label.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
-        }
-
-        cancelButton.bezelStyle = .push
-        cancelButton.controlSize = .small
-        cancelButton.target = self
-        cancelButton.action = #selector(cancelPressed)
-        deleteButton.bezelStyle = .push
-        deleteButton.controlSize = .small
-        deleteButton.hasDestructiveAction = true
-        deleteButton.bezelColor = .systemRed
-        deleteButton.target = self
-        deleteButton.action = #selector(deletePressed)
-
-        let buttons = NSStackView(views: [TaskMenuAppKit.spacer(), cancelButton, deleteButton])
-        buttons.orientation = .horizontal
-        buttons.spacing = 8
-
-        let stack = NSStackView(views: [titleLabel, detailLabel, buttons])
-        stack.orientation = .vertical
-        // Full width, so the labels wrap instead of widening the popover.
-        stack.alignment = .width
-        stack.spacing = 4
-        stack.setCustomSpacing(8, after: detailLabel)
-        addSubview(stack)
-        TaskMenuAppKit.pin(stack, to: self, insets: NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12))
-        NSLayoutConstraint.activate([
-            titleLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            detailLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            buttons.widthAnchor.constraint(equalTo: stack.widthAnchor)
-        ])
-        applyBackgroundColor()
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyBackgroundColor()
-    }
-
-    /// A light red wash marks the header as asking about something
-    /// destructive; resolved per appearance like the other layer colors.
-    private func applyBackgroundColor() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = NSColor.systemRed.withAlphaComponent(0.08).cgColor
-        }
-    }
-
-    @objc private func cancelPressed() {
-        onCancel?()
-    }
-
-    @objc private func deletePressed() {
-        onConfirm?()
     }
 }
 

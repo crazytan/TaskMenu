@@ -1206,7 +1206,7 @@ final class TaskListViewTests: XCTestCase {
     }
 
     @MainActor
-    func testListPickerMenuEndsWithEnabledNewListItemAndStaysEnabledForOneList() throws {
+    func testListPickerMenuOffersNewListAndStaysEnabledForOneList() throws {
         let header = makeHostedHeaderView()
         header.render(
             listTitle: "Inbox",
@@ -1218,7 +1218,7 @@ final class TaskListViewTests: XCTestCase {
         let popup = try XCTUnwrap(findPopUpButton(in: header))
         XCTAssertTrue(popup.isEnabled, "one list still needs the picker for New List…")
         let items = try XCTUnwrap(popup.menu?.items)
-        XCTAssertEqual(items.map(\.title), ["Inbox", "", "New List…"])
+        XCTAssertEqual(items.map(\.title), ["Inbox", "", "New List…", "Rename List…", "Delete List…"])
         XCTAssertTrue(items[1].isSeparatorItem)
         XCTAssertTrue(items[2].isEnabled)
 
@@ -1241,7 +1241,7 @@ final class TaskListViewTests: XCTestCase {
         header.onBeginNewList = { beginCount += 1 }
         let popup = try XCTUnwrap(findPopUpButton(in: header))
         let menu = try XCTUnwrap(popup.menu)
-        XCTAssertEqual(menu.items.map(\.title), ["A", "B", "", "New List…"])
+        XCTAssertEqual(menu.items.map(\.title), ["A", "B", "", "New List…", "Rename List…", "Delete List…"])
         XCTAssertEqual(popup.indexOfSelectedItem, 1)
 
         // The item's own action.
