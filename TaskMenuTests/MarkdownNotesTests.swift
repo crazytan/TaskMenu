@@ -193,6 +193,125 @@ final class MarkdownNotesTests: XCTestCase {
         XCTAssertNil(MarkdownNotesRenderer.preview("---\n\n", font: .systemFont(ofSize: 11.5), color: .secondaryLabelColor))
     }
 
+    // MARK: - Links and markers that must stay intact
+
+    private func rendered(_ source: String) -> NSAttributedString {
+        MarkdownNotesRenderer.render(source, font: .systemFont(ofSize: 13), color: .labelColor)
+    }
+
+    private func preview(_ source: String) -> String? {
+        MarkdownNotesRenderer.preview(source, font: .systemFont(ofSize: 11.5), color: .secondaryLabelColor)?.string
+    }
+
+    private func links(in string: NSAttributedString) -> [String] {
+        var links: [String] = []
+        string.enumerateAttribute(.link, in: NSRange(location: 0, length: string.length)) { value, _, _ in
+            if let url = value as? URL { links.append(url.absoluteString) }
+        }
+        return links
+    }
+
+    /// Overlapping markers were deleted twice, which crashed or ate text.
+    func testCodeInsideALinkTargetNeitherCrashesNorLosesText() {
+        for source in ["[a](https://example.com/`b`)", "[a](https://example.com/`b`) keep this text"] {
+            let expected = source.replacingOccurrences(of: "`", with: "")
+            XCTAssertEqual(rendered(source).string, expected)
+            XCTAssertEqual(preview(source), expected)
+        }
+        XCTAssertEqual(rendered("<https://example.com/`b`> after").string, "<https://example.com/b> after")
+        XCTAssertEqual(rendered("[`code`](https://example.com) after").string, "code after")
+    }
+
+    /// Whatever is typed, hiding markers must not go out of bounds.
+    func testNoMixOfMarkersCrashes() {
+        let pieces = ["*", "**", "***", "_", "__", "~~", "`", "``", "[a](", ")", "<https://a.b/", ">", "[", "](www.a.b)", "x", " ", "🎉"]
+        var generator = SystemRandomNumberGenerator()
+        for _ in 0..<3000 {
+            let source = (0..<12).compactMap { _ in pieces.randomElement(using: &generator) }.joined()
+            let text = source as NSString
+            for span in spans(source) {
+                for marker in span.markerRanges {
+                    XCTAssertLessThanOrEqual(NSMaxRange(marker), text.length, source)
+                }
+            }
+            _ = rendered(source)
+            _ = preview(source)
+        }
+    }
+
+    func testAddressesKeepTheirUnderscoresAndStars() {
+        for address in [
+            "https://example.com/my__file__name.txt",
+            "https://docs.google.com/document/d/1a__b-c__d/edit",
+            "https://example.com/_next_/a",
+            "https://example.com/a*b*c~~d~~e",
+            "https://example.com/wiki/A_(b__c__d)",
+        ] {
+            let text = rendered("See \(address) and **this**")
+            XCTAssertEqual(text.string, "See \(address) and this")
+            XCTAssertEqual(links(in: text), [address])
+        }
+        XCTAssertEqual(rendered("Ask first__last__x@example.com").string, "Ask first__last__x@example.com")
+    }
+
+    func testEmphasisStillWrapsAnAddress() {
+        for source in ["**https://example.com/a**", "_https://example.com/a_", "~~https://example.com/a~~"] {
+            let text = rendered(source)
+            XCTAssertEqual(text.string, "https://example.com/a")
+            XCTAssertEqual(links(in: text), ["https://example.com/a"])
+        }
+        XCTAssertEqual(rendered("things:**now**").string, "things:now")
+    }
+
+    func testUnderscoresInsideAWordAreNotBold() {
+        XCTAssertTrue(spans("foo__bar__baz").isEmpty)
+        XCTAssertEqual(spans("a __b__ c").map(\.kind), [.bold])
+    }
+
+    func testBoldAndItalicTogether() {
+        XCTAssertEqual(spans("***both***").map(\.kind), [.bold, .italic])
+        XCTAssertEqual(rendered("***both*** and **bold *nested***").string, "both and bold nested")
+    }
+
+    func testLinkTargetsMayHoldParentheses() {
+        let text = rendered("[wiki](https://en.wikipedia.org/wiki/Foo_(bar)) (see [b](https://example.com))")
+        XCTAssertEqual(text.string, "wiki (see b)")
+        XCTAssertEqual(links(in: text), ["https://en.wikipedia.org/wiki/Foo_(bar)", "https://example.com"])
+    }
+
+    func testImagesStayAsTyped() {
+        let source = "![alt](https://example.com/a__b__c.png)"
+        XCTAssertEqual(rendered(source).string, source)
+    }
+
+    func testAOneLineFenceIsCodeAndHidesNothing() {
+        let source = "```npm install```\nThen **run** it"
+        XCTAssertEqual(MarkdownNotesParser.lines(in: source).map(\.kind), [.paragraph, .paragraph])
+        XCTAssertEqual(rendered(source).string, "npm install\nThen run it")
+        XCTAssertEqual(preview(source), "npm install Then run it")
+    }
+
+    func testOnlyTheSameMarkerClosesAFence() {
+        let kinds = MarkdownNotesParser.lines(in: "````swift\n~~~\n```\nx\n````\ntext\n~~~\n```\n~~~").map(\.kind)
+        XCTAssertEqual(kinds, [.fence, .code, .code, .code, .fence, .paragraph, .fence, .code, .fence])
+    }
+
+    func testCodeLinesArePreviewedAsTyped() {
+        XCTAssertEqual(preview("```\nfoo __init__\n```"), "foo __init__")
+    }
+
+    func testPreviewOfALongNoteStopsAtTheLimitButCountsTheWholeChecklist() throws {
+        let limit = taskNotesPreviewCharacterLimit
+        for unit in ["word ", "**b** ", "**a ", "*a ", "`a ", "[a", "🎉"] {
+            let text = try XCTUnwrap(preview(String(repeating: unit, count: 8190 / unit.utf16.count)))
+            XCTAssertLessThanOrEqual(text.utf16.count, limit, unit)
+            XCTAssertGreaterThan(text.utf16.count, limit / 2, unit)
+        }
+        let checklist = "- [x] first\n" + String(repeating: "- [ ] more\n", count: 700)
+        XCTAssertEqual(preview(checklist), "\u{2713} 1/701 done")
+        XCTAssertEqual(preview(String(repeating: " ", count: 5000) + "late"), "late")
+    }
+
     // MARK: - Editor
 
     private func makeEditor(notes: String?, markdown: Bool = true) -> (AppState, TaskDetailAppKitViewController) {

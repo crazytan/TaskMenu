@@ -16,12 +16,28 @@ private let bulletRegex = markdownRegex(#"^([ \t]*)([-*+])[ \t]+(.*)$"#)
 private let orderedRegex = markdownRegex(#"^([ \t]*)(\d{1,9})([.)])[ \t]+(.*)$"#)
 private let quoteRegex = markdownRegex(#"^ {0,3}>[ \t]?(.*)$"#)
 private let ruleRegex = markdownRegex(#"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$"#)
-private let fenceRegex = markdownRegex(#"^ {0,3}(```|~~~)"#)
+// A backtick fence can't have more backticks on its line: "```npm install```"
+// is a code span, not a block that swallows the rest of the note.
+private let openingFenceRegex = markdownRegex(#"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})"#)
+private let closingFenceRegex = markdownRegex(#"^ {0,3}(`{3,}|~{3,})[ \t]*$"#)
 
-private let codeSpanRegex = markdownRegex(#"`([^`\n]+)`"#)
-private let linkRegex = markdownRegex(#"\[([^\]\n]+)\]\(([^)\s]+)\)"#)
+private let codeSpanRegex = markdownRegex(#"(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)"#)
+// The target may hold balanced parentheses, as Wikipedia addresses do. An
+// image ("![…](…)") stays as typed.
+private let linkRegex = markdownRegex(#"(?<!!)\[([^\[\]\n]+)\]\(((?:[^()\s]|\((?:[^()\s]|\([^()\s]*\))*\))+)\)"#)
 private let autolinkRegex = markdownRegex(#"<((?:https?|mailto):[^>\s]+)>"#)
-private let boldRegex = markdownRegex(#"(\*\*|__)(?=\S)(.+?)(?<=\S)\1"#)
+private let bareAddressRegex: NSRegularExpression? = {
+    // Something must follow an app scheme: "things:**now**" is bold text.
+    let schemes = TaskAppLinkResolver.allowedSchemes.sorted().joined(separator: "|")
+    return try? NSRegularExpression(
+        pattern: #"(?<![A-Za-z0-9])(?:https?://|mailto:|www\.|(?:"# + schemes + #"):(?![*_~]))[^\s<>\[\]`]+"#
+            + #"|(?<![A-Za-z0-9._%+~-])[A-Za-z0-9._%+~-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"#,
+        options: [.caseInsensitive]
+    )
+}()
+private let boldItalicRegex = markdownRegex(#"(?<!\*)\*\*\*(?=[^\s*])(.+?)(?<=[^\s*])\*\*\*(?!\*)"#)
+private let starBoldRegex = markdownRegex(#"\*\*(?=\S)(.+?)(?<=\S)\*\*(?!\*)"#)
+private let underscoreBoldRegex = markdownRegex(#"(?<![_\w])__(?=[^\s_])(.+?)(?<=[^\s_])__(?![_\w])"#)
 private let strikeRegex = markdownRegex(#"~~(?=\S)(.+?)(?<=\S)~~"#)
 private let starItalicRegex = markdownRegex(#"(?<![*\w])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![*\w])"#)
 private let underscoreItalicRegex = markdownRegex(#"(?<![_\w])_(?=[^\s_])(.+?)(?<=[^\s_])_(?![_\w])"#)
@@ -82,25 +98,66 @@ struct MarkdownInlineSpan: Equatable, Sendable {
 
 enum MarkdownNotesParser {
     static func lines(in source: String) -> [MarkdownLine] {
-        let text = source as NSString
         var lines: [MarkdownLine] = []
-        var isInFence = false
+        forEachLine(in: source) { line, _ in lines.append(line) }
+        return lines
+    }
+
+    /// Calls `body` with each line in turn, until it sets `stop`.
+    static func forEachLine(in source: String, _ body: (_ line: MarkdownLine, _ stop: inout Bool) -> Void) {
+        // The enumeration is synchronous, though its block isn't marked so.
+        withoutActuallyEscaping(body) { enumerateLines(in: source, $0) }
+    }
+
+    private static func enumerateLines(
+        in source: String,
+        _ body: @escaping (_ line: MarkdownLine, _ stop: inout Bool) -> Void
+    ) {
+        let text = source as NSString
+        // The marker that opened the code block being read.
+        var openFence: String?
         text.enumerateSubstrings(
             in: NSRange(location: 0, length: text.length),
             options: [.byLines, .substringNotRequired]
-        ) { _, lineRange, _, _ in
-            if matches(fenceRegex, text, lineRange) != nil {
-                isInFence.toggle()
-                lines.append(MarkdownLine(kind: .fence, range: lineRange, contentRange: lineRange, indentLevel: 0))
-                return
+        ) { _, lineRange, _, stopEnumerating in
+            func fenceLine(_ kind: MarkdownLine.Kind) -> MarkdownLine {
+                MarkdownLine(kind: kind, range: lineRange, contentRange: lineRange, indentLevel: 0)
             }
-            if isInFence {
-                lines.append(MarkdownLine(kind: .code, range: lineRange, contentRange: lineRange, indentLevel: 0))
-                return
+            func fence(_ regex: NSRegularExpression?) -> String? {
+                matches(regex, text, lineRange)?.group(1).map { text.substring(with: $0) }
             }
-            lines.append(classify(text, lineRange))
+            let line: MarkdownLine
+            if let opening = openFence {
+                // Only the same marker, at least as long, closes a block.
+                if let closing = fence(closingFenceRegex), closing.hasPrefix(opening) {
+                    openFence = nil
+                    line = fenceLine(.fence)
+                } else {
+                    line = fenceLine(.code)
+                }
+            } else {
+                let first = firstVisibleUnit(in: text, lineRange)
+                if first == "`" || first == "~", let opening = fence(openingFenceRegex) {
+                    openFence = opening
+                    line = fenceLine(.fence)
+                } else {
+                    line = classify(text, lineRange, first: first)
+                }
+            }
+            var stop = false
+            body(line, &stop)
+            if stop { stopEnumerating.pointee = true }
         }
-        return lines
+    }
+
+    /// The first character of `range` that is not whitespace, or nil when
+    /// the line is blank. Half of an emoji's surrogate pair counts as "a".
+    private static func firstVisibleUnit(in text: NSString, _ range: NSRange) -> Unicode.Scalar? {
+        for index in range.location..<NSMaxRange(range) {
+            let scalar = Unicode.Scalar(text.character(at: index)) ?? "a"
+            if !scalar.properties.isWhitespace { return scalar }
+        }
+        return nil
     }
 
     private static func matches(_ regex: NSRegularExpression?, _ text: NSString, _ range: NSRange) -> NSTextCheckingResult? {
@@ -116,15 +173,16 @@ enum MarkdownNotesParser {
         return min(width / 2, 3)
     }
 
-    private static func classify(_ text: NSString, _ lineRange: NSRange) -> MarkdownLine {
+    /// `first` is the line's first visible character; most lines hold no
+    /// marker there and need no pattern matching.
+    private static func classify(_ text: NSString, _ lineRange: NSRange, first: Unicode.Scalar?) -> MarkdownLine {
         let lineEnd = NSRange(location: NSMaxRange(lineRange), length: 0)
         func line(_ kind: MarkdownLine.Kind, _ content: NSRange?, indent: NSRange? = nil) -> MarkdownLine {
             MarkdownLine(kind: kind, range: lineRange, contentRange: content ?? lineEnd, indentLevel: indentLevel(text, indent))
         }
 
-        if text.substring(with: lineRange).allSatisfy(\.isWhitespace) {
-            return line(.blank, lineRange)
-        }
+        guard let first else { return line(.blank, lineRange) }
+        guard "#-*+_>0123456789".unicodeScalars.contains(first) else { return line(.paragraph, lineRange) }
         if let match = matches(headingRegex, text, lineRange), let hashes = match.group(1) {
             return line(.heading(level: hashes.length), match.group(2))
         }
@@ -150,16 +208,23 @@ enum MarkdownNotesParser {
         return line(.paragraph, lineRange)
     }
 
-    /// Inline styles inside `range` of `text`. Code spans and link targets
-    /// are literal: no other style starts or ends inside them.
+    /// Inline styles inside `range` of `text`. Code spans, link targets, and
+    /// addresses typed as they are (`https://…/my__file__name`) are literal:
+    /// no other style starts or ends inside them.
     static func inlineSpans(in text: NSString, range: NSRange) -> [MarkdownInlineSpan] {
         guard range.length > 0 else { return [] }
-        let string = text as String
+        // Matched on the line alone, then moved to its place in `text`.
+        let string = text.substring(with: range)
+        let line = string as NSString
+        let whole = NSRange(location: 0, length: line.length)
         var spans: [MarkdownInlineSpan] = []
         var protected: [NSRange] = []
 
-        func allMatches(_ regex: NSRegularExpression?) -> [NSTextCheckingResult] {
-            regex?.matches(in: string, options: [], range: range) ?? []
+        func allMatches(_ regex: NSRegularExpression?, in string: String) -> [NSTextCheckingResult] {
+            regex?.matches(in: string, options: [], range: whole) ?? []
+        }
+        func intersectsProtected(_ candidate: NSRange) -> Bool {
+            protected.contains { NSIntersectionRange(candidate, $0).length > 0 }
         }
         func conflicts(_ candidate: NSRange) -> Bool {
             protected.contains { other in
@@ -169,63 +234,92 @@ enum MarkdownNotesParser {
                 return !(candidate.location <= other.location && NSMaxRange(candidate) >= NSMaxRange(other))
             }
         }
+        /// What is left of `outer` before and after `inner`.
+        func markers(of outer: NSRange, around inner: NSRange) -> [NSRange] {
+            [
+                NSRange(location: outer.location, length: inner.location - outer.location),
+                NSRange(location: NSMaxRange(inner), length: NSMaxRange(outer) - NSMaxRange(inner))
+            ]
+        }
 
-        for match in allMatches(codeSpanRegex) {
-            let whole = match.range
+        for match in allMatches(codeSpanRegex, in: string) {
+            guard let content = match.group(2) else { continue }
             spans.append(MarkdownInlineSpan(
-                kind: .code,
-                range: whole,
-                markerRanges: [
-                    NSRange(location: whole.location, length: 1),
-                    NSRange(location: NSMaxRange(whole) - 1, length: 1)
-                ]
+                kind: .code, range: match.range, markerRanges: markers(of: match.range, around: content)
             ))
-            protected.append(whole)
+            protected.append(match.range)
         }
 
-        for match in allMatches(linkRegex) {
-            let whole = match.range
-            guard !conflicts(whole), let label = match.group(1), let target = match.group(2),
-                  let url = markdownLinkURL(text.substring(with: target))
+        for match in allMatches(linkRegex, in: string) {
+            guard !conflicts(match.range), let label = match.group(1), let target = match.group(2),
+                  let url = markdownLinkURL(line.substring(with: target))
             else { continue }
-            let tail = NSRange(location: NSMaxRange(label), length: NSMaxRange(whole) - NSMaxRange(label))
-            let head = NSRange(location: whole.location, length: 1)
-            spans.append(MarkdownInlineSpan(kind: .link(url), range: whole, markerRanges: [head, tail]))
-            protected.append(contentsOf: [head, tail])
+            let hidden = markers(of: match.range, around: label)
+            // Code may sit in the label, but not in the hidden target.
+            guard !hidden.contains(where: intersectsProtected) else { continue }
+            spans.append(MarkdownInlineSpan(kind: .link(url), range: match.range, markerRanges: hidden))
+            protected.append(contentsOf: hidden)
         }
 
-        for match in allMatches(autolinkRegex) {
-            let whole = match.range
-            guard !conflicts(whole), let target = match.group(1),
-                  let url = markdownLinkURL(text.substring(with: target))
+        for match in allMatches(autolinkRegex, in: string) {
+            guard !intersectsProtected(match.range), let target = match.group(1),
+                  let url = markdownLinkURL(line.substring(with: target))
             else { continue }
             spans.append(MarkdownInlineSpan(
-                kind: .link(url),
-                range: whole,
-                markerRanges: [
-                    NSRange(location: whole.location, length: 1),
-                    NSRange(location: NSMaxRange(whole) - 1, length: 1)
-                ]
+                kind: .link(url), range: match.range, markerRanges: markers(of: match.range, around: target)
             ))
-            protected.append(whole)
+            protected.append(match.range)
         }
 
-        func addWrapped(_ regex: NSRegularExpression?, kind: MarkdownInlineSpan.Kind) {
-            for match in allMatches(regex) {
-                let whole = match.range
-                guard !conflicts(whole), let content = match.group(match.numberOfRanges - 1) else { continue }
-                let open = NSRange(location: whole.location, length: content.location - whole.location)
-                let close = NSRange(location: NSMaxRange(content), length: NSMaxRange(whole) - NSMaxRange(content))
-                spans.append(MarkdownInlineSpan(kind: kind, range: whole, markerRanges: [open, close]))
-                protected.append(contentsOf: [open, close])
+        // Emphasis is looked for with the literal parts blanked out, so none
+        // of their characters can pass for a marker, and so are the markers
+        // each pass uses up.
+        let prose = NSMutableString(string: string)
+        func blankOut(_ range: NSRange) {
+            prose.replaceCharacters(in: range, with: String(repeating: "\u{FFFC}", count: range.length))
+        }
+        protected.forEach(blankOut)
+        for match in allMatches(bareAddressRegex, in: string) {
+            blankOut(addressRange(match.range, in: line))
+        }
+
+        func addWrapped(_ regex: NSRegularExpression?, kinds: [MarkdownInlineSpan.Kind]) {
+            for match in allMatches(regex, in: String(prose)) {
+                guard !conflicts(match.range), let content = match.group(1) else { continue }
+                let hidden = markers(of: match.range, around: content)
+                for kind in kinds {
+                    spans.append(MarkdownInlineSpan(kind: kind, range: match.range, markerRanges: hidden))
+                }
+                protected.append(contentsOf: hidden)
+                hidden.forEach(blankOut)
             }
         }
-        addWrapped(boldRegex, kind: .bold)
-        addWrapped(strikeRegex, kind: .strikethrough)
-        addWrapped(starItalicRegex, kind: .italic)
-        addWrapped(underscoreItalicRegex, kind: .italic)
+        addWrapped(boldItalicRegex, kinds: [.bold, .italic])
+        addWrapped(starBoldRegex, kinds: [.bold])
+        addWrapped(underscoreBoldRegex, kinds: [.bold])
+        addWrapped(strikeRegex, kinds: [.strikethrough])
+        addWrapped(starItalicRegex, kinds: [.italic])
+        addWrapped(underscoreItalicRegex, kinds: [.italic])
 
-        return spans.sorted { $0.range.location < $1.range.location }
+        func placed(_ local: NSRange) -> NSRange {
+            NSRange(location: local.location + range.location, length: local.length)
+        }
+        return spans
+            .map { MarkdownInlineSpan(kind: $0.kind, range: placed($0.range), markerRanges: $0.markerRanges.map(placed)) }
+            .sorted { $0.range.location < $1.range.location }
+    }
+
+    /// An address without the emphasis markers and punctuation around it, so
+    /// `**https://example.com**` is still bold.
+    private static func addressRange(_ range: NSRange, in text: NSString) -> NSRange {
+        func isEdge(_ index: Int, _ edges: String) -> Bool {
+            Unicode.Scalar(text.character(at: index)).map(edges.unicodeScalars.contains) ?? false
+        }
+        var start = range.location
+        var end = NSMaxRange(range)
+        while end > start, isEdge(end - 1, "*_~.,;:!?)'\"") { end -= 1 }
+        while start < end, isEdge(start, "*_~") { start += 1 }
+        return NSRange(location: start, length: end - start)
     }
 
     /// The URL a Markdown link may open: the same kinds as detected links
@@ -251,7 +345,7 @@ enum MarkdownNotesParser {
     static func checklistProgress(in source: String) -> (done: Int, total: Int) {
         var done = 0
         var total = 0
-        for line in lines(in: source) {
+        forEachLine(in: source) { line, _ in
             if case .task(let isChecked, _) = line.kind {
                 total += 1
                 if isChecked { done += 1 }
@@ -418,10 +512,14 @@ enum MarkdownNotesRenderer {
                 output.addAttributes(linkAttributes(url), range: spanRange)
             }
         }
-        // Delete markers from the end so earlier ranges stay valid.
-        let markers = spans.flatMap(\.markerRanges).map(local).sorted { $0.location > $1.location }
-        for marker in markers where marker.length > 0 {
-            output.deleteCharacters(in: marker)
+        // Merged, so no character is deleted twice, and deleted from the end,
+        // so earlier ranges stay valid.
+        var hidden = IndexSet()
+        for marker in spans.flatMap(\.markerRanges).map(local) {
+            hidden.insert(integersIn: marker.location..<NSMaxRange(marker))
+        }
+        for marker in hidden.rangeView.reversed() {
+            output.deleteCharacters(in: NSRange(marker))
         }
         return output
     }
@@ -459,7 +557,8 @@ enum MarkdownNotesRenderer {
 
     /// The list row's one-line preview: markers removed, bold and italic
     /// kept, lines joined with " · ", and checklists summed up as "✓ 1/3 done" where the checklist starts.
-    /// No links: the row label does not open them.
+    /// No links: the row label does not open them. Reads only as much of the
+    /// notes as fills `limit`, except for counting the checklist.
     static func preview(
         _ source: String,
         font: NSFont,
@@ -475,23 +574,26 @@ enum MarkdownNotesRenderer {
         // a dot separates headings, list items, and quotes.
         var previousWasText = false
         var progressShown = false
-        for line in MarkdownNotesParser.lines(in: source) {
-            guard output.length < limit else { break }
+        MarkdownNotesParser.forEachLine(in: source) { line, stop in
+            guard output.length < limit else {
+                stop = true
+                return
+            }
             var lineAttributes = attributes
             var isText = false
             switch line.kind {
             case .task:
                 // The checklist's progress goes where its first item is, so
                 // it stays visible in a one-line row.
-                guard !progressShown else { continue }
+                guard !progressShown else { return }
                 progressShown = true
                 let progress = MarkdownNotesParser.checklistProgress(in: source)
                 if output.length > 0 { output.append(separator) }
                 output.append(NSAttributedString(string: checklistProgressText(progress), attributes: attributes))
                 previousWasText = false
-                continue
+                return
             case .blank, .fence, .rule:
-                continue
+                return
             case .heading:
                 lineAttributes[.font] = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
             case .paragraph, .code:
@@ -499,13 +601,17 @@ enum MarkdownNotesRenderer {
             case .bullet, .ordered, .quote:
                 break
             }
-            let rendered = NSMutableAttributedString(attributedString: inline(text, line.contentRange, lineAttributes))
+            let range = previewRange(of: line.contentRange, in: text, limit: limit)
+            let content = line.kind == .code
+                ? NSAttributedString(string: text.substring(with: range), attributes: lineAttributes)
+                : inline(text, range, lineAttributes)
+            let rendered = NSMutableAttributedString(attributedString: content)
             rendered.removeAttribute(.link, range: NSRange(location: 0, length: rendered.length))
             rendered.removeAttribute(.underlineStyle, range: NSRange(location: 0, length: rendered.length))
             rendered.removeAttribute(.backgroundColor, range: NSRange(location: 0, length: rendered.length))
             rendered.addAttribute(.foregroundColor, value: color, range: NSRange(location: 0, length: rendered.length))
             collapseWhitespace(in: rendered)
-            guard rendered.length > 0 else { continue }
+            guard rendered.length > 0 else { return }
             if output.length > 0 {
                 output.append(isText && previousWasText
                     ? NSAttributedString(string: " ", attributes: attributes)
@@ -515,7 +621,29 @@ enum MarkdownNotesRenderer {
             previousWasText = isText
         }
 
+        if output.length > limit {
+            let end = (output.string as NSString).rangeOfComposedCharacterSequence(at: limit).location
+            output.deleteCharacters(in: NSRange(location: end, length: output.length - end))
+            collapseWhitespace(in: output)
+        }
         return output.length > 0 ? output : nil
+    }
+
+    /// The part of a line worth parsing for a preview of `limit` characters:
+    /// four times that from its first visible character, which leaves room
+    /// for markers and link targets. Inline parsing slows down on very long
+    /// lines, and the list builds a preview for every row.
+    private static func previewRange(of range: NSRange, in text: NSString, limit: Int) -> NSRange {
+        let visible = text.rangeOfCharacter(
+            from: CharacterSet.whitespacesAndNewlines.inverted, options: [], range: range
+        )
+        guard visible.location != NSNotFound else { return NSRange(location: range.location, length: 0) }
+        let end = NSMaxRange(range)
+        guard end - visible.location > limit * 4 else {
+            return NSRange(location: visible.location, length: end - visible.location)
+        }
+        let cut = text.rangeOfComposedCharacterSequence(at: visible.location + limit * 4).location
+        return NSRange(location: visible.location, length: cut - visible.location)
     }
 
     /// "✓ 1/3 done". A check mark from the system font: "☑" made the whole
