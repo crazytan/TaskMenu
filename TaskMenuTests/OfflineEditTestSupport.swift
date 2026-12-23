@@ -19,6 +19,7 @@ actor ServerTasksAPI: TasksAPIProtocol {
     private(set) var writes: [String] = []
     private var failures: [String: Error] = [:]
     private var pauseBeforeWrite: Int?
+    private var pausedFetch: String?
     private var pausedContinuation: CheckedContinuation<Void, Never>?
     private(set) var isPaused = false
     private var lostReplies: [String: Bool] = [:]
@@ -43,6 +44,12 @@ actor ServerTasksAPI: TasksAPIProtocol {
     /// Suspends before the write numbered `index` (1-based) until `resume()`.
     func pause(beforeWrite index: Int) {
         pauseBeforeWrite = index
+    }
+
+    /// Suspends the next fetch of `listID`'s tasks, or of the lists when it is
+    /// nil, until `resume()`. The answer is what Google had before the pause.
+    func pauseFetch(ofList listID: String?) {
+        pausedFetch = listID ?? Self.listsFetch
     }
 
     /// The next write whose log line starts with `prefix` reaches Google, but
@@ -116,6 +123,17 @@ actor ServerTasksAPI: TasksAPIProtocol {
         }
     }
 
+    private static let listsFetch = "lists"
+
+    private func pauseIfAsked(fetching name: String) async {
+        guard pausedFetch == name else { return }
+        pausedFetch = nil
+        isPaused = true
+        await withCheckedContinuation { continuation in
+            pausedContinuation = continuation
+        }
+    }
+
     private func write(_ line: String) async throws {
         try failIfOffline()
         if let pauseBeforeWrite, pauseBeforeWrite == writes.count + 1 {
@@ -162,7 +180,9 @@ actor ServerTasksAPI: TasksAPIProtocol {
 
     func listTaskLists() async throws -> [TaskList] {
         try failIfOffline()
-        return taskLists
+        let answer = taskLists
+        await pauseIfAsked(fetching: Self.listsFetch)
+        return answer
     }
 
     func createTaskList(title: String) async throws -> TaskList {
@@ -199,7 +219,9 @@ actor ServerTasksAPI: TasksAPIProtocol {
         guard taskLists.contains(where: { $0.id == listId }) else {
             throw APIError.serverError(404, nil)
         }
-        return tasksByListID[listId] ?? []
+        let answer = tasksByListID[listId] ?? []
+        await pauseIfAsked(fetching: listId)
+        return answer
     }
 
     func createTask(listId: String, title: String, notes: String?, due: String?, parentId: String?) async throws -> TaskItem {
@@ -405,16 +427,21 @@ class OfflineEditTestCase: XCTestCase {
         try? keychain.save(key: Constants.Keychain.expirationKey, string: futureExpiration)
     }
 
-    func makeState(pendingEditStore: (any PendingEditStoring)? = nil) -> AppState {
+    func makeState(
+        pendingEditStore: (any PendingEditStoring)? = nil,
+        notifications: TestDueDateNotificationService = TestDueDateNotificationService(),
+        currentDate: @escaping @Sendable () -> Date = { Date() }
+    ) -> AppState {
         AppState(
             authService: GoogleAuthService(keychain: keychain, session: MockURLProtocol.mockSession()),
             api: api,
             userDefaults: userDefaults,
-            dueDateNotificationService: TestDueDateNotificationService(),
+            dueDateNotificationService: notifications,
             updateChecker: DisabledUpdateChecker(),
             widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher(),
             taskCacheStore: cacheStore,
             taskCacheSaveDelay: .zero,
+            currentDate: currentDate,
             pendingEditStore: pendingEditStore ?? editStore,
             networkMonitor: monitor
         )

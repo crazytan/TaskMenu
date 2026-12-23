@@ -152,4 +152,110 @@ final class AppStateLostReplyTests: OfflineEditTestCase {
         XCTAssertTrue(list2.contains { $0.id == "t2" })
         assertNoConflicts(state)
     }
+
+    // MARK: - Requests sent directly, while online (second #30 review)
+
+    private func makeOnlineState() async -> AppState {
+        let state = makeState()
+        await state.loadTaskLists()
+        await state.selectList("list2")
+        await state.selectList("list1")
+        return state
+    }
+
+    func testATaskAddedOnlineWhoseReplyWasLostIsNotCreatedTwice() async throws {
+        let state = await makeOnlineState()
+        await api.loseReply(startingWith: "create list1 Water plants")
+        _ = await state.addTask(title: "Water plants")
+
+        await goOnline(state)
+
+        let server = await api.serverTasks(in: "list1")
+        XCTAssertEqual(server.filter { $0.title == "Water plants" }.map(\.id), ["srv-1"])
+        assertNoConflicts(state)
+    }
+
+    func testASubtaskAddedOnlineWhoseReplyWasLostIsNotCreatedTwice() async throws {
+        let state = await makeOnlineState()
+        await api.loseReply(startingWith: "create list1 Oat milk")
+        _ = await state.addSubtask(title: "Oat milk", parentId: "t1")
+
+        await goOnline(state)
+
+        let server = await api.serverTasks(in: "list1")
+        XCTAssertEqual(server.filter { $0.title == "Oat milk" }.map(\.id), ["srv-1"])
+        XCTAssertEqual(server.first { $0.id == "srv-1" }?.parent, "t1")
+        assertNoConflicts(state)
+    }
+
+    func testAListAddedOnlineWhoseReplyWasLostIsNotCreatedTwice() async throws {
+        let state = await makeOnlineState()
+        await api.loseReply(startingWith: "createList Groceries")
+        _ = await state.createTaskList(title: "Groceries")
+
+        await goOnline(state)
+
+        let lists = await api.serverLists()
+        XCTAssertEqual(lists.filter { $0.title == "Groceries" }.map(\.id), ["srv-list-1"])
+        assertNoConflicts(state)
+    }
+
+    func testUncompletingATaskWhoseCompletionLostItsReplyReopensItOnGoogle() async throws {
+        let state = await makeOnlineState()
+        await api.loseReply(startingWith: "update t2")
+        await state.toggleTask(try XCTUnwrap(liveTask("t2", in: state)))
+        await state.toggleTask(try XCTUnwrap(liveTask("t2", in: state)))
+
+        await goOnline(state)
+
+        let server = await api.serverTasks(in: "list1").first { $0.id == "t2" }
+        XCTAssertEqual(server?.isCompleted, false)
+        XCTAssertEqual(liveTask("t2", in: state)?.isCompleted, false)
+        assertNoConflicts(state)
+    }
+
+    // The same, with the reply lost while the queue was being sent.
+    func testUncompletingATaskWhoseQueuedCompletionLostItsReplyReopensItOnGoogle() async throws {
+        let state = await makeOfflineState()
+        await state.toggleTask(try XCTUnwrap(liveTask("t2", in: state)))
+        await api.loseReply(startingWith: "update t2")
+        await goOnline(state)
+        await state.toggleTask(try XCTUnwrap(liveTask("t2", in: state)))
+
+        await goOnline(state)
+
+        let server = await api.serverTasks(in: "list1").first { $0.id == "t2" }
+        XCTAssertEqual(server?.isCompleted, false)
+        assertNoConflicts(state)
+    }
+
+    func testRenamingATaskWhoseRenameLostItsReplyIsNotAConflict() async throws {
+        let state = await makeOnlineState()
+        await api.loseReply(startingWith: "update t2")
+        for title in ["First", "Second"] {
+            var task = try XCTUnwrap(liveTask("t2", in: state))
+            task.title = title
+            await state.updateTask(task)
+        }
+
+        await goOnline(state)
+
+        let server = await api.serverTasks(in: "list1").first { $0.id == "t2" }
+        XCTAssertEqual(server?.title, "Second")
+        assertNoConflicts(state)
+    }
+
+    func testDeletingATaskWhoseMoveToAnotherListLostItsReplyDeletesIt() async throws {
+        let state = await makeOnlineState()
+        await api.loseReply(startingWith: "move t2")
+        await state.moveTask(try XCTUnwrap(liveTask("t2", in: state)), toList: "list2")
+        await state.selectList("list2")
+        await state.deleteTask(try XCTUnwrap(liveTask("t2", in: state)))
+
+        await goOnline(state)
+
+        let left = await api.serverTasks(in: "list1") + api.serverTasks(in: "list2")
+        XCTAssertFalse(left.contains { $0.id == "t2" })
+        assertNoConflicts(state)
+    }
 }
