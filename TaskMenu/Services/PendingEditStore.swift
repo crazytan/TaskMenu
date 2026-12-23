@@ -11,12 +11,24 @@ struct PendingEditSnapshot: Codable, Sendable, Equatable {
     var accountEmail: String?
     var queue: PendingEditQueue
     var conflicts: [PendingEditConflict]
+    /// Edits an expired session left behind, while it is not known yet
+    /// whether they belong to the account signed in now. Kept as they were,
+    /// beside that account's own. Optional so older files still load.
+    var kept: [PendingEditSnapshot]?
 
-    init(accountEmail: String?, queue: PendingEditQueue, conflicts: [PendingEditConflict]) {
+    var isEmpty: Bool { queue.isEmpty && conflicts.isEmpty }
+
+    init(
+        accountEmail: String?,
+        queue: PendingEditQueue,
+        conflicts: [PendingEditConflict],
+        kept: [PendingEditSnapshot] = []
+    ) {
         self.schemaVersion = Self.currentSchemaVersion
         self.accountEmail = accountEmail
         self.queue = queue
         self.conflicts = conflicts
+        self.kept = kept.isEmpty ? nil : kept
     }
 }
 

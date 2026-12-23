@@ -12,6 +12,7 @@ enum PendingEditPresentation {
     /// What the strip is showing, which picks its symbol and tint.
     enum StripStyle: Equatable {
         case offline
+        /// Queued while online, for the next try.
         case waiting
         case syncing(fractionCompleted: Double)
         case conflicts
@@ -24,7 +25,7 @@ enum PendingEditPresentation {
         conflictCount: Int
     ) -> StripStyle? {
         if let progress { return .syncing(fractionCompleted: progress.fractionCompleted) }
-        if queuedCount > 0 { return .offline }
+        if queuedCount > 0 { return isOffline ? .offline : .waiting }
         if conflictCount > 0 { return .conflicts }
         return nil
     }

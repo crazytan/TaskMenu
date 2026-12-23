@@ -115,6 +115,7 @@ private final class SettingsViewController: NSViewController {
     private func observeAppState() {
         observer.observe { [appState] in
             _ = appState.isSignedIn
+            _ = appState.isDisconnecting
             _ = appState.isDemoMode
             _ = appState.googleAccountProfile?.displayEmail
             _ = appState.dueDateNotificationsEnabled
@@ -363,7 +364,7 @@ private final class SettingsViewController: NSViewController {
         // Demo mode holds no credentials, so there is nothing to revoke.
         let isDemoMode = appState.isDemoMode
         let disconnectButton = actionButton(
-            title: isDemoMode ? "Exit Demo" : "Disconnect…",
+            title: isDemoMode ? "Exit Demo" : appState.isDisconnecting ? "Disconnecting…" : "Disconnect…",
             role: isDemoMode ? .standard : .destructive,
             onPress: { [weak self] _ in
                 guard let self else { return }
@@ -375,7 +376,7 @@ private final class SettingsViewController: NSViewController {
             }
         )
         disconnectButton.controlSize = .small
-        disconnectButton.isEnabled = appState.isSignedIn
+        disconnectButton.isEnabled = appState.isSignedIn && !appState.isDisconnecting
 
         let title = label(accountTitle)
         title.lineBreakMode = .byTruncatingMiddle

@@ -323,7 +323,7 @@ enum UnsyncedSignOutPrompt {
     @discardableResult
     static func run(appState: AppState, disconnecting: Bool) -> Bool {
         let content = PendingEditPresentation.signOutConfirmation(
-            queuedCount: appState.pendingEditCount,
+            queuedCount: appState.unsentChangeCount,
             conflictCount: appState.pendingEditConflicts.count,
             action: disconnecting ? "Disconnect" : "Sign Out"
         )

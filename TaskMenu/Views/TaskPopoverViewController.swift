@@ -5,6 +5,7 @@ final class TaskPopoverViewController: NSViewController {
     private enum Mode: Equatable {
         case initialLoading
         case signedOut
+        case disconnecting
         /// `isDemo` and `isSideBySide` are part of the mode so toggling either
         /// re-renders (the banner, or the number of panes and the width).
         case signedIn(isDemo: Bool, isSideBySide: Bool)
@@ -108,7 +109,9 @@ final class TaskPopoverViewController: NSViewController {
     }
 
     private var desiredMode: Mode {
-        if appState.isShowingInitialTaskLoad {
+        if appState.isDisconnecting {
+            return .disconnecting
+        } else if appState.isShowingInitialTaskLoad {
             return .initialLoading
         } else if !appState.isSignedIn {
             return .signedOut
@@ -159,7 +162,9 @@ final class TaskPopoverViewController: NSViewController {
 
         switch mode {
         case .initialLoading:
-            rootStack.addArrangedSubview(loadingView())
+            rootStack.addArrangedSubview(loadingView("Loading tasks…"))
+        case .disconnecting:
+            rootStack.addArrangedSubview(loadingView("Disconnecting…"))
         case .signedOut:
             rootStack.addArrangedSubview(signInView())
         case let .signedIn(isDemo, isSideBySide):
@@ -228,7 +233,7 @@ final class TaskPopoverViewController: NSViewController {
         return container
     }
 
-    private func loadingView() -> NSView {
+    private func loadingView(_ message: String) -> NSView {
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
@@ -252,7 +257,7 @@ final class TaskPopoverViewController: NSViewController {
         spinner.startAnimation(nil)
         stack.addArrangedSubview(spinner)
         stack.addArrangedSubview(TaskMenuAppKit.label(
-            "Loading tasks…",
+            message,
             font: .systemFont(ofSize: NSFont.systemFontSize),
             color: .secondaryLabelColor
         ))
@@ -486,8 +491,11 @@ final class TaskPopoverViewController: NSViewController {
         let symbolName: String
         let tint: NSColor
         switch style {
-        case .offline, .waiting:
+        case .offline:
             symbolName = "icloud.slash"
+            tint = .secondaryLabelColor
+        case .waiting:
+            symbolName = "icloud.and.arrow.up"
             tint = .secondaryLabelColor
         case .syncing:
             symbolName = "arrow.triangle.2.circlepath"
@@ -610,7 +618,7 @@ final class TaskPopoverViewController: NSViewController {
 
     private func contentSize(for mode: Mode) -> NSSize {
         switch mode {
-        case .initialLoading:
+        case .initialLoading, .disconnecting:
             return NSSize(width: TaskMenuMetrics.popoverWidth, height: TaskMenuMetrics.loadingPopoverHeight)
         case .signedOut:
             return NSSize(width: TaskMenuMetrics.popoverWidth, height: TaskMenuMetrics.signedOutPopoverHeight)
@@ -632,6 +640,7 @@ final class TaskPopoverViewController: NSViewController {
         appStateObserver.observe { [appState] in
             _ = appState.isShowingInitialTaskLoad
             _ = appState.isSignedIn
+            _ = appState.isDisconnecting
             _ = appState.isDemoMode
             _ = appState.sideBySideListsEnabled
             _ = appState.reduceTransparency
