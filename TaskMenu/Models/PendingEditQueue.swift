@@ -153,6 +153,14 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
         }
     }
 
+    /// Whether an edit is sent to `listID`, or moves a task into it.
+    func usesList(_ listID: String) -> Bool {
+        edits.contains { edit in
+            if case let .move(_, _, _, _, destinationListID) = edit.kind, destinationListID == listID { return true }
+            return edit.listID == listID
+        }
+    }
+
     /// Whether two copies of a task agree on every field an update sends.
     static func hasSameFields(_ lhs: TaskItem, _ rhs: TaskItem) -> Bool {
         lhs.title == rhs.title && lhs.notes == rhs.notes && lhs.status == rhs.status && lhs.due == rhs.due

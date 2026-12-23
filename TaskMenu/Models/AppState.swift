@@ -247,7 +247,7 @@ final class AppState {
     /// Google out of order, or the older one fail after the newer one.
     private func shouldQueueEdit(to listID: String, changing taskIDs: [String]) -> Bool {
         shouldQueueEdit(to: listID)
-            || (isSignedIn && !isDemoMode && unansweredRequests.values.contains { !$0.isDisjoint(with: taskIDs) })
+            || (isSignedIn && !isDemoMode && unansweredRequests.values.contains { !$0.taskIDs.isDisjoint(with: taskIDs) })
     }
 
     /// Whether a failed request may be turned into a queued edit.
@@ -1160,9 +1160,10 @@ final class AppState {
     /// Fetches what deleting `listID` would remove, completed and hidden
     /// tasks included, just before the app asks for confirmation. Nil, with
     /// the error shown, when the fetch fails, and nil for a list that cannot
-    /// be deleted. Changes no state.
+    /// be deleted, or that a queued edit still needs. Waiting edits are sent
+    /// first, so the count is what Google will delete.
     func deletionSummary(forList listID: String) async -> TaskListDeletionSummary? {
-        guard canDeleteTaskList(listID) else { return nil }
+        guard canDeleteTaskList(listID), await sendEdits(using: listID) else { return nil }
         do {
             let tasks = try await api.listTasks(listId: listID, showCompleted: true, showHidden: true)
             guard isSignedIn, let list = taskLists.first(where: { $0.id == listID }) else { return nil }
@@ -1179,6 +1180,23 @@ final class AppState {
         }
     }
 
+    /// Deleting a list takes every task Google still has in it, also one
+    /// already moved out of it on screen. Sends the queue when an edit in it
+    /// uses `listID`, then says whether the list is free; if not, the error
+    /// strip says why.
+    private func sendEdits(using listID: String) async -> Bool {
+        if pendingEdits.usesList(listID), !isOffline {
+            await syncPendingEdits()
+        }
+        guard isSignedIn, canDeleteTaskList(listID) else { return false }
+        let isInUse = pendingEdits.usesList(listID)
+            || unansweredRequests.values.contains { $0.listIDs.contains(listID) }
+        if isInUse {
+            errorMessage = "This list can’t be deleted yet: some changes to it are still waiting to sync."
+        }
+        return !isInUse
+    }
+
     /// Lists with a delete request in flight, so a second confirmation (a
     /// double click, or the other pane) does not send another.
     private var taskListIDsBeingDeleted: Set<String> = []
@@ -1190,11 +1208,12 @@ final class AppState {
     /// cleared, so turning side by side on picks a list that exists, and the
     /// saved offline copy is saved again without it. On an error nothing
     /// changes and the error shows in the strip. The default
-    /// list is refused without asking Google. Returns whether the list was
+    /// list is refused without asking Google, and so is one that an edit
+    /// still waiting to sync uses (`sendEdits(using:)`). Returns whether the list was
     /// deleted.
     @discardableResult
     func deleteTaskList(_ listID: String) async -> Bool {
-        guard canDeleteTaskList(listID) else { return false }
+        guard canDeleteTaskList(listID), await sendEdits(using: listID) else { return false }
         taskListIDsBeingDeleted.insert(listID)
         defer { taskListIDsBeingDeleted.remove(listID) }
         do {
@@ -2188,7 +2207,11 @@ final class AppState {
         do {
             // The returned position is not comparable with the cached sibling
             // positions (same reason as `addSubtask`); the next refresh reconciles.
-            let moved = try await sendDirectly(request, changing: movedIDs) {
+            let moved = try await sendDirectly(
+                request,
+                changing: movedIDs,
+                movingBetween: [sourceListID, destinationListID]
+            ) {
                 try await api.moveTask(
                     listId: sourceListID,
                     taskId: task.id,
@@ -2619,11 +2642,18 @@ final class AppState {
 
     // MARK: Requests sent directly
 
-    /// The tasks changed by each request sent straight to Google that has no
-    /// answer yet, by the order the requests were made in. Later changes to
-    /// those tasks are queued (`shouldQueueEdit(to:changing:)`), and the
-    /// replay waits for the answers.
-    @ObservationIgnored private var unansweredRequests: [Int: Set<String>] = [:]
+    /// What a request sent straight to Google changes: tasks, and the lists
+    /// a task moves between.
+    private struct UnansweredRequest {
+        let taskIDs: Set<String>
+        let listIDs: Set<String>
+    }
+
+    /// Each request sent straight to Google that has no answer yet, by the
+    /// order they were made in. Later changes to the same tasks are queued
+    /// (`shouldQueueEdit(to:changing:)`), and the replay waits for the
+    /// answers.
+    @ObservationIgnored private var unansweredRequests: [Int: UnansweredRequest] = [:]
     @ObservationIgnored private var unansweredRequestWaiters: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored private var lastRequestOrder = 0
     /// Queued edits whose direct request failed, with that request's order.
@@ -2639,9 +2669,10 @@ final class AppState {
     private func sendDirectly<Answer: Sendable>(
         _ order: Int,
         changing taskIDs: [String] = [],
+        movingBetween listIDs: [String] = [],
         _ request: @MainActor () async throws -> Answer
     ) async throws -> Answer {
-        unansweredRequests[order] = Set(taskIDs)
+        unansweredRequests[order] = UnansweredRequest(taskIDs: Set(taskIDs), listIDs: Set(listIDs))
         defer {
             unansweredRequests[order] = nil
             if unansweredRequests.isEmpty { resumeUnansweredRequestWaiters() }
