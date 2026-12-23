@@ -130,6 +130,11 @@ struct TaskWidgetSnapshotStore: Sendable {
         }
     }
 
+    func setAccountKey(_ key: String?) throws {
+        guard read().accountKey != key else { return }
+        try coordinatedMutate { $0.accountKey = key }
+    }
+
     func setAuthentication(_ state: TaskWidgetAuthenticationState) throws {
         try coordinatedMutate { snapshot in
             snapshot.authentication = state

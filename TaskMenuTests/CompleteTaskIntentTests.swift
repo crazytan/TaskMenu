@@ -336,4 +336,57 @@ final class CompleteTaskIntentTests: XCTestCase {
 
         XCTAssertEqual(store.pendingCompletions.read().map(\.task.id), ["t0"], "a user's offline taps are only dropped by sign-out")
     }
+
+    /// The fetch still has the task open, because only the app can send the
+    /// waiting completion.
+    func testTheLiveTimelineLeavesOutTasksWaitingToSync() async {
+        let store = makeStore()
+        seedSignedInList(store, tasks: [])
+        try? store.pendingCompletions.append([
+            TaskWidgetPendingCompletion(listID: "list-1", task: TaskWidgetTaskSnapshot(id: "t1", title: "Buy milk")),
+        ])
+        let api = FakeTasksAPI()
+        api.listTasksResult = .success(["t1", "t2"].map { id in
+            TaskItem(id: id, title: id, notes: nil, status: .needsAction, due: nil, selfLink: nil, parent: nil, position: id, updated: nil)
+        })
+
+        let content = await TaskWidgetTimelineLoader.loadLive(
+            listID: "list-1", listTitle: "Errands", sortOrder: .myOrder, rowBudget: 5,
+            store: store, keychain: InMemoryKeychainService(), api: api
+        )
+
+        XCTAssertEqual(content.status, .live)
+        XCTAssertEqual(content.projection?.rows.map(\.id), ["t2"])
+    }
+
+    func testASuccessfulCompletionRemovesItsWaitingEntry() async {
+        let store = makeStore()
+        seedSignedInList(store, tasks: [
+            TaskWidgetTaskSnapshot(id: "parent", title: "Plan trip"),
+            TaskWidgetTaskSnapshot(id: "child1", title: "Book flight", parent: "parent"),
+        ])
+        try? store.pendingCompletions.append(["parent", "child1", "other"].map {
+            TaskWidgetPendingCompletion(listID: "list-1", task: TaskWidgetTaskSnapshot(id: $0, title: $0))
+        })
+
+        _ = await TaskWidgetCompletionCoordinator.complete(
+            listID: "list-1", taskID: "parent", store: store, keychain: InMemoryKeychainService(), api: FakeTasksAPI()
+        )
+
+        XCTAssertEqual(store.pendingCompletions.read().map(\.task.id), ["other"])
+    }
+
+    func testAWaitingCompletionCarriesTheAccountsKey() async {
+        let store = makeStore()
+        seedSignedInList(store, tasks: [TaskWidgetTaskSnapshot(id: "t1", title: "Buy milk")])
+        try? store.setAccountKey("key-1")
+        let api = FakeTasksAPI()
+        api.setTaskCompletedResults["t1"] = .failure(URLError(.notConnectedToInternet))
+
+        _ = await TaskWidgetCompletionCoordinator.complete(
+            listID: "list-1", taskID: "t1", store: store, keychain: InMemoryKeychainService(), api: api
+        )
+
+        XCTAssertEqual(store.pendingCompletions.read().first?.accountKey, "key-1")
+    }
 }

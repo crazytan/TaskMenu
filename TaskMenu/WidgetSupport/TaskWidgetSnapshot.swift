@@ -18,6 +18,9 @@ struct TaskWidgetSnapshot: Codable, Sendable, Equatable {
     var authentication: TaskWidgetAuthenticationState
     var defaultListID: String?
     var lists: [TaskWidgetListSnapshot]
+    /// Which account this is (`TaskWidgetAccountKey`), copied to completions
+    /// that have to wait. Nil in older snapshots, or with no email known.
+    var accountKey: String?
 
     init(
         schemaVersion: Int = TaskWidgetConstants.currentSchemaVersion,

@@ -315,4 +315,26 @@ final class PendingEditQueueWidgetCompletionTests: XCTestCase {
         XCTAssertEqual(conflict.title, "Task t1")
         XCTAssertEqual(conflict.changeDescription, "Marked completed from the widget")
     }
+
+    func testACompletionInFlightIsNeverDroppedByADelete() {
+        var queue = PendingEditQueue()
+        let sent = UUID()
+        queue.enqueue(.complete(listID: "l1", task: task("t1")), id: sent)
+        queue.enqueue(.delete(listID: "l1", task: task("t1")), sending: sent)
+
+        XCTAssertEqual(queue.count, 2)
+        XCTAssertEqual(queue.edits.first?.id, sent)
+    }
+
+    /// Completed, reopened in the app, then completed in the widget again.
+    func testACompletionAfterAReopeningIsKept() {
+        var queue = PendingEditQueue()
+        var done = task("t1")
+        done.isCompleted = true
+        queue.enqueue(.complete(listID: "l1", task: task("t1")))
+        queue.enqueue(.update(listID: "l1", before: done, after: task("t1")))
+        queue.enqueue(.complete(listID: "l1", task: task("t1")))
+
+        XCTAssertEqual(queue.count, 3)
+    }
 }

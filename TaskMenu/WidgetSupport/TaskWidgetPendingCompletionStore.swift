@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// One widget Complete tap that could not reach Google, waiting for the app
@@ -9,12 +10,31 @@ struct TaskWidgetPendingCompletion: Codable, Sendable, Equatable, Identifiable {
     let listID: String
     let task: TaskWidgetTaskSnapshot
     let queuedAt: Date
+    /// The account the widget showed (`TaskWidgetAccountKey`); nil when the
+    /// app did not know its email.
+    let accountKey: String?
 
-    init(id: UUID = UUID(), listID: String, task: TaskWidgetTaskSnapshot, queuedAt: Date = Date()) {
+    init(
+        id: UUID = UUID(),
+        listID: String,
+        task: TaskWidgetTaskSnapshot,
+        queuedAt: Date = Date(),
+        accountKey: String? = nil
+    ) {
         self.id = id
         self.listID = listID
         self.task = task
         self.queuedAt = queuedAt
+        self.accountKey = accountKey
+    }
+}
+
+/// Names an account in the App Group without holding its email address: a
+/// hash the app compares with that of the account signed in.
+enum TaskWidgetAccountKey {
+    static func make(email: String?) -> String? {
+        guard let email = email?.trimmingCharacters(in: .whitespacesAndNewlines), !email.isEmpty else { return nil }
+        return SHA256.hash(data: Data(email.lowercased().utf8)).map { String(format: "%02x", $0) }.joined()
     }
 }
 
@@ -22,12 +42,16 @@ struct TaskWidgetPendingCompletion: Codable, Sendable, Equatable, Identifiable {
 /// everything waiting (and empty the file in the same step), or drop it all.
 protocol TaskWidgetPendingCompletionTaking: Sendable {
     func takeAll() -> [TaskWidgetPendingCompletion]
+    func read() -> [TaskWidgetPendingCompletion]
+    func remove(ids: Set<UUID>)
     func clear()
 }
 
 /// Default for tests and `--testing-window`: never has anything waiting.
 struct NoOpTaskWidgetPendingCompletionStore: TaskWidgetPendingCompletionTaking {
     func takeAll() -> [TaskWidgetPendingCompletion] { [] }
+    func read() -> [TaskWidgetPendingCompletion] { [] }
+    func remove(ids: Set<UUID>) {}
     func clear() {}
 }
 
@@ -114,6 +138,14 @@ struct TaskWidgetPendingCompletionStore: TaskWidgetPendingCompletionTaking {
             stored = []
         }
         return taken
+    }
+
+    /// Removes the entries the app is done with.
+    func remove(ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        try? coordinatedMutate { stored in
+            stored.removeAll { ids.contains($0.id) }
+        }
     }
 
     /// Drops everything waiting: sign-out, where the edits are discarded.

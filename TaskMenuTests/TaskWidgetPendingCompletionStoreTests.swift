@@ -36,13 +36,22 @@ final class TaskWidgetPendingCompletionStoreTests: XCTestCase {
         XCTAssertEqual(store.read().first?.task.updated, "2026-12-10T10:00:00.000Z")
     }
 
-    func testTakeAllReturnsEverythingAndEmptiesTheFile() throws {
+    func testRemovingEntriesLeavesTheOthers() throws {
         let store = TaskWidgetPendingCompletionStore(directoryURL: tempDirectory)
-        try store.append([completion("t1"), completion("t2")])
+        let first = completion("t1")
+        try store.append([first, completion("t2")])
 
-        XCTAssertEqual(store.takeAll().map(\.task.id), ["t1", "t2"])
-        XCTAssertEqual(store.read(), [])
-        XCTAssertEqual(store.takeAll(), [])
+        store.remove(ids: [first.id])
+
+        XCTAssertEqual(store.read().map(\.task.id), ["t2"])
+    }
+
+    func testAccountKeysMatchPerAccountAndHideTheAddress() {
+        let key = TaskWidgetAccountKey.make(email: "Me@Example.com ")
+        XCTAssertEqual(key, TaskWidgetAccountKey.make(email: "me@example.com"))
+        XCTAssertNotEqual(key, TaskWidgetAccountKey.make(email: "you@example.com"))
+        XCTAssertFalse(key?.contains("example") ?? true)
+        XCTAssertNil(TaskWidgetAccountKey.make(email: nil))
     }
 
     func testClearDropsEverything() throws {
@@ -59,7 +68,6 @@ final class TaskWidgetPendingCompletionStoreTests: XCTestCase {
 
         XCTAssertThrowsError(try store.append([completion("t1")]))
         XCTAssertEqual(store.read(), [])
-        XCTAssertEqual(store.takeAll(), [])
     }
 
     func testOfflineErrorsAreRecognized() {

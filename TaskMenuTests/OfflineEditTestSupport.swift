@@ -82,6 +82,15 @@ actor ServerTasksAPI: TasksAPIProtocol {
         tasksByListID[listID]?[index] = Self.copy(task, title: title, updated: Self.elsewhereUpdated)
     }
 
+    /// Completes a task the way another device would.
+    func completeElsewhere(_ taskID: String, in listID: String) {
+        guard let index = tasksByListID[listID]?.firstIndex(where: { $0.id == taskID }),
+              var task = tasksByListID[listID]?[index]
+        else { return }
+        task.isCompleted = true
+        tasksByListID[listID]?[index] = Self.copy(task, updated: Self.elsewhereUpdated)
+    }
+
     /// Deletes a task the way another device would.
     func deleteElsewhere(_ taskID: String, in listID: String) {
         tasksByListID[listID]?.removeAll { $0.id == taskID }
@@ -422,6 +431,7 @@ class OfflineEditTestCase: XCTestCase {
         editStore = nil
         cacheStore = nil
         widgetCompletions = nil
+        widgetPublisher = nil
     }
 
     static func list(_ id: String, _ title: String) -> TaskList {
@@ -451,6 +461,8 @@ class OfflineEditTestCase: XCTestCase {
 
     /// The widget's pending-completion file, when a test passes one.
     var widgetCompletions: (any TaskWidgetPendingCompletionTaking)?
+    /// Records what the app publishes for the widget, when a test passes one.
+    var widgetPublisher: (any TaskWidgetSnapshotPublishing)?
 
     func makeState(
         pendingEditStore: (any PendingEditStoring)? = nil,
@@ -463,7 +475,7 @@ class OfflineEditTestCase: XCTestCase {
             userDefaults: userDefaults,
             dueDateNotificationService: notifications,
             updateChecker: DisabledUpdateChecker(),
-            widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher(),
+            widgetSnapshotPublisher: widgetPublisher ?? NoOpTaskWidgetSnapshotPublisher(),
             taskCacheStore: cacheStore,
             taskCacheSaveDelay: .zero,
             currentDate: currentDate,
