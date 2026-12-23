@@ -37,6 +37,9 @@ protocol TaskWidgetSnapshotPublishing: Sendable {
     /// Primary-pane selection change.
     func setDefaultListID(_ id: String?)
 
+    /// Which account the snapshot shows (`TaskWidgetAccountKey`).
+    func setAccountKey(_ key: String?)
+
     /// Sign-out, disconnect, or demo exit: wipes all shared widget state.
     func clear()
 }
@@ -49,6 +52,7 @@ struct NoOpTaskWidgetSnapshotPublisher: TaskWidgetSnapshotPublishing {
     func publishCatalog(authentication: TaskWidgetAuthenticationState, lists: [TaskList], defaultListID: String?) {}
     func publishList(id: String, title: String, tasks: [TaskItem], requestStartedAt: Date) {}
     func setDefaultListID(_ id: String?) {}
+    func setAccountKey(_ key: String?) {}
     func clear() {}
 }
 
@@ -169,6 +173,15 @@ struct TaskWidgetSnapshotPublisher: TaskWidgetSnapshotPublishing {
             reloadTimelines()
         } catch {
             logFailure("setDefaultListID", error)
+        }
+    }
+
+    func setAccountKey(_ key: String?) {
+        do {
+            // Not shown, so no timeline has to reload.
+            try store.setAccountKey(key)
+        } catch {
+            logFailure("setAccountKey", error)
         }
     }
 

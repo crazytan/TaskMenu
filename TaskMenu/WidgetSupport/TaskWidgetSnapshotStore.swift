@@ -130,6 +130,11 @@ struct TaskWidgetSnapshotStore: Sendable {
         }
     }
 
+    func setAccountKey(_ key: String?) throws {
+        guard read().accountKey != key else { return }
+        try coordinatedMutate { $0.accountKey = key }
+    }
+
     func setAuthentication(_ state: TaskWidgetAuthenticationState) throws {
         try coordinatedMutate { snapshot in
             snapshot.authentication = state
@@ -157,8 +162,17 @@ struct TaskWidgetSnapshotStore: Sendable {
     ///
     /// Returns whether the write was accepted. Throws only for I/O/container
     /// failures, never for a stale rejection.
+    ///
+    /// Tasks with a widget completion still waiting to reach Google (see
+    /// `TaskWidgetPendingCompletionStore`) are left out of `list`, so a fetch
+    /// that still has them open does not bring them back.
     @discardableResult
     func replaceList(_ list: TaskWidgetListSnapshot, requestStartedAt: Date) throws -> Bool {
+        var list = list
+        let waiting = pendingCompletions.pendingTaskIDs(inList: list.id)
+        if !waiting.isEmpty {
+            list.tasks.removeAll { waiting.contains($0.id) }
+        }
         var accepted = false
         try coordinatedMutate { snapshot in
             if let index = snapshot.lists.firstIndex(where: { $0.id == list.id }) {
@@ -175,6 +189,27 @@ struct TaskWidgetSnapshotStore: Sendable {
             snapshot.generatedAt = Date()
         }
         return accepted
+    }
+
+    /// Removes tasks from one stored list without touching its refresh
+    /// times: a widget completion queued while offline, hidden until Google
+    /// gets it. Returns whether anything was removed.
+    @discardableResult
+    func removeTasks(_ taskIDs: Set<String>, fromList listID: String) throws -> Bool {
+        var removed = false
+        try coordinatedMutate { snapshot in
+            guard let index = snapshot.lists.firstIndex(where: { $0.id == listID }) else { return }
+            let before = snapshot.lists[index].tasks.count
+            snapshot.lists[index].tasks.removeAll { taskIDs.contains($0.id) }
+            removed = snapshot.lists[index].tasks.count != before
+            if removed { snapshot.generatedAt = Date() }
+        }
+        return removed
+    }
+
+    /// The widget's pending-completion file, in the same container.
+    var pendingCompletions: TaskWidgetPendingCompletionStore {
+        TaskWidgetPendingCompletionStore(directoryURL: directoryURL)
     }
 
     // MARK: Coordinated I/O primitives

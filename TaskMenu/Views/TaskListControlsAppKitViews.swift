@@ -32,6 +32,12 @@ final class TaskListHeaderView: NSView {
     }
     /// The two-column layout button was pressed.
     var onToggleSideBySide: (() -> Void)?
+    #if DEBUG
+    /// Checkmark of the debug-only "Force Offline" item.
+    var isForcingOffline = false
+    /// "Force Offline" was chosen from the "…" menu.
+    var onToggleForceOffline: (() -> Void)?
+    #endif
     /// Current sort, reflected as the checkmark in the sort button's menu.
     private var sortOrder: TaskSortOrder = .myOrder
     /// Current reverse flag, reflected as the "Reverse order" checkmark.
@@ -73,9 +79,6 @@ final class TaskListHeaderView: NSView {
     /// change on transitions so background re-renders never clear typing.
     private var composerMode = ComposerMode.none
     private var canRenameList = true
-    /// Off while lists can't be created (read-only); `newListNote` says why.
-    private var canCreateList = true
-    private var newListNote: String?
     private var canDeleteList = false
     private var isDefaultList = false
     /// Selected list from the last render, restored after "New List…",
@@ -128,11 +131,10 @@ final class TaskListHeaderView: NSView {
         isLoading: Bool,
         isComposingNewList: Bool = false,
         isRenamingList: Bool = false,
-        canCreateList: Bool = true,
-        newListNote: String? = nil,
         canRenameList: Bool = true,
         canDeleteList: Bool = false,
-        isDefaultList: Bool = false
+        isDefaultList: Bool = false,
+        pendingListIDs: Set<String> = []
     ) {
         self.sortOrder = sortOrder
         self.isSortReversed = isSortReversed
@@ -140,11 +142,9 @@ final class TaskListHeaderView: NSView {
         lastSelectedListID = selectedListID
         let selectedTitle = taskLists.first { $0.id == selectedListID }?.title
         self.canRenameList = canRenameList
-        self.canCreateList = canCreateList
-        self.newListNote = newListNote
         self.canDeleteList = canDeleteList
         self.isDefaultList = isDefaultList
-        rebuildListMenu(taskLists: taskLists, selectedListID: selectedListID)
+        rebuildListMenu(taskLists: taskLists, selectedListID: selectedListID, pendingListIDs: pendingListIDs)
         listPopup.attributedTitle = headerTitle(listTitle: listTitle)
         // The menu always offers "New List…", so the picker stays usable
         // with one list, or none.
@@ -388,7 +388,8 @@ final class TaskListHeaderView: NSView {
 
     private func rebuildListMenu(
         taskLists: [TaskList],
-        selectedListID: String?
+        selectedListID: String?,
+        pendingListIDs: Set<String>
     ) {
         representedListIDs = [:]
         let menu = NSMenu()
@@ -400,6 +401,14 @@ final class TaskListHeaderView: NSView {
             item.action = #selector(listMenuItemSelected(_:))
             item.state = list.id == selectedListID ? .on : .off
             item.representedObject = list.id
+            if pendingListIDs.contains(list.id) {
+                // Created offline; Google has not created it yet.
+                item.image = NSImage(
+                    systemSymbolName: PendingEditPresentation.pendingMarkerSymbol,
+                    accessibilityDescription: PendingEditPresentation.pendingMarkerLabel
+                )
+                item.toolTip = PendingEditPresentation.pendingMarkerLabel
+            }
             menu.addItem(item)
         }
 
@@ -410,10 +419,6 @@ final class TaskListHeaderView: NSView {
         // treats it as a list; it is matched by identity instead.
         let newListItem = NSMenuItem(title: "New List…", action: #selector(newListMenuItemSelected(_:)), keyEquivalent: "")
         newListItem.target = self
-        newListItem.isEnabled = canCreateList
-        if !canCreateList {
-            newListItem.subtitle = newListNote
-        }
         menu.addItem(newListItem)
         newListMenuItem = newListItem
         if taskLists.contains(where: { $0.id == selectedListID }) {
@@ -554,6 +559,15 @@ final class TaskListHeaderView: NSView {
         menu.addItem(ClosureMenuItem(title: isDemoMode ? "Exit demo" : "Sign out") { [weak self] in
             self?.onSignOut?()
         })
+        #if DEBUG
+        if !isDemoMode {
+            let forceOffline = ClosureMenuItem(title: "Force Offline") { [weak self] in
+                self?.onToggleForceOffline?()
+            }
+            forceOffline.state = isForcingOffline ? .on : .off
+            menu.addItem(forceOffline)
+        }
+        #endif
         menu.addItem(ClosureMenuItem(title: "Quit") {
             NSApplication.shared.terminate(nil)
         })
@@ -600,7 +614,6 @@ final class TaskListHeaderView: NSView {
 
     private func beginNewList() {
         restoreSelectedList()
-        guard canCreateList else { return }
         onBeginNewList?()
     }
 
@@ -644,11 +657,8 @@ final class TaskQuickAddView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// `offlineHint`, when set, replaces the prompt and disables the field
-    /// (saved tasks shown offline can't be changed).
-    func render(listTitle: String, offlineHint: String? = nil, isEnabled: Bool = true) {
-        field.placeholderString = offlineHint ?? "Add a task to \(listTitle)"
-        field.isEnabled = isEnabled
+    func render(listTitle: String) {
+        field.placeholderString = "Add a task to \(listTitle)"
     }
 
     var placeholder: String { field.placeholderString ?? "" }

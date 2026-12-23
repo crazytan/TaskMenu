@@ -315,7 +315,13 @@ final class TaskListManagementViewTests: XCTestCase {
         let header = makeHostedHeader()
         render(header)
 
-        XCTAssertEqual(header.overflowMenu().items.map(\.title), ["Settings…", "Sign out", "Quit"])
+        #if DEBUG
+        // Debug builds add the Force Offline switch; Release and AppStore do not.
+        let expected = ["Settings…", "Sign out", "Force Offline", "Quit"]
+        #else
+        let expected = ["Settings…", "Sign out", "Quit"]
+        #endif
+        XCTAssertEqual(header.overflowMenu().items.map(\.title), expected)
     }
 
     // MARK: - Rename field

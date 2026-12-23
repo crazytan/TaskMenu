@@ -636,6 +636,12 @@ final class RecordingTaskWidgetSnapshotPublisher: TaskWidgetSnapshotPublishing, 
         calls.append(.catalog(authentication: authentication, listIDs: lists.map(\.id), defaultListID: defaultListID))
     }
 
+    private(set) var accountKey: String?
+
+    func setAccountKey(_ key: String?) {
+        accountKey = key
+    }
+
     func publishList(id: String, title: String, tasks: [TaskItem], requestStartedAt: Date) {
         calls.append(.list(id: id, title: title, taskIDs: tasks.map(\.id), requestStartedAt: requestStartedAt))
         lastPublishedTasksByListID[id] = tasks
