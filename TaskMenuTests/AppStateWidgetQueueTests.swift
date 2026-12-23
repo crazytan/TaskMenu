@@ -472,4 +472,95 @@ final class AppStateWidgetQueueTests: OfflineEditTestCase {
         XCTAssertEqual(writes, ["complete w1"], "sent once")
         XCTAssertEqual(widgetStore.read(), [])
     }
+
+    /// The app's copy was the newer one: a completion never sends its title.
+    func testKeepingMineOnATapOnAnOlderCopySendsOnlyTheCompletion() async throws {
+        let state = await makeOfflineState()
+        try widgetTapsOffline("t2", title: "Call", updated: "2026-12-09T10:00:00.000Z")
+        state.importWidgetCompletions()
+        await api.editElsewhere("t2", in: "list1", title: "Call Sam at noon")
+        await goOnline(state)
+        let conflict = try XCTUnwrap(state.pendingEditConflicts.first)
+
+        await state.resolveConflict(conflict.id, keepingMine: true)
+
+        let server = await api.serverTasks(in: "list1").first { $0.id == "t2" }
+        XCTAssertEqual(server?.title, "Call Sam at noon")
+        XCTAssertEqual(server?.isCompleted, true)
+    }
+
+    /// Only the widget was behind: nothing changed elsewhere since the app's
+    /// copy, so there is nothing to review.
+    func testATapOnAnOlderCopyThanTheAppsIsSentWithoutReview() async throws {
+        let state = await makeOfflineState()
+        try widgetTapsOffline("t2", title: "Call", updated: "2026-12-09T10:00:00.000Z")
+        state.importWidgetCompletions()
+
+        await goOnline(state)
+
+        let writes = await api.writes
+        XCTAssertEqual(writes, ["complete t2"])
+        XCTAssertEqual(state.pendingEditConflicts, [])
+    }
+
+    /// The first edit counts as sent because Google already has it, but the
+    /// other device changed more: the next edit must still be checked.
+    func testAnEditGoogleAlreadyHasDoesNotHideWhatElseChanged() async throws {
+        let state = await makeOfflineState()
+        await state.toggleTask(try XCTUnwrap(liveTask("t2", in: state)))
+        await api.editElsewhere("t2", in: "list1", title: "Call Sam at noon")
+        await api.completeElsewhere("t2", in: "list1")
+        await api.pauseFetch(ofList: "list1")
+        await api.setOffline(false)
+        monitor.send(true)
+        await waitUntil { [api] in await api!.isPaused }
+        try await rename("t2", to: "Call Sam back", in: state)
+
+        await api.resume()
+        await state.waitForPendingEditSync()
+
+        let server = await api.serverTasks(in: "list1").first { $0.id == "t2" }
+        XCTAssertEqual(server?.title, "Call Sam at noon", "not overwritten unseen")
+        XCTAssertEqual(state.pendingEditConflicts.map(\.reason), [.changedElsewhere])
+    }
+
+    /// Reopened in the app: the widget's snapshot has the task again too.
+    func testReopeningTheTaskPutsItBackInTheWidgetsSnapshot() async throws {
+        let snapshots = TaskWidgetSnapshotStore(directoryURL: widgetStore.directoryURL)
+        widgetPublisher = TaskWidgetSnapshotPublisher(store: snapshots)
+        let state = await makeOfflineState()
+        func shown() -> [String] {
+            snapshots.read().lists.first { $0.id == "list1" }?.tasks.map(\.id) ?? []
+        }
+        XCTAssertTrue(shown().contains("t2"))
+        try widgetTapsOffline("t2", title: "Call Sam")
+        state.importWidgetCompletions()
+        XCTAssertFalse(shown().contains("t2"))
+
+        await state.toggleTask(try XCTUnwrap(liveTask("t2", in: state)))
+
+        XCTAssertTrue(shown().contains("t2"))
+    }
+
+    func testACompletionTakenBeforeTheSessionExpiredIsSentOnce() async throws {
+        saveProfile()
+        let state = await makeOfflineState()
+        try widgetTapsOffline("w1", title: "Write report", list: "list2", account: Self.me)
+        state.importWidgetCompletions()
+        await api.setOffline(false)
+        await api.failWrite(startingWith: "complete w1", with: APIError.unauthorized)
+        monitor.send(true)
+        await state.waitForPendingEditSync()
+        XCTAssertFalse(state.isSignedIn)
+        XCTAssertEqual(widgetStore.pendingTaskIDs(inList: "list2"), ["w1"])
+
+        await state.completeSignIn(profile: GoogleAccountProfile(email: Self.me))
+        await state.waitForPendingEditSync()
+
+        let server = await api.serverTasks(in: "list2").first { $0.id == "w1" }
+        XCTAssertEqual(server?.isCompleted, true)
+        XCTAssertEqual(state.pendingEditConflicts, [])
+        XCTAssertEqual(state.pendingEditCount, 0)
+        XCTAssertEqual(widgetStore.read(), [])
+    }
 }
