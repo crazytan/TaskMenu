@@ -103,8 +103,10 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
             }
             if let updateIndex = edits.lastIndex(where: { $0.updatesTask(after.id) }),
                !isPinned(edits[updateIndex]),
-               // A move in between may take the task to another list: the
-               // earlier update is sent before it, in the old list.
+               // A move in between, of the task or of its parent, may take it
+               // to another list: the earlier update is sent before that, in
+               // the old list.
+               edits[updateIndex].listID == listID,
                !edits[(updateIndex + 1)...].contains(where: { $0.movesTask(after.id) }),
                case let .update(_, firstBefore, _) = edits[updateIndex].kind {
                 if Self.hasSameFields(firstBefore, after) {
@@ -118,36 +120,33 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
             edits.append(PendingEdit(id: id, kind: kind, sendAttempted: attempted))
         case let .delete(listID, task):
             let offlineIDs = offlineCreatedSubtree(of: task.id)
-            let createIsSent = edits.contains { isPinned($0) && $0.createsTask(task.id) }
-            if offlineIDs.contains(task.id), !createIsSent {
-                edits.removeAll { edit in !isPinned(edit) && offlineIDs.contains { edit.refersToTask($0) } }
+            let unsentIDs = offlineIDs.filter { id in
+                !edits.contains { isPinned($0) && $0.createsTask(id) }
+            }
+            if unsentIDs.contains(task.id) {
+                dropTasks(unsentIDs)
                 return
             }
             // The first update or move of the task that the delete replaces
             // holds Google's copy and the list Google has it in: a later
             // move to another list is dropped with it, so the delete goes to
-            // that list.
+            // that list. But when another task moves to another list after
+            // it, that may be the parent, taking this one along: the task's
+            // own moves stay, and the delete goes to the list it ends up in.
             var base = task
             var deleteListID = listID
-            if let first = edits.first(where: { edit in
+            var keepsMoves = false
+            if let firstIndex = edits.firstIndex(where: { edit in
                 !isPinned(edit) && (edit.updatesTask(task.id) || edit.movesTask(task.id))
             }) {
-                switch first.kind {
-                case let .update(firstListID, before, _):
-                    base = before
-                    deleteListID = firstListID
-                case let .move(firstListID, moved, _, _, _):
-                    base = moved
-                    deleteListID = firstListID
-                default:
-                    break
-                }
+                keepsMoves = edits[firstIndex...].contains { $0.movesToAnotherList && !$0.movesTask(task.id) }
+                base = edits[firstIndex].serverBase ?? task
+                if !keepsMoves { deleteListID = edits[firstIndex].listID }
             }
             edits.removeAll { edit in
-                !isPinned(edit)
-                    && (edit.updatesTask(task.id) || edit.movesTask(task.id)
-                        || offlineIDs.contains { edit.refersToTask($0) })
+                !isPinned(edit) && (edit.updatesTask(task.id) || (!keepsMoves && edit.movesTask(task.id)))
             }
+            dropTasks(unsentIDs)
             edits.append(PendingEdit(id: id, kind: .delete(listID: deleteListID, task: base), sendAttempted: attempted))
         case .createList, .createTask, .move:
             edits.append(PendingEdit(id: id, kind: kind, sendAttempted: attempted))
@@ -157,6 +156,42 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
     /// Whether two copies of a task agree on every field an update sends.
     static func hasSameFields(_ lhs: TaskItem, _ rhs: TaskItem) -> Bool {
         lhs.title == rhs.title && lhs.notes == rhs.notes && lhs.status == rhs.status && lhs.due == rhs.due
+    }
+
+    /// Drops every edit that acts on `taskIDs`, tasks Google never got, or
+    /// that puts a task under one of them. A task placed after one of them
+    /// takes its place instead.
+    private mutating func dropTasks(_ taskIDs: Set<String>) {
+        for index in edits.indices {
+            guard case let .move(listID, task, parentID, previousID?, destinationListID) = edits[index].kind,
+                  taskIDs.contains(previousID)
+            else { continue }
+            var place: String? = previousID
+            var end = index
+            while let id = place, taskIDs.contains(id) {
+                // New tasks come first among their siblings until moved.
+                guard let moveIndex = edits[..<end].lastIndex(where: { $0.movesTask(id) }),
+                      case let .move(_, _, _, earlierID, _) = edits[moveIndex].kind
+                else {
+                    place = nil
+                    break
+                }
+                place = earlierID
+                end = moveIndex
+            }
+            edits[index].kind = .move(
+                listID: listID,
+                task: task,
+                parentID: parentID,
+                previousID: place,
+                destinationListID: destinationListID
+            )
+        }
+        edits.removeAll { edit in
+            if let id = edit.taskID, taskIDs.contains(id) { return true }
+            if case let .move(_, _, parentID?, _, _) = edit.kind { return taskIDs.contains(parentID) }
+            return false
+        }
     }
 
     /// `taskID` (when it was created offline) plus every task created offline
@@ -424,16 +459,9 @@ extension PendingEdit {
         return false
     }
 
-    /// Whether the edit acts on `id` or places a task next to or under it.
-    func refersToTask(_ id: String) -> Bool {
-        switch kind {
-        case .createList: return false
-        case let .createTask(_, task): return task.id == id || task.parent == id
-        case let .update(_, _, after): return after.id == id
-        case let .delete(_, task): return task.id == id
-        case let .move(_, task, parentID, previousID, _):
-            return task.id == id || parentID == id || previousID == id
-        }
+    var movesToAnotherList: Bool {
+        if case .move(_, _, _, _, .some) = kind { return true }
+        return false
     }
 }
 
