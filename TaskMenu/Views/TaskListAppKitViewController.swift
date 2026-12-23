@@ -158,11 +158,21 @@ final class TaskListAppKitViewController: NSViewController {
         }
         headerView.isDemoMode = appState.isDemoMode
         headerView.onSignOut = { [appState] in
-            appState.signOut()
+            guard appState.requiresSignOutConfirmation else {
+                appState.signOut()
+                return
+            }
+            // Unsynced edits would be lost: offer to sync them first.
+            UnsyncedSignOutPrompt.run(appState: appState, disconnecting: false)
         }
         headerView.onToggleSideBySide = { [appState] in
             appState.sideBySideListsEnabled.toggle()
         }
+        #if DEBUG
+        headerView.onToggleForceOffline = { [appState] in
+            appState.forcesOffline.toggle()
+        }
+        #endif
         headerView.onBeginNewList = { [weak self] in
             self?.openNewListComposer()
         }
@@ -669,7 +679,7 @@ final class TaskListAppKitViewController: NSViewController {
     /// Idempotent: the popup can dispatch "New List…" through both the item's
     /// action and its own, so a double fire must not re-render twice.
     private func openNewListComposer() {
-        guard !isComposingNewList, appState.canCreateTaskList else { return }
+        guard !isComposingNewList else { return }
         renamingListID = nil
         isComposingNewList = true
         renderListScreen()
@@ -816,6 +826,9 @@ final class TaskListAppKitViewController: NSViewController {
         }
         let selectedListID = pane.selectedListId
         headerView.isSideBySideEnabled = appState.sideBySideListsEnabled
+        #if DEBUG
+        headerView.isForcingOffline = appState.forcesOffline
+        #endif
         headerView.render(
             listTitle: listTitle,
             taskLists: appState.taskLists,
@@ -825,19 +838,12 @@ final class TaskListAppKitViewController: NSViewController {
             isLoading: pane.isLoading,
             isComposingNewList: isComposingNewList,
             isRenamingList: renamingListID != nil,
-            canCreateList: appState.canCreateTaskList,
-            newListNote: appState.isOfflineWithSavedTasks ? AppState.offlineEditingHint : nil,
             canRenameList: selectedListID.map(appState.canManageTaskList) ?? false,
             canDeleteList: selectedListID.map(appState.canDeleteTaskList) ?? false,
-            isDefaultList: selectedListID != nil && selectedListID == appState.defaultTaskListID
+            isDefaultList: selectedListID != nil && selectedListID == appState.defaultTaskListID,
+            pendingListIDs: Set(appState.taskLists.map(\.id).filter { appState.isPending(listID: $0) })
         )
-        let canEdit = appState.canEditTasks(in: pane)
-        quickAddView.render(
-            listTitle: listTitle,
-            // Only a pane that is still read-only says why.
-            offlineHint: appState.isOfflineWithSavedTasks && !canEdit ? AppState.offlineEditingHint : nil,
-            isEnabled: canEdit
-        )
+        quickAddView.render(listTitle: listTitle)
         searchBarView.render(
             searchText: pane.searchText,
             isSearching: pane.isSearching,
@@ -881,8 +887,6 @@ final class TaskListAppKitViewController: NSViewController {
             _ = pane.isLoading
             _ = appState.savedTasksDate
             _ = appState.savedOnlyListIDs
-            _ = appState.canCreateTaskList
-            _ = appState.isOfflineWithSavedTasks
             _ = appState.taskLists
             _ = pane.selectedListId
             _ = pane.tasks
@@ -893,6 +897,11 @@ final class TaskListAppKitViewController: NSViewController {
             _ = appState.sideBySideListsEnabled
             _ = appState.notesPreviewEnabled
             _ = appState.markdownNotesEnabled
+            // Row markers clear as Google confirms each queued edit.
+            _ = appState.pendingEdits
+            #if DEBUG
+            _ = appState.forcesOffline
+            #endif
         } onChange: { [weak self] in
             self?.renderListScreen()
         }

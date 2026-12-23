@@ -2,7 +2,11 @@ import AppKit
 
 @MainActor
 final class TestingWindowController: NSWindowController {
-    init(appState: AppState) {
+    private let networkToggle: TestingWindowNetworkToggle?
+    private var networkButton: NSButton?
+
+    init(appState: AppState, networkToggle: TestingWindowNetworkToggle? = nil) {
+        self.networkToggle = networkToggle
         let window = NSWindow(
             contentRect: NSRect(
                 x: 0,
@@ -29,6 +33,41 @@ final class TestingWindowController: NSWindowController {
                 self?.resizeWindowContent(to: size)
             }
         )
+        if networkToggle != nil {
+            addNetworkButton(to: window)
+        }
+    }
+
+    /// `--offline-queue`: a title-bar button that cuts or restores the fake
+    /// network, so queuing, the sync progress bar, and conflicts can be seen.
+    private func addNetworkButton(to window: NSWindow) {
+        let button = NSButton(title: "", target: self, action: #selector(toggleNetwork))
+        button.bezelStyle = .rounded
+        button.controlSize = .small
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.layoutAttribute = .trailing
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 96, height: 28))
+        button.frame = NSRect(x: 4, y: 3, width: 88, height: 22)
+        container.addSubview(button)
+        accessory.view = container
+        window.addTitlebarAccessoryViewController(accessory)
+        networkButton = button
+        updateNetworkButton()
+        networkToggle?.onChange = { [weak self] in
+            self?.updateNetworkButton()
+        }
+    }
+
+    private func updateNetworkButton() {
+        guard let networkToggle else { return }
+        networkButton?.title = networkToggle.isOnline ? "Go Offline" : "Go Online"
+    }
+
+    @objc private func toggleNetwork() {
+        guard let networkToggle else { return }
+        Task {
+            await networkToggle.setOnline(!networkToggle.isOnline)
+        }
     }
 
     @available(*, unavailable)

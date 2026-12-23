@@ -206,12 +206,27 @@ actor GoogleTasksAPI: TasksAPIProtocol {
 
 /// Match Google's machine-readable scope errors, never arbitrary 403 messages
 /// (which can also describe quotas, Workspace policy, or resource permissions).
-private struct GoogleTasksErrorResponse: Decodable {
+struct GoogleTasksErrorResponse: Decodable {
     let error: ErrorBody
 
     var isInsufficientScope: Bool {
         error.details?.contains { $0.reason == "ACCESS_TOKEN_SCOPE_INSUFFICIENT" } == true
             || error.errors?.contains { $0.domain == "global" && $0.reason == "insufficientPermissions" } == true
+    }
+
+    /// Whether a failed request ran into a usage limit, which Google may
+    /// report as a 403 instead of a 429. It passes with time, unlike other
+    /// 403s; `body` is the message of an `APIError.serverError`.
+    static func isUsageLimit(status: Int, body: String?) -> Bool {
+        guard status == 403, let body,
+              let response = try? JSONDecoder().decode(Self.self, from: Data(body.utf8))
+        else { return false }
+        let limits: Set<String> = [
+            "rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded", "quotaExceeded",
+            "RATE_LIMIT_EXCEEDED",
+        ]
+        let reasons = (response.error.errors ?? []) + (response.error.details ?? [])
+        return reasons.contains { $0.reason.map(limits.contains) == true }
     }
 
     struct ErrorBody: Decodable {
