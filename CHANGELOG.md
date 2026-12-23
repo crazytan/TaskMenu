@@ -8,6 +8,7 @@
 ## Unreleased
 
 ### Added
+- **Deadlines** — see and set the day a task has to be done by, next to the due date you plan it for. Task rows mark a deadline with a flag, and show its day in orange when it is today or tomorrow and in red once it has passed. Set, change or clear it in the task editor. Google doesn't allow deadlines on repeating tasks. Sorting, reminders and the menu bar count still follow the due date.
 - **Markdown in task notes** — notes written in Markdown show formatted (bold, italic, headings, lists, checklists, links, quotes, code). The task editor opens notes in a formatted View, with a View / Edit switch next to Back; Edit shows the plain text as before. The notes preview in the list drops the Markdown symbols and shows checklist progress. Notes are still saved to Google exactly as typed. Turn it off with "Format notes as Markdown" in Settings.
 
 ### Changed

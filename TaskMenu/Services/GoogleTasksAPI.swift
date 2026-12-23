@@ -98,7 +98,11 @@ actor GoogleTasksAPI: TasksAPIProtocol {
     }
 
     func updateTask(listId: String, taskId: String, task: TaskItem) async throws -> TaskItem {
-        let body = try makeTaskUpdateBody(for: task)
+        try await updateTask(listId: listId, taskId: taskId, task: task, changesDeadline: false)
+    }
+
+    func updateTask(listId: String, taskId: String, task: TaskItem, changesDeadline: Bool) async throws -> TaskItem {
+        let body = try makeTaskUpdateBody(for: task, changesDeadline: changesDeadline)
         let data = try await request(path: "/lists/\(listId)/tasks/\(taskId)", method: "PATCH", body: body)
         return try decode(TaskItem.self, from: data)
     }
@@ -192,13 +196,21 @@ actor GoogleTasksAPI: TasksAPIProtocol {
         }
     }
 
-    private func makeTaskUpdateBody(for task: TaskItem) throws -> Data {
-        let body: [String: Any] = [
+    private func makeTaskUpdateBody(for task: TaskItem, changesDeadline: Bool) throws -> Data {
+        var body: [String: Any] = [
             "title": task.title,
             "status": task.status.rawValue,
             "notes": task.notes ?? NSNull(),
             "due": task.due ?? NSNull(),
         ]
+        if changesDeadline {
+            // An empty object clears the deadline.
+            var deadline: [String: Any] = [:]
+            if let day = task.deadline?.date, let year = day.year, let month = day.month, let dayOfMonth = day.day {
+                deadline["date"] = ["year": year, "month": month, "day": dayOfMonth]
+            }
+            body["deadline"] = deadline
+        }
 
         return try JSONSerialization.data(withJSONObject: body)
     }

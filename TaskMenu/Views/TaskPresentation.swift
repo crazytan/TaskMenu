@@ -112,14 +112,76 @@ enum TaskRowNotesPreviewLayout {
     }
 }
 
+/// What a task row shows for its due date and deadline: one date at most, so
+/// titles keep their room in the popover (#45).
+struct TaskRowDateLabel: Equatable {
+    enum Tone: Equatable {
+        case normal
+        case dueToday
+        case deadlineSoon
+        case overdue
+    }
+
+    /// The date shown.
+    var text: String
+    var tone: Tone
+    /// Nil without a deadline.
+    var flagTone: Tone?
+    /// Both dates in full, for the tooltip and VoiceOver. Nil without a
+    /// deadline, when `text` says it all.
+    var fullDescription: String?
+
+    /// A deadline that is today, tomorrow or past takes the due date's place;
+    /// a later one is only a flag beside it, or shows its date when there is
+    /// no due date. On completed tasks a deadline is never urgent.
+    init?(task: TaskItem, now: Date = Date(), calendar: Calendar = .current) {
+        let today = calendar.startOfDay(for: now)
+        let due = task.dueDate(in: calendar)
+        let dueTone: Tone = due.map { date in
+            calendar.isDate(date, inSameDayAs: now) ? .dueToday : (date < today ? .overdue : .normal)
+        } ?? .normal
+
+        guard let deadline = task.deadlineDate(in: calendar) else {
+            guard let due else { return nil }
+            text = DateFormatting.relativeString(from: due, relativeTo: now, calendar: calendar)
+            tone = dueTone
+            return
+        }
+
+        let dayAfterTomorrow = calendar.date(byAdding: .day, value: 2, to: today) ?? today
+        let deadlineTone: Tone
+        if task.isCompleted || deadline >= dayAfterTomorrow {
+            deadlineTone = .normal
+        } else {
+            deadlineTone = deadline < today ? .overdue : .deadlineSoon
+        }
+        flagTone = deadlineTone
+        if let due, deadlineTone == .normal {
+            text = DateFormatting.relativeString(from: due, relativeTo: now, calendar: calendar)
+            tone = dueTone
+        } else {
+            text = DateFormatting.relativeString(from: deadline, relativeTo: now, calendar: calendar)
+            tone = deadlineTone
+        }
+        fullDescription = [
+            due.map { "Due date: \(DateFormatting.displayString($0))" },
+            "Deadline: \(DateFormatting.displayString(deadline))"
+        ].compactMap { $0 }.joined(separator: "\n")
+    }
+}
+
 struct TaskDetailDueDateState {
     var isEnabled: Bool
     var selection: Date
 
     init(task: TaskItem, defaultDate: @autoclosure () -> Date = Date()) {
-        if let dueDate = task.dueDate {
+        self.init(date: task.dueDate, defaultDate: defaultDate())
+    }
+
+    init(date: Date?, defaultDate: @autoclosure () -> Date = Date()) {
+        if let date {
             isEnabled = true
-            selection = dueDate
+            selection = date
         } else {
             isEnabled = false
             selection = defaultDate()
@@ -144,6 +206,27 @@ struct TaskDetailDueDateState {
             updatedTask.clearDueDate()
         }
         return updatedTask
+    }
+}
+
+enum TaskDetailDeadline {
+    /// Whether the editor's deadline is another day than the one it opened
+    /// with, or was set or cleared. Only then is it saved.
+    static func isChanged(from original: Date?, to edited: Date?, calendar: Calendar = .current) -> Bool {
+        switch (original, edited) {
+        case (nil, nil):
+            false
+        case let (original?, edited?):
+            !calendar.isDate(original, inSameDayAs: edited)
+        default:
+            true
+        }
+    }
+
+    /// The day "Set" starts from: the due date, or today when that is past
+    /// or missing. A deadline before the due date is rarely meant.
+    static func defaultDate(dueDate: Date?, now: Date = Date()) -> Date {
+        max(dueDate ?? now, now)
     }
 }
 
