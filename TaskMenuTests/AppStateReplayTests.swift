@@ -420,6 +420,29 @@ final class AppStateReplayTests: OfflineEditTestCase {
         XCTAssertEqual(state.pendingEditConflicts, [])
     }
 
+    /// The task stays queued after the lost reply, so a refresh cannot hide
+    /// from the retry that Google already has it.
+    func testKeepingMineAfterALostReplyFinishesAtTheNextSync() async throws {
+        let state = await makeOfflineState()
+        try await completeOffline("t2", in: state)
+        await api.deleteElsewhere("t2", in: "list1")
+        await goOnline(state)
+        let conflict = try XCTUnwrap(state.pendingEditConflicts.first)
+        await api.loseReply(startingWith: "create list1 Call Sam")
+
+        await state.resolveConflict(conflict.id, keepingMine: true)
+        XCTAssertEqual(state.pendingEditCount, 1)
+        XCTAssertTrue(state.tasks.contains { $0.title == "Call Sam" && $0.isCompleted })
+
+        await state.refreshForMenuPresentation()
+
+        let server = await api.serverTasks(in: "list1").filter { $0.title == "Call Sam" }
+        XCTAssertEqual(server.map(\.id), ["srv-1"])
+        XCTAssertEqual(server.map(\.isCompleted), [true])
+        XCTAssertEqual(state.pendingEditCount, 0)
+        XCTAssertEqual(state.pendingEditConflicts, [])
+    }
+
     func testASubtaskIsNotSentWhenItsParentCouldNotBeCreatedAndCanBeRetried() async throws {
         let state = await makeOfflineState()
         let maybeParent = await state.addTask(title: "Trip")

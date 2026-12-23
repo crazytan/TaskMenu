@@ -35,6 +35,11 @@ struct PendingEdit: Codable, Sendable, Equatable, Identifiable {
     /// edits are never merged into this one. Optional so a queue saved
     /// before this existed still loads.
     var sendAttempted: Bool?
+    /// How often Google answered this edit with a temporary error, and since
+    /// when: past a limit it is set aside for review, so it cannot hold up
+    /// the edits behind it for good (`PendingEditQueue.noteServerError`).
+    var failedTries: Int?
+    var failingSince: Date?
 
     init(id: UUID = UUID(), kind: Kind, sendAttempted: Bool = false) {
         self.id = id
@@ -82,12 +87,17 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
     /// have it, and its retry finds out.
     ///
     /// `attempted` marks the new edit itself as sent once.
+    ///
+    /// When the change takes the task back to the fields Google has, nothing
+    /// is left to send: returns Google's copy, whose `updated` stamp the task
+    /// on screen has to carry again.
+    @discardableResult
     mutating func enqueue(
         _ kind: PendingEdit.Kind,
         id: UUID = UUID(),
         sending sentID: UUID? = nil,
         attempted: Bool = false
-    ) {
+    ) -> TaskItem? {
         func isPinned(_ edit: PendingEdit) -> Bool {
             edit.id == sentID || edit.sendAttempted == true
         }
@@ -99,7 +109,7 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                 var folded = after
                 folded.parent = created.parent
                 edits[createIndex].kind = .createTask(listID: createListID, task: folded)
-                return
+                return nil
             }
             if let updateIndex = edits.lastIndex(where: { $0.updatesTask(after.id) }),
                !isPinned(edits[updateIndex]),
@@ -111,12 +121,12 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                case let .update(_, firstBefore, _) = edits[updateIndex].kind {
                 if Self.hasSameFields(firstBefore, after) {
                     edits.remove(at: updateIndex)
-                } else {
-                    edits[updateIndex].kind = .update(listID: listID, before: firstBefore, after: after)
+                    return firstBefore
                 }
-                return
+                edits[updateIndex].kind = .update(listID: listID, before: firstBefore, after: after)
+                return nil
             }
-            if Self.hasSameFields(before, after) { return }
+            if Self.hasSameFields(before, after) { return before }
             edits.append(PendingEdit(id: id, kind: kind, sendAttempted: attempted))
         case let .delete(listID, task):
             let offlineIDs = offlineCreatedSubtree(of: task.id)
@@ -125,7 +135,7 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
             }
             if unsentIDs.contains(task.id) {
                 dropTasks(unsentIDs)
-                return
+                return nil
             }
             // The first update or move of the task that the delete replaces
             // holds Google's copy and the list Google has it in: a later
@@ -151,6 +161,7 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
         case .createList, .createTask, .move:
             edits.append(PendingEdit(id: id, kind: kind, sendAttempted: attempted))
         }
+        return nil
     }
 
     /// Whether an edit is sent to `listID`, or moves a task into it.
@@ -268,6 +279,23 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
         edits[index].sendAttempted = true
     }
 
+    /// Tries, and time since the first of them, after which an edit Google
+    /// keeps answering with a temporary error is set aside. Both, so neither
+    /// a short outage nor a burst of retries is enough.
+    static let maximumServerErrors = 3
+    static let maximumServerErrorTime: TimeInterval = 60 * 60
+
+    /// Counts a temporary error at Google for the edit with `id`. True when
+    /// it has failed often and long enough to be set aside.
+    mutating func noteServerError(id: UUID, at now: Date) -> Bool {
+        guard let index = edits.firstIndex(where: { $0.id == id }) else { return false }
+        let tries = (edits[index].failedTries ?? 0) + 1
+        let since = edits[index].failingSince ?? now
+        edits[index].failedTries = tries
+        edits[index].failingSince = since
+        return tries >= Self.maximumServerErrors && now.timeIntervalSince(since) >= Self.maximumServerErrorTime
+    }
+
     /// Removes the edit with `id`, if it is still queued.
     mutating func remove(id: UUID) {
         edits.removeAll { $0.id == id }
@@ -281,51 +309,18 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
         edits[index].kind = kind
         // What is left of it has not been sent.
         edits[index].sendAttempted = nil
+        edits[index].failedTries = nil
+        edits[index].failingSince = nil
     }
 
     /// After Google created a task queued with `temporaryID`, points every
     /// later edit that refers to it at `realID`.
     mutating func replaceTaskID(_ temporaryID: String, with realID: String) {
-        func swap(_ id: String?) -> String? { id == temporaryID ? realID : id }
-        func swapTask(_ task: TaskItem) -> TaskItem {
-            var copy = TaskItem(
-                id: task.id == temporaryID ? realID : task.id,
-                title: task.title,
-                notes: task.notes,
-                status: task.status,
-                due: task.due,
-                selfLink: task.selfLink,
-                parent: task.parent,
-                position: task.position,
-                updated: task.updated
-            )
-            copy.parent = swap(task.parent)
-            return copy
-        }
         for index in edits.indices {
-            switch edits[index].kind {
-            case .createList:
-                break
-            case let .createTask(listID, task):
-                edits[index].kind = .createTask(listID: listID, task: swapTask(task))
-            case let .update(listID, before, after):
-                edits[index].kind = .update(listID: listID, before: swapTask(before), after: swapTask(after))
-            case let .delete(listID, task):
-                edits[index].kind = .delete(listID: listID, task: swapTask(task))
-            case let .move(listID, task, parentID, previousID, destinationListID):
-                edits[index].kind = .move(
-                    listID: listID,
-                    task: swapTask(task),
-                    parentID: swap(parentID),
-                    previousID: swap(previousID),
-                    destinationListID: destinationListID
-                )
-            }
+            edits[index].replaceTaskID(temporaryID, with: realID)
         }
     }
 
-    /// After Google created a list queued with `temporaryID`, points every
-    /// later edit that refers to it at `realID`.
     /// Records that Google's copy of `taskID` now carries `updated` because
     /// this device wrote it, so the edits still queued for that task are not
     /// mistaken for edits made against an older copy.
@@ -353,27 +348,11 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
         }
     }
 
+    /// After Google created a list queued with `temporaryID`, points every
+    /// later edit that refers to it at `realID`.
     mutating func replaceListID(_ temporaryID: String, with realID: String) {
-        func swap(_ id: String) -> String { id == temporaryID ? realID : id }
         for index in edits.indices {
-            switch edits[index].kind {
-            case let .createList(listID, title):
-                edits[index].kind = .createList(listID: swap(listID), title: title)
-            case let .createTask(listID, task):
-                edits[index].kind = .createTask(listID: swap(listID), task: task)
-            case let .update(listID, before, after):
-                edits[index].kind = .update(listID: swap(listID), before: before, after: after)
-            case let .delete(listID, task):
-                edits[index].kind = .delete(listID: swap(listID), task: task)
-            case let .move(listID, task, parentID, previousID, destinationListID):
-                edits[index].kind = .move(
-                    listID: swap(listID),
-                    task: task,
-                    parentID: parentID,
-                    previousID: previousID,
-                    destinationListID: destinationListID.map(swap)
-                )
-            }
+            edits[index].replaceListID(temporaryID, with: realID)
         }
     }
 }
@@ -417,6 +396,81 @@ extension TaskItem {
 }
 
 extension PendingEdit {
+    /// Points the edit at `realID` wherever it names the task `temporaryID`.
+    mutating func replaceTaskID(_ temporaryID: String, with realID: String) {
+        func swap(_ id: String?) -> String? { id == temporaryID ? realID : id }
+        func swapTask(_ task: TaskItem) -> TaskItem {
+            var copy = TaskItem(
+                id: task.id == temporaryID ? realID : task.id,
+                title: task.title,
+                notes: task.notes,
+                status: task.status,
+                due: task.due,
+                selfLink: task.selfLink,
+                parent: task.parent,
+                position: task.position,
+                updated: task.updated
+            )
+            copy.parent = swap(task.parent)
+            return copy
+        }
+        switch kind {
+        case .createList:
+            break
+        case let .createTask(listID, task):
+            kind = .createTask(listID: listID, task: swapTask(task))
+        case let .update(listID, before, after):
+            kind = .update(listID: listID, before: swapTask(before), after: swapTask(after))
+        case let .delete(listID, task):
+            kind = .delete(listID: listID, task: swapTask(task))
+        case let .move(listID, task, parentID, previousID, destinationListID):
+            kind = .move(
+                listID: listID,
+                task: swapTask(task),
+                parentID: swap(parentID),
+                previousID: swap(previousID),
+                destinationListID: destinationListID
+            )
+        }
+    }
+
+    /// Points the edit at `realID` wherever it names the list `temporaryID`.
+    mutating func replaceListID(_ temporaryID: String, with realID: String) {
+        func swap(_ id: String) -> String { id == temporaryID ? realID : id }
+        switch kind {
+        case let .createList(listID, title):
+            kind = .createList(listID: swap(listID), title: title)
+        case let .createTask(listID, task):
+            kind = .createTask(listID: swap(listID), task: task)
+        case let .update(listID, before, after):
+            kind = .update(listID: swap(listID), before: before, after: after)
+        case let .delete(listID, task):
+            kind = .delete(listID: swap(listID), task: task)
+        case let .move(listID, task, parentID, previousID, destinationListID):
+            kind = .move(
+                listID: swap(listID),
+                task: task,
+                parentID: parentID,
+                previousID: previousID,
+                destinationListID: destinationListID.map(swap)
+            )
+        }
+    }
+
+    /// Whether the edit names a list or task that Google has not created.
+    /// Its own id does not count when it is the edit that creates it.
+    var dependsOnTemporaryID: Bool {
+        let ids: [String?] = switch kind {
+        case .createList: []
+        case let .createTask(listID, task): [listID, task.parent]
+        case let .update(listID, _, after): [listID, after.id]
+        case let .delete(listID, task): [listID, task.id]
+        case let .move(listID, task, parentID, previousID, destinationListID):
+            [listID, task.id, parentID, previousID, destinationListID]
+        }
+        return ids.contains { $0.map(PendingEditQueue.isTemporaryID) == true }
+    }
+
     /// The task the edit acts on; nil for a list creation.
     var taskID: String? {
         switch kind {
@@ -484,7 +538,7 @@ struct PendingEditConflict: Codable, Sendable, Equatable, Identifiable {
         case failed(message: String)
     }
 
-    let edit: PendingEdit
+    var edit: PendingEdit
     /// Google's copy when the conflict was found; nil when it is gone.
     let serverTask: TaskItem?
     let reason: Reason

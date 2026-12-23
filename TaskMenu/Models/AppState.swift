@@ -780,6 +780,8 @@ final class AppState {
             // credentials after Google rejects them; the signed-out
             // account's saved tasks must not stay on disk.
             taskCacheStore.clear()
+            // Nor the edits still waiting, as with any other sign-out.
+            pendingEditStore.clear()
         }
         networkMonitor?.start { [weak self] isSatisfied in
             self?.networkPathChanged(isSatisfied: isSatisfied)
@@ -973,7 +975,8 @@ final class AppState {
             // Discard the response when the user signed out during the fetch
             // so stale lists cannot repopulate signed-out state.
             guard isSignedIn else { return }
-            taskLists = lists
+            // A list created meanwhile is not on Google yet: keep it.
+            taskLists = lists + taskLists.filter { isPending(listID: $0.id) }
             // The lists are fresh; each restored list's tasks stay the saved
             // copy (`savedOnlyListIDs`) until they are fetched too.
             savedTasksDate = nil
@@ -1351,11 +1354,12 @@ final class AppState {
     /// the cache entry are replaced. Fetches are sequential on purpose (small
     /// N, no request burst).
     private func refreshMenuBarCounts(includingSelectedList: Bool) async {
-        // Fetched lists would overwrite queued edits shown in the caches.
-        guard pendingEdits.isEmpty else { return }
         let listIDs = taskLists.map(\.id)
         for listID in listIDs {
             guard isSignedIn, menuBarCounterMode != .off, !Task.isCancelled else { return }
+            // Fetched lists would overwrite queued edits shown in the caches.
+            // Checked before each fetch: an edit may be queued during one.
+            guard pendingEdits.isEmpty else { return }
             let showingPanes = visiblePanes.filter { $0.selectedListId == listID }
             let wasShown = !showingPanes.isEmpty
             if wasShown && !includingSelectedList { continue }
@@ -2200,6 +2204,7 @@ final class AppState {
         )
         if shouldQueueEdit(to: sourceListID, changing: movedIDs) || shouldQueueEdit(to: destinationListID) {
             queueEdit(queuedMove)
+            await moveReminders(ofTaskIDs: movedIDs, from: sourceListID, to: destinationListID)
             return
         }
 
@@ -2222,23 +2227,13 @@ final class AppState {
             }
             guard isSignedIn else { return }
             adoptStamp(ofMoved: moved, in: destinationListID)
-            let dueDateNotificationService = dueDateNotificationService
-            await enqueueNotificationWork {
-                await dueDateNotificationService.removeNotifications(forTaskIDs: movedIDs, inListID: sourceListID)
-            }.value
-            await syncDueDateNotificationsIfNeeded()
-            // Re-syncs the destination's reminders, unless its cache is still
-            // only the moved trees (`partiallyCachedListIDs`, checked inside):
-            // syncing a partial cache would wipe that list's other reminders,
-            // so the next full load of the list schedules them instead.
-            await enqueueNotificationWork { [weak self] in
-                await self?.performDueDateNotificationSync(forListID: destinationListID)
-            }.value
+            await moveReminders(ofTaskIDs: movedIDs, from: sourceListID, to: destinationListID)
         } catch {
             guard isSignedIn else { return }
             if canQueue(after: error) {
                 markRequestFailedOffline()
                 queueEdit(queuedMove, failedRequest: request)
+                await moveReminders(ofTaskIDs: movedIDs, from: sourceListID, to: destinationListID)
                 return
             }
             // Roll back against the current state so edits committed during
@@ -2252,6 +2247,22 @@ final class AppState {
             }
             handleError(error)
         }
+    }
+
+    /// Takes the reminders of tasks moved to another list along.
+    private func moveReminders(ofTaskIDs taskIDs: [String], from sourceListID: String, to destinationListID: String) async {
+        let dueDateNotificationService = dueDateNotificationService
+        await enqueueNotificationWork {
+            await dueDateNotificationService.removeNotifications(forTaskIDs: taskIDs, inListID: sourceListID)
+        }.value
+        await syncDueDateNotificationsIfNeeded()
+        // Re-syncs the destination's reminders, unless its cache is still
+        // only the moved trees (`partiallyCachedListIDs`, checked inside):
+        // syncing a partial cache would wipe that list's other reminders,
+        // so the next full load of the list schedules them instead.
+        await enqueueNotificationWork { [weak self] in
+            await self?.performDueDateNotificationSync(forListID: destinationListID)
+        }.value
     }
 
     /// Switches `pane` (the primary when nil) to `listId`: shows the cached
@@ -2553,6 +2564,8 @@ final class AppState {
         taskSavedAtByListID = Dictionary(uniqueKeysWithValues: taskCacheByListID.keys.map { ($0, snapshot.savedAt(forList: $0)) })
         savedTasksDate = snapshot.savedAt
         savedOnlyListIDs = knownListIDs
+        // Only the tasks moved into them are known: no reminder sync.
+        partiallyCachedListIDs.formUnion(snapshot.partialListIDs ?? [])
         reconcilePaneSelections()
         for pane in visiblePanes {
             if let listId = pane.selectedListId {
@@ -2586,6 +2599,11 @@ final class AppState {
         let fullyFetched = taskCacheByListID.filter { listID, _ in
             knownListIDs.contains(listID) && !partiallyCachedListIDs.contains(listID)
         }
+        // Tasks moved into a list never fetched are gone from their old list,
+        // so nothing else would show them after an offline relaunch.
+        let movedInto = taskCacheByListID.filter { listID, tasks in
+            knownListIDs.contains(listID) && partiallyCachedListIDs.contains(listID) && !tasks.isEmpty
+        }
         let now = currentDate()
         taskCacheStore.save(TaskCacheSnapshot(
             accountEmail: googleAccountProfile?.email,
@@ -2593,10 +2611,11 @@ final class AppState {
             // make it any newer: it keeps the time Google last answered.
             savedAt: savedTasksDate ?? now,
             taskLists: taskLists,
-            tasksByListID: fullyFetched,
+            tasksByListID: fullyFetched.merging(movedInto) { fetched, _ in fetched },
             // A restored list that wasn't fetched again keeps its own time
             // rather than taking this save's.
-            savedAtByListID: Dictionary(uniqueKeysWithValues: fullyFetched.keys.map { ($0, taskSavedAtByListID[$0] ?? now) })
+            savedAtByListID: Dictionary(uniqueKeysWithValues: fullyFetched.keys.map { ($0, taskSavedAtByListID[$0] ?? now) }),
+            partialListIDs: movedInto.isEmpty ? nil : Set(movedInto.keys)
         ))
     }
 
@@ -2628,7 +2647,17 @@ final class AppState {
             failedRequestOrders[edit.id] = failedRequest
             pendingEdits.insert(edit, at: index)
         } else {
-            pendingEdits.enqueue(kind, sending: pendingEditInFlightID, attempted: attempted)
+            let unchanged = pendingEdits.enqueue(kind, sending: pendingEditInFlightID, attempted: attempted)
+            if let unchanged, case let .update(listID, _, _) = kind {
+                // The changes cancelled out. The time this Mac stamped the
+                // task with goes too, or the next edit would look as if it
+                // was made on a copy Google never had.
+                commitTaskChange(to: listID) { tasks in
+                    if let index = tasks.firstIndex(where: { $0.id == unchanged.id }) {
+                        tasks[index] = tasks[index].with(updated: .some(unchanged.updated))
+                    }
+                }
+            }
         }
         savePendingEdits()
         // The edit is already on screen; save it with the tasks so an
@@ -2820,9 +2849,15 @@ final class AppState {
         let taskID = pendingEditSyncTaskID
         let generation = sessionGeneration
         pendingEditSyncTask = Task { [weak self] in
-            await self?.replayPendingEdits(generation: generation)
+            let isFinished = await self?.replayPendingEdits(generation: generation) ?? false
             guard let self, self.pendingEditSyncTaskID == taskID else { return }
             self.pendingEditSyncTask = nil
+            // An edit queued during the final reload, or by the next session
+            // while this replay was unwinding, found the slot taken. After
+            // an error the next trigger retries instead.
+            if isFinished || generation != self.sessionGeneration, !self.isOffline {
+                self.startPendingEditSync()
+            }
         }
     }
 
@@ -2833,9 +2868,10 @@ final class AppState {
         case continued
         case conflict(PendingEditConflict.Reason, serverTask: TaskItem?)
         case offline
-        /// Google failed for now (rate limit, 5xx): stop, keep the edit and
+        /// Google failed for now (usage limit, 5xx): stop, keep the edit and
         /// those after it, and try again at the next sync trigger.
-        case retryLater
+        /// `serverError` describes a 5xx, which may be about this very edit.
+        case retryLater(serverError: String?)
         /// The session ended (sign-out, expired token): stop without saving.
         case stopped
     }
@@ -2864,14 +2900,15 @@ final class AppState {
     private var pendingEditInFlightID: UUID?
     private var replayWrittenTaskIDs: Set<String> = []
 
-    private func replayPendingEdits(generation: Int) async {
+    /// True when it sent or settled every edit and reloaded.
+    private func replayPendingEdits(generation: Int) async -> Bool {
         // Requests sent directly before anything was queued are answered
         // first: one that fails now still has to go ahead of newer edits.
         // Changes made from now on join the queue.
         repeat {
             await flushPendingMoves()
             await waitForUnansweredRequests()
-            guard generation == sessionGeneration else { return }
+            guard generation == sessionGeneration else { return false }
         } while moveSender != nil || !unansweredRequests.isEmpty
         failedRequestOrders = [:]
         replayServerTasks = [:]
@@ -2884,11 +2921,11 @@ final class AppState {
         }
 
         while let edit = pendingEdits.edits.first {
-            guard generation == sessionGeneration, !Task.isCancelled else { return }
+            guard generation == sessionGeneration, !Task.isCancelled else { return false }
             pendingEditInFlightID = edit.id
             let outcome = await replay(edit, checkingConflicts: true)
             pendingEditInFlightID = nil
-            guard generation == sessionGeneration else { return }
+            guard generation == sessionGeneration else { return false }
             switch outcome {
             case .sent:
                 pendingEdits.remove(id: edit.id)
@@ -2902,12 +2939,26 @@ final class AppState {
             case .offline:
                 markRequestFailedOffline()
                 savePendingEdits()
-                return
-            case .retryLater:
-                savePendingEdits()
-                return
+                return false
+            case let .retryLater(serverError):
+                guard let serverError, pendingEdits.noteServerError(id: edit.id, at: currentDate()) else {
+                    // Lists are not fetched while edits wait: say why.
+                    errorMessage = Self.syncDelayedMessage
+                    savePendingEdits()
+                    return false
+                }
+                // The queue's copy knows that the edit was sent, and Google
+                // may have it.
+                var failed = pendingEdits.edits.first { $0.id == edit.id } ?? edit
+                failed.failedTries = nil
+                failed.failingSince = nil
+                pendingEdits.remove(id: edit.id)
+                pendingEditConflicts.append(
+                    PendingEditConflict(edit: failed, serverTask: nil, reason: .failed(message: serverError))
+                )
+                completed += 1
             case .stopped:
-                return
+                return false
             }
             savePendingEdits()
             total = max(total, completed + pendingEdits.count)
@@ -2915,18 +2966,23 @@ final class AppState {
         }
 
         lastRequestFailedOffline = false
+        if errorMessage == Self.syncDelayedMessage { errorMessage = nil }
         pendingEditSyncProgress = nil
         replayServerTasks = [:]
         // Google's copy now includes every edit; show it as Google has it.
         await loadTaskLists()
+        return true
     }
+
+    /// Shown while a temporary error at Google holds the queue up.
+    static let syncDelayedMessage =
+        "Google can’t save your changes right now. They are kept, and will be sent again."
 
     /// Sends one queued edit. With `checkingConflicts`, an edit to a task
     /// that changed or vanished on Google since it was queued is not sent.
     private func replay(_ edit: PendingEdit, checkingConflicts: Bool) async -> ReplayOutcome {
         // An id still temporary here means the create it depends on failed.
-        if (PendingEditQueue.isTemporaryID(edit.listID) && !createsList(edit))
-            || (edit.taskID.map(PendingEditQueue.isTemporaryID) == true && !isCreate(edit)) {
+        if edit.dependsOnTemporaryID {
             return .conflict(.failed(message: "It depends on a change that could not be saved."), serverTask: nil)
         }
 
@@ -3123,26 +3179,21 @@ final class AppState {
         }
     }
 
-    private func createsList(_ edit: PendingEdit) -> Bool {
-        if case .createList = edit.kind { return true }
-        return false
-    }
-
-    private func isCreate(_ edit: PendingEdit) -> Bool {
-        if case .createTask = edit.kind { return true }
-        return false
-    }
-
     /// What a failed request means for the replay: offline stops it and
     /// keeps the edit, and so does a temporary error at Google (a timeout,
-    /// rate limiting, a 5xx), without marking the app offline; the next
+    /// a usage limit, a 5xx), without marking the app offline; the next
     /// sync trigger (a refresh, opening the menu, a new edit, a network
     /// change) tries again. An expired session goes through the usual
     /// sign-out; anything else is reported for review and the replay moves on.
     private func outcome(for error: Error) -> ReplayOutcome {
         if Self.isNetworkError(error) { return .offline }
-        if case let APIError.serverError(status, _) = error, status == 408 || status == 429 || status >= 500 {
-            return .retryLater
+        if case let APIError.serverError(status, body) = error {
+            if status >= 500 {
+                return .retryLater(serverError: "Google could not save this change (error \(status)).")
+            }
+            if status == 408 || status == 429 || GoogleTasksErrorResponse.isUsageLimit(status: status, body: body) {
+                return .retryLater(serverError: nil)
+            }
         }
         if let apiError = error as? APIError {
             switch apiError {
@@ -3167,6 +3218,9 @@ final class AppState {
     /// Swaps a list's temporary id for Google's everywhere it is used.
     private func adoptCreatedList(temporaryID: String, list: TaskList) {
         pendingEdits.replaceListID(temporaryID, with: list.id)
+        for index in pendingEditConflicts.indices {
+            pendingEditConflicts[index].edit.replaceListID(temporaryID, with: list.id)
+        }
         if let index = taskLists.firstIndex(where: { $0.id == temporaryID }) {
             taskLists[index] = list
         }
@@ -3185,6 +3239,9 @@ final class AppState {
     private func adoptCreatedTask(temporaryID: String, created: TaskItem, in listID: String) {
         adoptedTaskIDs[temporaryID] = created.id
         pendingEdits.replaceTaskID(temporaryID, with: created.id)
+        for index in pendingEditConflicts.indices {
+            pendingEditConflicts[index].edit.replaceTaskID(temporaryID, with: created.id)
+        }
         pendingEdits.rebase(taskID: created.id, updated: created.updated)
         commitTaskChange(to: listID) { tasks in
             tasks = tasks.map { task in
@@ -3201,6 +3258,9 @@ final class AppState {
 
     /// Settles a conflict: `keepingMine` sends the queued edit without the
     /// conflict check; otherwise it is discarded and Google's copy stays.
+    /// A task or list to create goes back through the queue instead, which
+    /// knows how to follow it with a completion and how to retry it without
+    /// creating it twice when the reply is lost.
     func resolveConflict(_ id: UUID, keepingMine: Bool) async {
         guard let index = pendingEditConflicts.firstIndex(where: { $0.id == id }) else { return }
         let conflict = pendingEditConflicts[index]
@@ -3210,16 +3270,16 @@ final class AppState {
             return
         }
 
+        if let create = createEdit(for: conflict) {
+            pendingEditConflicts.remove(at: index)
+            await createAgain(create)
+            return
+        }
+
         let generation = sessionGeneration
         replayWrittenTaskIDs = []
         let outcome: ReplayOutcome
-        if conflict.reason == .deletedElsewhere, case let .update(listID, _, after) = conflict.edit.kind {
-            // Google no longer has the task: create it again as edited.
-            outcome = await replay(
-                PendingEdit(kind: .createTask(listID: listID, task: after.with(parent: .some(nil)))),
-                checkingConflicts: false
-            )
-        } else if conflict.reason == .deletedElsewhere {
+        if conflict.reason == .deletedElsewhere {
             // A move or delete of a task Google no longer has: nothing to send.
             outcome = .sent
         } else {
@@ -3230,7 +3290,6 @@ final class AppState {
         switch outcome {
         case .sent, .continued:
             pendingEditConflicts.removeAll { $0.id == id }
-            // A recreated completed task leaves its completion queued.
             savePendingEdits()
             await syncPendingEdits()
             await loadTaskLists()
@@ -3247,6 +3306,40 @@ final class AppState {
         case .stopped:
             return
         }
+    }
+
+    /// The create that keeping mine in `conflict` comes down to, if any: one
+    /// that failed, or a new copy, as edited, of a task Google no longer has.
+    private func createEdit(for conflict: PendingEditConflict) -> PendingEdit? {
+        switch conflict.edit.kind {
+        case .createList, .createTask:
+            return conflict.edit
+        case let .update(listID, _, after) where conflict.reason == .deletedElsewhere:
+            let copy = after.with(id: PendingEditQueue.makeTemporaryID(), parent: .some(nil))
+            return PendingEdit(kind: .createTask(listID: listID, task: copy))
+        default:
+            return nil
+        }
+    }
+
+    /// Queues `edit`, a create the reload after the replay took off the
+    /// screen, shows what it creates again, and sends it.
+    private func createAgain(_ edit: PendingEdit) async {
+        pendingEdits.insert(edit, at: pendingEdits.count)
+        savePendingEdits()
+        switch edit.kind {
+        case let .createList(listID, title) where !taskLists.contains { $0.id == listID }:
+            taskLists.append(TaskList(id: listID, title: title, selfLink: nil, updated: nil))
+            taskCacheByListID[listID] = []
+        case let .createTask(listID, task) where taskLists.contains { $0.id == listID }:
+            commitTaskChange(to: listID) { tasks in
+                if !tasks.contains(where: { $0.id == task.id }) { tasks.insert(task, at: 0) }
+            }
+        default:
+            break
+        }
+        scheduleTaskCacheSave()
+        await syncPendingEdits()
     }
 
     // MARK: - Widget snapshot publishing
