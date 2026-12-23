@@ -69,17 +69,23 @@ security boundary and invariants agents must preserve.
   empty.
 - `TaskWidgetPendingCompletionStore.swift` - `TaskWidgetPendingCompletion`
   (list id, the minimized task as the widget saw it, including Google's
-  `updated` stamp, and when it was queued), the `TaskWidgetPendingCompletionTaking`
-  protocol `AppState` depends on (`takeAll()`, `clear()`), its no-op default,
+  `updated` stamp, when it was queued, and the account key), the
+  `TaskWidgetPendingCompletionStoring` protocol `AppState` depends on (`read()`,
+  `remove(ids:)`), its no-op default,
   and `TaskWidgetPendingCompletionStore`: the coordinated, atomically
   replaced `widget-pending-completions.v1.json` in the App Group, where the
   widget leaves completions it could not send while offline. The app's own
   offline queue lives in its sandbox, out of the widget's reach, so this
-  file is the hand-off: `takeAll()` reads and empties it in one coordinated
-  step. Also owns `isOfflineError(_:)`, the same "worth queuing" rule as
+  file is the hand-off: the app copies the entries into its queue, and
+  removes each one only when Google has the completion or it was given up.
+  Until then the task stays hidden in the widget. `TaskWidgetAccountKey` is a
+  hash of the account's email, kept in the snapshot and copied into each
+  entry, so a completion never reaches another account and the address itself
+  is not in the App Group. Also owns `isOfflineError(_:)`, the same "worth queuing" rule as
   the app's queue. `TaskWidgetSnapshotStore.replaceList` leaves out tasks
-  still waiting here, so neither the widget's own live fetch nor the app's
-  publish shows them again before Google has them.
+  still waiting here, and `TaskWidgetTimelineLoader` leaves them out of the
+  live fetch it draws, so neither the widget nor the app's publish shows them
+  again before Google has them.
 - `TaskWidgetCompletionCoordinator.swift` - `TaskWidgetCompletionResult`
   (`success` / `partialFailure` / `transientFailure` / `queued` /
   `authFailure` / `taskNotInList`) and `TaskWidgetCompletionOutcome` (that result plus
@@ -100,8 +106,9 @@ security boundary and invariants agents must preserve.
   and returns `.queued` with `sharedStateChanged == true` so the intent
   posts the change signal and the running app takes them into its queue.
   A child the connection drops on after its parent completed is queued the
-  same way. An auth failure never clears the pending file; only the app's
-  sign-out does.
+  same way. A completion Google accepted also removes an earlier entry for
+  the same task. An auth failure never clears the pending file; only the
+  app's sign-out does.
 
 ## Target Membership
 

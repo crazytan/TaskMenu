@@ -38,32 +38,29 @@ enum TaskWidgetAccountKey {
     }
 }
 
-/// What the app needs from the widget's pending-completion file: take
-/// everything waiting (and empty the file in the same step), or drop it all.
-protocol TaskWidgetPendingCompletionTaking: Sendable {
-    func takeAll() -> [TaskWidgetPendingCompletion]
+/// What the app needs from the widget's pending-completion file. An entry
+/// stays in the file, which keeps the task hidden in the widget, until the
+/// app removes it: once Google has the completion, or it was given up.
+protocol TaskWidgetPendingCompletionStoring: Sendable {
     func read() -> [TaskWidgetPendingCompletion]
     func remove(ids: Set<UUID>)
-    func clear()
 }
 
 /// Default for tests and `--testing-window`: never has anything waiting.
-struct NoOpTaskWidgetPendingCompletionStore: TaskWidgetPendingCompletionTaking {
-    func takeAll() -> [TaskWidgetPendingCompletion] { [] }
+struct NoOpTaskWidgetPendingCompletionStore: TaskWidgetPendingCompletionStoring {
     func read() -> [TaskWidgetPendingCompletion] { [] }
     func remove(ids: Set<UUID>) {}
-    func clear() {}
 }
 
 /// Coordinated App Group file of `TaskWidgetPendingCompletion`s. The widget
-/// appends to it when a completion can't reach Google; the app takes the
+/// appends to it when a completion can't reach Google; the app copies the
 /// entries into its own offline edit queue (which lives in the app's
 /// sandbox, out of the widget's reach) and sends them with everything else.
 ///
 /// Like `TaskWidgetSnapshotStore`, every read-modify-write runs inside one
 /// `NSFileCoordinator` claim and replaces the file atomically, so the two
 /// processes never lose an entry to an interleaved write.
-struct TaskWidgetPendingCompletionStore: TaskWidgetPendingCompletionTaking {
+struct TaskWidgetPendingCompletionStore: TaskWidgetPendingCompletionStoring {
     /// `nil` means no App Group: appends throw, reads return nothing.
     let directoryURL: URL?
 
@@ -128,18 +125,6 @@ struct TaskWidgetPendingCompletionStore: TaskWidgetPendingCompletionTaking {
         }
     }
 
-    /// Returns everything waiting and empties the file, in one coordinated
-    /// step so an append from the widget is either taken now or left for
-    /// the next call, never lost.
-    func takeAll() -> [TaskWidgetPendingCompletion] {
-        var taken: [TaskWidgetPendingCompletion] = []
-        try? coordinatedMutate { stored in
-            taken = stored
-            stored = []
-        }
-        return taken
-    }
-
     /// Removes the entries the app is done with.
     func remove(ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
@@ -148,9 +133,14 @@ struct TaskWidgetPendingCompletionStore: TaskWidgetPendingCompletionTaking {
         }
     }
 
-    /// Drops everything waiting: sign-out, where the edits are discarded.
+    /// Drops everything waiting.
     func clear() {
         try? coordinatedMutate { $0 = [] }
+    }
+
+    /// Removes what waits for tasks Google just completed.
+    func remove(taskIDs: Set<String>, inList listID: String) {
+        remove(ids: Set(read().filter { $0.listID == listID && taskIDs.contains($0.task.id) }.map(\.id)))
     }
 
     // MARK: Coordinated I/O

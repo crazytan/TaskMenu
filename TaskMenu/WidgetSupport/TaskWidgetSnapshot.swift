@@ -123,3 +123,20 @@ struct TaskWidgetTaskSnapshot: Codable, Sendable, Equatable, Identifiable {
         self.updated = updated
     }
 }
+
+extension TaskWidgetTaskSnapshot {
+    /// The task as far as the widget knows it: no notes.
+    func taskItem(id: String) -> TaskItem {
+        TaskItem(
+            id: id,
+            title: title,
+            notes: nil,
+            status: status,
+            due: due,
+            selfLink: nil,
+            parent: parent,
+            position: position,
+            updated: updated
+        )
+    }
+}

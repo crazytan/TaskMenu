@@ -79,9 +79,14 @@ enum TaskWidgetTimelineLoader {
         // `TaskWidgetSnapshotStore.replaceList(_:requestStartedAt:)`'s
         // stale-write protection, which this call relies on below.
         let requestStartedAt = Date()
+        // Read before the request as well as after it: a completion the app
+        // sends meanwhile is no longer waiting when an answer from before it
+        // arrives.
+        var waiting = store.pendingCompletions.pendingTaskIDs(inList: listID)
         do {
             let tasks = try await api.listTasks(listId: listID, showCompleted: false, showHidden: false)
-            let minimized = minimize(tasks)
+            waiting.formUnion(store.pendingCompletions.pendingTaskIDs(inList: listID))
+            let minimized = minimize(tasks).filter { !waiting.contains($0.id) }
             let resolvedTitle = snapshot.lists.first(where: { $0.id == listID })?.title ?? listTitle ?? listID
             let listSnapshot = TaskWidgetListSnapshot(
                 id: listID, title: resolvedTitle, refreshedAt: Date(), refreshStartedAt: requestStartedAt, tasks: minimized

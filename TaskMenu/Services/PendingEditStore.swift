@@ -15,6 +15,9 @@ struct PendingEditSnapshot: Codable, Sendable, Equatable {
     /// whether they belong to the account signed in now. Kept as they were,
     /// beside that account's own. Optional so older files still load.
     var kept: [PendingEditSnapshot]?
+    /// Widget completions already taken into the queue, by id. They stay in
+    /// the widget's file until Google has them, and must not be taken twice.
+    var widgetCompletionIDs: [UUID]?
 
     var isEmpty: Bool { queue.isEmpty && conflicts.isEmpty }
 
@@ -22,13 +25,15 @@ struct PendingEditSnapshot: Codable, Sendable, Equatable {
         accountEmail: String?,
         queue: PendingEditQueue,
         conflicts: [PendingEditConflict],
-        kept: [PendingEditSnapshot] = []
+        kept: [PendingEditSnapshot] = [],
+        widgetCompletionIDs: [UUID] = []
     ) {
         self.schemaVersion = Self.currentSchemaVersion
         self.accountEmail = accountEmail
         self.queue = queue
         self.conflicts = conflicts
         self.kept = kept.isEmpty ? nil : kept
+        self.widgetCompletionIDs = widgetCompletionIDs.isEmpty ? nil : widgetCompletionIDs
     }
 }
 

@@ -166,8 +166,12 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
             dropTasks(unsentIDs)
             edits.append(PendingEdit(id: id, kind: .delete(listID: deleteListID, task: base), sendAttempted: attempted))
         case let .complete(_, task):
-            // Tapped twice before it synced: one completion is enough.
-            if edits.contains(where: { $0.completesTask(task.id) }) { return nil }
+            // Tapped twice before it synced: one completion is enough, unless
+            // the task was reopened in between.
+            if let last = edits.last(where: { $0.completesTask(task.id) || $0.updatesTask(task.id) }),
+               last.completesTask(task.id) {
+                return nil
+            }
             edits.append(PendingEdit(id: id, kind: kind, sendAttempted: attempted))
         case .createList, .createTask, .move:
             edits.append(PendingEdit(id: id, kind: kind, sendAttempted: attempted))

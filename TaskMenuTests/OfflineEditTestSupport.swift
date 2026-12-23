@@ -460,7 +460,7 @@ class OfflineEditTestCase: XCTestCase {
     }
 
     /// The widget's pending-completion file, when a test passes one.
-    var widgetCompletions: (any TaskWidgetPendingCompletionTaking)?
+    var widgetCompletions: (any TaskWidgetPendingCompletionStoring)?
     /// Records what the app publishes for the widget, when a test passes one.
     var widgetPublisher: (any TaskWidgetSnapshotPublishing)?
 

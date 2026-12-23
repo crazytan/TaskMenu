@@ -80,7 +80,7 @@ enum TaskWidgetCompletionCoordinator {
         // A task TaskMenu created offline has no Google id yet; only the app
         // can send it, so it waits in the queue like an offline tap.
         if taskID.hasPrefix(Self.temporaryIDPrefix) {
-            return queue(taskIDs: [taskID] + openChildren.map(\.id), in: cachedList, store: store)
+            return queue(taskIDs: [taskID] + openChildren.map(\.id), in: cachedList, accountKey: snapshot.accountKey, store: store)
         }
 
         do {
@@ -91,7 +91,7 @@ enum TaskWidgetCompletionCoordinator {
             return TaskWidgetCompletionOutcome(result: .authFailure, sharedStateChanged: cleared)
         } catch {
             if TaskWidgetPendingCompletionStore.isOfflineError(error) {
-                return queue(taskIDs: [taskID] + openChildren.map(\.id), in: cachedList, store: store)
+                return queue(taskIDs: [taskID] + openChildren.map(\.id), in: cachedList, accountKey: snapshot.accountKey, store: store)
             }
             return TaskWidgetCompletionOutcome(result: .transientFailure, sharedStateChanged: false)
         }
@@ -104,9 +104,11 @@ enum TaskWidgetCompletionCoordinator {
         // child is never present here to begin with.
         var anyChildFailed = false
         var offlineChildIDs: [String] = []
+        var completedIDs: Set<String> = [taskID]
         for child in openChildren {
             do {
                 _ = try await api.setTaskCompleted(listId: listID, taskId: child.id)
+                completedIDs.insert(child.id)
             } catch {
                 if TaskWidgetPendingCompletionStore.isOfflineError(error) {
                     offlineChildIDs.append(child.id)
@@ -116,12 +118,15 @@ enum TaskWidgetCompletionCoordinator {
             }
         }
 
+        // An earlier tap may still wait for the app; Google has it now.
+        store.pendingCompletions.remove(taskIDs: completedIDs, inList: listID)
+
         // A child the connection dropped on waits in the queue, so it is
         // neither lost nor reported as a failure. Queued before the refetch
         // so the refetch's publish leaves it out.
         var sharedStateChanged = false
         if !offlineChildIDs.isEmpty {
-            let queued = queue(taskIDs: offlineChildIDs, in: cachedList, store: store)
+            let queued = queue(taskIDs: offlineChildIDs, in: cachedList, accountKey: snapshot.accountKey, store: store)
             if queued.result == .queued {
                 sharedStateChanged = true
             } else {
@@ -158,12 +163,13 @@ enum TaskWidgetCompletionCoordinator {
     private static func queue(
         taskIDs: [String],
         in list: TaskWidgetListSnapshot,
+        accountKey: String?,
         store: TaskWidgetSnapshotStore
     ) -> TaskWidgetCompletionOutcome {
         let now = Date()
         let completions = taskIDs.compactMap { id in
             list.tasks.first(where: { $0.id == id }).map {
-                TaskWidgetPendingCompletion(listID: list.id, task: $0, queuedAt: now)
+                TaskWidgetPendingCompletion(listID: list.id, task: $0, queuedAt: now, accountKey: accountKey)
             }
         }
         do {
