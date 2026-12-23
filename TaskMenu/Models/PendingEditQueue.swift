@@ -28,15 +28,18 @@ struct PendingEdit: Codable, Sendable, Equatable, Identifiable {
 
     let id: UUID
     var kind: Kind
-    /// Set, and saved, just before a create is sent. Google may have it even
-    /// though no reply came back (a timeout, Wi-Fi dropping, the app
-    /// quitting mid-request), so a retry looks for it first. Optional so a
-    /// queue saved before this existed still loads.
+    /// Set, and saved, just before the edit is sent, and on an edit queued
+    /// because its direct request failed. Google may have it even though no
+    /// reply came back (a timeout, Wi-Fi dropping, the app quitting
+    /// mid-request), so the retry of a create looks for it first, and later
+    /// edits are never merged into this one. Optional so a queue saved
+    /// before this existed still loads.
     var sendAttempted: Bool?
 
-    init(id: UUID = UUID(), kind: Kind) {
+    init(id: UUID = UUID(), kind: Kind, sendAttempted: Bool = false) {
         self.id = id
         self.kind = kind
+        self.sendAttempted = sendAttempted ? true : nil
     }
 }
 
@@ -74,10 +77,17 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
     /// merged into or dropped: it leaves the queue when Google answers, and
     /// would take a newer change with it. A change to the same task is
     /// queued after it instead, and deleting a task whose create is in
-    /// flight queues a delete that follows the create's real id. A create
-    /// already sent once (`sendAttempted`) is kept the same way, so its
-    /// retry can still recognize it on Google.
-    mutating func enqueue(_ kind: PendingEdit.Kind, id: UUID = UUID(), sending sentID: UUID? = nil) {
+    /// flight queues a delete that follows the create's real id. An edit
+    /// already sent once (`sendAttempted`) is kept the same way: Google may
+    /// have it, and its retry finds out.
+    ///
+    /// `attempted` marks the new edit itself as sent once.
+    mutating func enqueue(
+        _ kind: PendingEdit.Kind,
+        id: UUID = UUID(),
+        sending sentID: UUID? = nil,
+        attempted: Bool = false
+    ) {
         func isPinned(_ edit: PendingEdit) -> Bool {
             edit.id == sentID || edit.sendAttempted == true
         }
@@ -92,7 +102,7 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                 return
             }
             if let updateIndex = edits.lastIndex(where: { $0.updatesTask(after.id) }),
-               edits[updateIndex].id != sentID,
+               !isPinned(edits[updateIndex]),
                // A move in between may take the task to another list: the
                // earlier update is sent before it, in the old list.
                !edits[(updateIndex + 1)...].contains(where: { $0.movesTask(after.id) }),
@@ -105,7 +115,7 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                 return
             }
             if Self.hasSameFields(before, after) { return }
-            edits.append(PendingEdit(id: id, kind: kind))
+            edits.append(PendingEdit(id: id, kind: kind, sendAttempted: attempted))
         case let .delete(listID, task):
             let offlineIDs = offlineCreatedSubtree(of: task.id)
             let createIsSent = edits.contains { isPinned($0) && $0.createsTask(task.id) }
@@ -113,13 +123,14 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                 edits.removeAll { edit in !isPinned(edit) && offlineIDs.contains { edit.refersToTask($0) } }
                 return
             }
-            // The first queued update or move of the task holds Google's
-            // copy and the list Google has it in: a later move to another
-            // list is dropped with it, so the delete goes to that list.
+            // The first update or move of the task that the delete replaces
+            // holds Google's copy and the list Google has it in: a later
+            // move to another list is dropped with it, so the delete goes to
+            // that list.
             var base = task
             var deleteListID = listID
             if let first = edits.first(where: { edit in
-                edit.id != sentID && (edit.updatesTask(task.id) || edit.movesTask(task.id))
+                !isPinned(edit) && (edit.updatesTask(task.id) || edit.movesTask(task.id))
             }) {
                 switch first.kind {
                 case let .update(firstListID, before, _):
@@ -137,9 +148,9 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                     && (edit.updatesTask(task.id) || edit.movesTask(task.id)
                         || offlineIDs.contains { edit.refersToTask($0) })
             }
-            edits.append(PendingEdit(id: id, kind: .delete(listID: deleteListID, task: base)))
+            edits.append(PendingEdit(id: id, kind: .delete(listID: deleteListID, task: base), sendAttempted: attempted))
         case .createList, .createTask, .move:
-            edits.append(PendingEdit(id: id, kind: kind))
+            edits.append(PendingEdit(id: id, kind: kind, sendAttempted: attempted))
         }
     }
 
@@ -169,11 +180,43 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
         return result
     }
 
-    /// Puts edits made before everything queued so far at the front, in
-    /// order and without merging (moves that were being sent directly when
-    /// Google became unreachable).
-    mutating func prepend(_ kinds: [PendingEdit.Kind]) {
-        edits.insert(contentsOf: kinds.map { PendingEdit(kind: $0) }, at: 0)
+    /// Puts an edit made before those queued from `index` on in its place,
+    /// without merging (a request sent directly that failed only now). Later
+    /// updates of the same task keep what they changed and take the rest
+    /// from it.
+    mutating func insert(_ edit: PendingEdit, at index: Int) {
+        edits.insert(edit, at: index)
+        if case let .update(_, _, after) = edit.kind {
+            rebaseUpdates(of: after.id, onto: after, from: index + 1)
+        }
+    }
+
+    /// Makes the queued updates of `taskID`, from `index` on, start from
+    /// `base`: each keeps the fields it changed and takes the others from the
+    /// copy before it. Without this an update, which sends every field,
+    /// would put back what an earlier request changed. One left with nothing
+    /// to change is dropped, unless it was already sent.
+    mutating func rebaseUpdates(of taskID: String, onto base: TaskItem, from index: Int = 0) {
+        var current = base
+        var emptied: Set<UUID> = []
+        for position in edits.indices where position >= index {
+            guard case let .update(listID, before, after) = edits[position].kind, after.id == taskID else { continue }
+            let newBefore = before.withFields(of: current)
+            let newAfter = after.withFields(of: current.applyingChanges(from: before, to: after))
+            edits[position].kind = .update(listID: listID, before: newBefore, after: newAfter)
+            if Self.hasSameFields(newBefore, newAfter), edits[position].sendAttempted != true {
+                emptied.insert(edits[position].id)
+            }
+            current = newAfter
+        }
+        edits.removeAll { emptied.contains($0.id) }
+    }
+
+    /// The fields `taskID` has once every queued update of it is sent; nil
+    /// when none is queued.
+    func lastUpdate(of taskID: String) -> TaskItem? {
+        guard case let .update(_, _, after)? = edits.last(where: { $0.updatesTask(taskID) })?.kind else { return nil }
+        return after
     }
 
     /// Notes that the edit with `id` is about to be sent (`sendAttempted`).
@@ -193,6 +236,8 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
     mutating func replace(id: UUID, with kind: PendingEdit.Kind) {
         guard let index = edits.firstIndex(where: { $0.id == id }) else { return }
         edits[index].kind = kind
+        // What is left of it has not been sent.
+        edits[index].sendAttempted = nil
     }
 
     /// After Google created a task queued with `temporaryID`, points every
@@ -291,6 +336,27 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
 }
 
 extension TaskItem {
+    /// The same task with the fields an update sends taken from `other`.
+    func withFields(of other: TaskItem) -> TaskItem {
+        var copy = self
+        copy.title = other.title
+        copy.notes = other.notes
+        copy.status = other.status
+        copy.due = other.due
+        return copy
+    }
+
+    /// The same task with the fields that differ between `before` and
+    /// `after` taken from `after`.
+    func applyingChanges(from before: TaskItem, to after: TaskItem) -> TaskItem {
+        var copy = self
+        if before.title != after.title { copy.title = after.title }
+        if before.notes != after.notes { copy.notes = after.notes }
+        if before.status != after.status { copy.status = after.status }
+        if before.due != after.due { copy.due = after.due }
+        return copy
+    }
+
     /// The same task with another id, parent, or `updated` stamp.
     func with(id: String? = nil, parent: String?? = nil, updated: String?? = nil) -> TaskItem {
         TaskItem(
