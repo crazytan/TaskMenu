@@ -204,12 +204,13 @@ actor GoogleTasksAPI: TasksAPIProtocol {
             "due": task.due ?? NSNull(),
         ]
         if changesDeadline {
-            // An empty object clears the deadline.
-            var deadline: [String: Any] = [:]
             if let day = task.deadline?.date, let year = day.year, let month = day.month, let dayOfMonth = day.day {
-                deadline["date"] = ["year": year, "month": month, "day": dayOfMonth]
+                body["deadline"] = ["date": ["year": year, "month": month, "day": dayOfMonth]]
+            } else {
+                // null clears the deadline. Google accepts an empty object too,
+                // but then keeps the deadline.
+                body["deadline"] = NSNull()
             }
-            body["deadline"] = deadline
         }
 
         return try JSONSerialization.data(withJSONObject: body)
