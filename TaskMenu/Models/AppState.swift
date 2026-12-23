@@ -1549,9 +1549,9 @@ final class AppState {
         } catch {
             guard isSignedIn else { return .failed }
             // The API doesn't say which tasks repeat, so a deadline on one is
-            // only found out here.
+            // only found out here. Short, so the popover's strip shows it whole.
             if changesDeadline, task.deadline != nil, case APIError.serverError(400, _) = error {
-                errorMessage = "Google refused the change. Repeating tasks can't have a deadline."
+                errorMessage = "Repeating tasks can't have a deadline."
                 return .deadlineRefused
             }
             handleError(error)

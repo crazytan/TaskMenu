@@ -229,7 +229,7 @@ final class TaskDeadlineTests: XCTestCase {
         XCTAssertFalse(editor.isClosing)
         XCTAssertEqual(editor.titleField.stringValue, "Renamed")
         XCTAssertNotNil(editor.deadlineField.date)
-        XCTAssertEqual(state.errorMessage, "Google refused the change. Repeating tasks can't have a deadline.")
+        XCTAssertEqual(state.errorMessage, "Repeating tasks can't have a deadline.")
 
         // Clearing it again lets the other edits through.
         if let clear = editor.deadlineField.clearButton {
