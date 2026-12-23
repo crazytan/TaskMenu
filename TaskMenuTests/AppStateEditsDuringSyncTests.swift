@@ -128,4 +128,80 @@ final class AppStateEditsDuringSyncTests: OfflineEditTestCase {
         XCTAssertEqual(server.first { $0.id == "t2" }?.title, "Call Sam at work")
         XCTAssertEqual(state.pendingEditConflicts, [])
     }
+
+    // MARK: - After the last edit is sent (second #30 review)
+
+    /// Opened on the saved tasks with one rename queued, now sent; the lists
+    /// are being fetched again. Changes to the saved tasks still queue.
+    private func launchAndPauseInTheFinalReload() async throws -> AppState {
+        cacheStore.snapshot = TaskCacheSnapshot(
+            accountEmail: nil,
+            savedAt: Date(),
+            taskLists: await api.serverLists(),
+            tasksByListID: ["list1": await api.serverTasks(in: "list1")]
+        )
+        await api.setOffline(true)
+        monitor.send(false)
+        let state = makeState()
+        try await rename("t2", to: "Call Sam today", in: state)
+        await api.pauseFetch(ofList: nil)
+        await api.setOffline(false)
+        monitor.send(true)
+        await waitUntil { [api] in await api!.isPaused }
+        XCTAssertEqual(state.pendingEditCount, 0)
+        return state
+    }
+
+    func testAnEditMadeDuringTheFinalReloadIsSent() async throws {
+        let state = try await launchAndPauseInTheFinalReload()
+
+        try await rename("t3", to: "Book flights to Lyon", in: state)
+        XCTAssertEqual(state.pendingEditCount, 1)
+        await finishSync(state)
+
+        let server = await api.serverTasks(in: "list1").first { $0.id == "t3" }
+        XCTAssertEqual(server?.title, "Book flights to Lyon")
+        XCTAssertEqual(state.pendingEditCount, 0)
+        XCTAssertEqual(state.pendingEditConflicts, [])
+    }
+
+    func testAListCreatedDuringTheFinalReloadStaysOnScreen() async throws {
+        let state = try await launchAndPauseInTheFinalReload()
+        try await rename("t3", to: "Book flights to Lyon", in: state)
+        let created = await state.createTaskList(title: "Groceries")
+        XCTAssertEqual(state.selectedListId, created?.id)
+
+        await api.pause(beforeWrite: 3)
+        await api.resume()
+        await waitUntil { [api] in await api!.isPaused }
+        XCTAssertTrue(state.taskLists.contains { $0.title == "Groceries" }, "not hidden by the older answer")
+        XCTAssertEqual(state.selectedListId, created?.id)
+        await finishSync(state)
+
+        XCTAssertEqual(state.selectedListId, "srv-list-1")
+        XCTAssertEqual(state.taskLists.filter { $0.title == "Groceries" }.map(\.id), ["srv-list-1"])
+        XCTAssertEqual(state.pendingEditCount, 0)
+    }
+
+    // The menu-bar count fetches the lists one by one; an edit queued
+    // meanwhile must not be hidden by a list fetched after it.
+    func testACountSweepDoesNotHideAnEditQueuedHalfway() async throws {
+        api = ServerTasksAPI(
+            taskLists: [Self.list("list1", "Inbox"), Self.list("list2", "Work"), Self.list("list3", "Home")],
+            tasksByListID: ["list1": [Self.task("t1", "Buy milk")], "list2": [], "list3": [Self.task("h1", "Clean")]]
+        )
+        let state = makeState()
+        await state.loadTaskLists()
+        await api.pauseFetch(ofList: "list2")
+        state.menuBarCounterMode = .openTasks
+        await waitUntil { [api] in await api!.isPaused }
+
+        monitor.send(false)
+        await state.moveTask(try XCTUnwrap(liveTask("t1", in: state)), toList: "list3")
+        await api.resume()
+        await waitUntil { await MainActor.run { !state.isMenuBarCountSweepInFlight } }
+
+        XCTAssertTrue(state.cachedTasks(forListID: "list3")?.contains { $0.id == "t1" } == true)
+        state.menuBarCounterMode = .off
+    }
 }

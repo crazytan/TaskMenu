@@ -254,4 +254,24 @@ final class AppStateMovesToAnotherListTests: OfflineEditTestCase {
         XCTAssertFalse(left.contains { $0.id == "t2" })
         assertNoConflicts(state)
     }
+
+    func testMovingATaskToAnotherListOfflineRemovesItsReminderFromTheOldList() async throws {
+        let notifications = TestDueDateNotificationService()
+        let state = makeState(notifications: notifications)
+        await state.loadTaskLists()
+        await state.selectList("list2")
+        await state.selectList("list1")
+        await api.setOffline(true)
+        monitor.send(false)
+
+        await state.moveTask(try XCTUnwrap(liveTask("t1", in: state)), toList: "list2")
+
+        let removed = await notifications.removedTaskIDs
+        let fromLists = await notifications.removedListIDs
+        XCTAssertEqual(removed.map(Set.init), [["t1", "t1a"]])
+        XCTAssertEqual(fromLists, ["list1"])
+        let latest = await notifications.latestSyncCall()
+        XCTAssertEqual(latest?.list.id, "list2")
+        XCTAssertEqual(latest?.tasks.contains { $0.id == "t1" }, true)
+    }
 }

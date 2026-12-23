@@ -116,4 +116,27 @@ final class AppStateSavedTasksHandOffTests: OfflineEditTestCase {
             cacheStore?.snapshot?.taskLists.contains { $0.title == "Errands" } == true
         }
     }
+
+    // Only the moved task is known of a list never fetched (second #30 review).
+    func testATaskMovedToAListNeverFetchedIsStillThereAfterAnOfflineRelaunch() async throws {
+        await saveGooglesTasks()
+        let first = await launchOffline()
+        await first.moveTask(try XCTUnwrap(liveTask("t2", in: first)), toList: "list2")
+        await waitFor("the saved copy without the task in its old list") { [cacheStore] in
+            cacheStore?.snapshot?.tasksByListID["list1"]?.contains { $0.id == "t2" } == false
+        }
+
+        let notifications = TestDueDateNotificationService()
+        let second = makeState(notifications: notifications)
+        await second.selectList("list2")
+
+        XCTAssertEqual(second.tasks.map(\.id), ["t2"])
+        XCTAssertTrue(second.isPending(taskID: "t2"))
+        // Its reminders stay as they are: the rest of the list is unknown.
+        second.dueDateNotificationsEnabled = true
+        await goOnline(second)
+        XCTAssertEqual(Set(second.tasks.map(\.id)), ["t2", "w1"])
+        let syncedPartially = await notifications.syncCalls.contains { $0.list.id == "list2" && $0.tasks.count == 1 }
+        XCTAssertFalse(syncedPartially)
+    }
 }

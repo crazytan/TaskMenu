@@ -314,4 +314,144 @@ final class AppStateReplayTests: OfflineEditTestCase {
         XCTAssertNil(editStore.snapshot)
         XCTAssertEqual(state.pendingEditCount, 0)
     }
+
+    // MARK: - Second #30 review
+
+    func testAUsageLimitSentAsA403KeepsTheEditQueued() async throws {
+        let state = await makeOfflineState()
+        try await completeOffline("t2", in: state)
+        try await completeOffline("t3", in: state)
+        await api.failWrite(startingWith: "update t2", with: APIError.serverError(403, """
+        {"error": {"code": 403, "message": "Rate Limit Exceeded",
+         "errors": [{"domain": "usageLimits", "reason": "rateLimitExceeded", "message": "Rate Limit Exceeded"}]}}
+        """))
+
+        await goOnline(state)
+
+        XCTAssertEqual(state.pendingEditCount, 2)
+        XCTAssertEqual(state.pendingEditConflicts.count, 0)
+        await state.syncPendingEdits()
+        let writes = await api.writes
+        XCTAssertEqual(writes, ["update t2 Call Sam completed", "update t3 Book flights completed"])
+    }
+
+    func testAnother403StillGoesToReview() async throws {
+        let state = await makeOfflineState()
+        try await completeOffline("t2", in: state)
+        await api.failWrite(startingWith: "update t2", with: APIError.serverError(403, """
+        {"error": {"code": 403, "message": "Forbidden", "errors": [{"domain": "global", "reason": "forbidden"}]}}
+        """))
+
+        await goOnline(state)
+
+        XCTAssertEqual(state.pendingEditCount, 0)
+        XCTAssertEqual(state.pendingEditConflicts.count, 1)
+    }
+
+    func testAServerErrorIsShownUntilTheEditIsSent() async throws {
+        let state = await makeOfflineState()
+        try await completeOffline("t2", in: state)
+        await api.failWrite(startingWith: "update t2", with: APIError.serverError(503, "Backend error"))
+
+        await goOnline(state)
+        XCTAssertNotNil(state.errorMessage, "the app says why lists stop refreshing")
+
+        await state.syncPendingEdits()
+        XCTAssertEqual(state.pendingEditCount, 0)
+        XCTAssertNil(state.errorMessage)
+    }
+
+    func testAnEditGoogleKeepsFailingIsSetAsideSoTheRestIsSent() async throws {
+        let clock = TestClock()
+        let state = makeState(currentDate: { clock.now })
+        await state.loadTaskLists()
+        await api.setOffline(true)
+        monitor.send(false)
+        try await completeOffline("t2", in: state)
+        try await completeOffline("t3", in: state)
+        await api.setOffline(false)
+        monitor.send(true)
+
+        // Three tries within a minute change nothing: Google may be down.
+        for _ in 1...3 {
+            await api.failWrite(startingWith: "update t2", with: APIError.serverError(500, "Internal error"))
+            await state.syncPendingEdits()
+        }
+        XCTAssertEqual(state.pendingEditCount, 2)
+
+        clock.advance(by: 2 * 60 * 60)
+        await api.failWrite(startingWith: "update t2", with: APIError.serverError(500, "Internal error"))
+        await state.syncPendingEdits()
+
+        let writes = await api.writes
+        XCTAssertEqual(writes, ["update t3 Book flights completed"])
+        XCTAssertEqual(state.pendingEditCount, 0)
+        XCTAssertEqual(state.pendingEditConflicts.map(\.edit.taskID), ["t2"])
+    }
+
+    func testKeepingMineForACompletedTaskDeletedElsewhereCreatesItCompleted() async throws {
+        let state = await makeOfflineState()
+        try await completeOffline("t2", in: state)
+        await api.deleteElsewhere("t2", in: "list1")
+        await goOnline(state)
+        let conflict = try XCTUnwrap(state.pendingEditConflicts.first)
+
+        await state.resolveConflict(conflict.id, keepingMine: true)
+
+        let server = await api.serverTasks(in: "list1").filter { $0.title == "Call Sam" }
+        XCTAssertEqual(server.map(\.isCompleted), [true])
+        XCTAssertEqual(state.pendingEditCount, 0)
+        XCTAssertEqual(state.pendingEditConflicts, [])
+    }
+
+    func testKeepingMineTwiceAfterALostReplyCreatesTheTaskOnce() async throws {
+        let state = await makeOfflineState()
+        try await renameOffline("t2", to: "Call Sam back", in: state)
+        await api.deleteElsewhere("t2", in: "list1")
+        await goOnline(state)
+        let conflict = try XCTUnwrap(state.pendingEditConflicts.first)
+        await api.loseReply(startingWith: "create list1 Call Sam back")
+
+        await state.resolveConflict(conflict.id, keepingMine: true)
+        await state.resolveConflict(conflict.id, keepingMine: true)
+
+        let server = await api.serverTasks(in: "list1").filter { $0.title == "Call Sam back" }
+        XCTAssertEqual(server.map(\.id), ["srv-1"])
+        XCTAssertEqual(state.pendingEditConflicts, [])
+    }
+
+    func testASubtaskIsNotSentWhenItsParentCouldNotBeCreatedAndCanBeRetried() async throws {
+        let state = await makeOfflineState()
+        let maybeParent = await state.addTask(title: "Trip")
+        let parent = try XCTUnwrap(maybeParent)
+        _ = await state.addSubtask(title: "Pack", parentId: parent.id)
+        await api.failWrite(startingWith: "create list1 Trip", with: APIError.serverError(400, "Invalid value"))
+
+        await goOnline(state)
+
+        var writes = await api.writes
+        XCTAssertEqual(writes, [])
+        XCTAssertEqual(state.pendingEditConflicts.map(\.title), ["Trip", "Pack"])
+
+        // Trying the parent again gives its subtask the real id to go under.
+        for title in ["Trip", "Pack"] {
+            let conflict = try XCTUnwrap(state.pendingEditConflicts.first { $0.title == title })
+            await state.resolveConflict(conflict.id, keepingMine: true)
+        }
+        writes = await api.writes
+        XCTAssertEqual(writes, ["create list1 Trip", "create list1 Pack under srv-1"])
+        XCTAssertEqual(state.pendingEditConflicts, [])
+    }
+}
+
+/// A clock the test moves by hand.
+private final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var date = Date(timeIntervalSince1970: 1_800_000_000)
+
+    var now: Date { lock.withLock { date } }
+
+    func advance(by seconds: TimeInterval) {
+        lock.withLock { date += seconds }
+    }
 }

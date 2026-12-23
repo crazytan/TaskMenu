@@ -215,4 +215,36 @@ final class AppStateOfflineEditTests: OfflineEditTestCase {
             data: (try? JSONEncoder().encode(GoogleAccountProfile(email: email))) ?? Data()
         )
     }
+
+    // MARK: - Second #30 review
+
+    // The two changes cancel out; the time this Mac gave the task must go
+    // with them, or the reorder looks like a conflict.
+    func testReorderingATaskCompletedAndReopenedOfflineIsNotAConflict() async throws {
+        let state = await makeOfflineState()
+        await state.toggleTask(try XCTUnwrap(liveTask("t3", in: state)))
+        await state.toggleTask(try XCTUnwrap(liveTask("t3", in: state)))
+        XCTAssertEqual(state.pendingEditCount, 0)
+        await state.moveTask(try XCTUnwrap(liveTask("t3", in: state)), toParent: nil, after: nil)
+
+        await goOnline(state)
+
+        let writes = await api.writes
+        XCTAssertEqual(writes, ["move t3"])
+        XCTAssertEqual(state.pendingEditConflicts, [])
+        XCTAssertEqual(state.rootTasks.first?.id, "t3")
+    }
+
+    // The widget can sign the app out while it is not running.
+    func testASignedOutLaunchDeletesTheSavedQueueWithTheSavedTasks() {
+        var queue = PendingEditQueue()
+        queue.enqueue(.delete(listID: "list1", task: Self.task("t2", "Call Sam")))
+        editStore.snapshot = PendingEditSnapshot(accountEmail: nil, queue: queue, conflicts: [])
+        try? keychain.deleteAll()
+
+        let state = makeState()
+
+        XCTAssertFalse(state.isSignedIn)
+        XCTAssertNil(editStore.snapshot)
+    }
 }
