@@ -220,4 +220,33 @@ final class PendingEditQueueTests: XCTestCase {
         XCTAssertEqual(move.changeDescription, "Moved to another list")
         XCTAssertEqual(deletion.title, "Buy milk")
     }
+
+    // MARK: - Deleting a new task others were placed after (second #30 review)
+
+    func testDeletingANewTaskKeepsTheReorderOfATaskPlacedAfterIt() {
+        var queue = PendingEditQueue()
+        let created = task("local-1", "Eggs", updated: nil)
+        let known = task("t1", "Buy milk")
+        queue.enqueue(.createTask(listID: "list1", task: created))
+        queue.enqueue(.move(listID: "list1", task: known, parentID: nil, previousID: "local-1", destinationListID: nil))
+        queue.enqueue(.delete(listID: "list1", task: created))
+
+        XCTAssertEqual(queue.edits.map(\.kind), [
+            .move(listID: "list1", task: known, parentID: nil, previousID: nil, destinationListID: nil),
+        ], "a new task comes first, so the one after it takes that place")
+    }
+
+    func testTheReorderKeptTakesThePlaceOfTheDeletedTask() {
+        var queue = PendingEditQueue()
+        let created = task("local-1", "Eggs", updated: nil)
+        let known = task("t1", "Buy milk")
+        queue.enqueue(.createTask(listID: "list1", task: created))
+        queue.enqueue(.move(listID: "list1", task: created, parentID: nil, previousID: "t3", destinationListID: nil))
+        queue.enqueue(.move(listID: "list1", task: known, parentID: nil, previousID: "local-1", destinationListID: nil))
+        queue.enqueue(.delete(listID: "list1", task: created))
+
+        XCTAssertEqual(queue.edits.map(\.kind), [
+            .move(listID: "list1", task: known, parentID: nil, previousID: "t3", destinationListID: nil),
+        ])
+    }
 }

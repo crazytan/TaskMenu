@@ -207,4 +207,51 @@ final class AppStateMovesToAnotherListTests: OfflineEditTestCase {
         let server = await api.serverTasks(in: "list2").first { $0.id == "t1a" }
         XCTAssertEqual(server?.title, "Skim milk")
     }
+
+    // MARK: - Moves of the parent (second #30 review)
+
+    func testEditingASubtaskOnBothSidesOfItsParentsMoveSendsBothEdits() async throws {
+        let state = await makeOfflineStateWithBothLists()
+        try await edit("t1a", in: state) { $0.title = "Oat milk" }
+        await state.moveTask(try XCTUnwrap(liveTask("t1", in: state)), toList: "list2")
+        await state.selectList("list2")
+        try await edit("t1a", in: state) { $0.title = "Soy milk" }
+
+        await goOnline(state)
+
+        let writes = await api.writes
+        XCTAssertEqual(writes, ["update t1a Oat milk", "move t1 to list2", "update t1a Soy milk"])
+        assertNoConflicts(state)
+    }
+
+    func testDeletingAnEditedSubtaskAfterItsParentsMoveDeletesIt() async throws {
+        let state = await makeOfflineStateWithBothLists()
+        try await edit("t1a", in: state) { $0.title = "Oat milk" }
+        await state.moveTask(try XCTUnwrap(liveTask("t1", in: state)), toList: "list2")
+        await state.selectList("list2")
+        await state.deleteTask(try XCTUnwrap(liveTask("t1a", in: state)))
+
+        await goOnline(state)
+
+        let writes = await api.writes
+        XCTAssertEqual(writes, ["move t1 to list2", "delete t1a"])
+        let list2 = await api.serverTasks(in: "list2")
+        XCTAssertEqual(Set(list2.map(\.id)), ["w1", "t1"])
+        assertNoConflicts(state)
+    }
+
+    // Nested offline under a task that then moves: the delete must find it.
+    func testDeletingATaskNestedThenMovedWithItsNewParentDeletesIt() async throws {
+        let state = await makeOfflineStateWithBothLists()
+        await state.moveTask(try XCTUnwrap(liveTask("t2", in: state)), toParent: "t1", after: nil)
+        await state.moveTask(try XCTUnwrap(liveTask("t1", in: state)), toList: "list2")
+        await state.selectList("list2")
+        await state.deleteTask(try XCTUnwrap(liveTask("t2", in: state)))
+
+        await goOnline(state)
+
+        let left = await api.serverTasks(in: "list1") + api.serverTasks(in: "list2")
+        XCTAssertFalse(left.contains { $0.id == "t2" })
+        assertNoConflicts(state)
+    }
 }
