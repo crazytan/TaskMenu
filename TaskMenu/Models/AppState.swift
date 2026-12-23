@@ -263,6 +263,9 @@ final class AppState {
 
     private(set) var pendingSignOut: PendingSignOut?
 
+    /// Google is being asked to revoke TaskMenu's access.
+    private(set) var isDisconnecting = false
+
     /// Queued edits plus unresolved conflicts: what a sign-out would lose.
     var unsyncedChangeCount: Int { pendingEdits.count + pendingEditConflicts.count }
 

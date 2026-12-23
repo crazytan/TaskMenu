@@ -24,6 +24,11 @@ final class TaskPopoverViewController: NSViewController {
     private var syncSeparator: NSView?
     private var syncStrip: NSView?
     private var isReviewingConflicts = false
+    /// Asks what to do with one conflict: true for Keep Mine (or Try Again),
+    /// false for Keep Google's (or Discard), nil for Later. Tests answer
+    /// here, because an `NSAlert` would wait for a click.
+    var askAboutConflict: @MainActor (PendingEditPresentation.ConflictAlert) -> Bool? =
+        TaskPopoverViewController.runConflictAlert
     private var signInButton: NSButton?
     private var signInErrorLabel: NSTextField?
     private let appStateObserver = TaskMenuAppStateObserver()
@@ -451,6 +456,7 @@ final class TaskPopoverViewController: NSViewController {
         guard !appState.isDemoMode else { return nil }
         return PendingEditPresentation.stripStyle(
             progress: appState.pendingEditSyncProgress,
+            isOffline: appState.isOffline,
             queuedCount: appState.pendingEditCount,
             conflictCount: appState.pendingEditConflicts.count
         )
@@ -480,7 +486,7 @@ final class TaskPopoverViewController: NSViewController {
         let symbolName: String
         let tint: NSColor
         switch style {
-        case .offline:
+        case .offline, .waiting:
             symbolName = "icloud.slash"
             tint = .secondaryLabelColor
         case .syncing:
@@ -558,28 +564,32 @@ final class TaskPopoverViewController: NSViewController {
     private func reviewNextConflict() async {
         while let conflict = appState.pendingEditConflicts.first {
             let content = PendingEditPresentation.conflictAlert(for: conflict)
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = content.messageText
-            alert.informativeText = content.informativeText
-            var choices: [Bool?] = []
-            if let keepMine = content.keepMineTitle {
-                alert.addButton(withTitle: keepMine)
-                choices.append(true)
-            }
-            alert.addButton(withTitle: content.keepGooglesTitle)
-            choices.append(false)
-            alert.addButton(withTitle: content.laterTitle)
-            choices.append(nil)
-
-            NSApp.activate(ignoringOtherApps: true)
-            let index = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
-            guard choices.indices.contains(index), let keepingMine = choices[index] else { return }
+            guard let keepingMine = askAboutConflict(content) else { return }
             await appState.resolveConflict(conflict.id, keepingMine: keepingMine)
             // A failed Keep Mine leaves the conflict in place: stop rather
             // than show the same alert again.
             if appState.pendingEditConflicts.first?.id == conflict.id { return }
         }
+    }
+
+    private static func runConflictAlert(_ content: PendingEditPresentation.ConflictAlert) -> Bool? {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = content.messageText
+        alert.informativeText = content.informativeText
+        var choices: [Bool?] = []
+        if let keepMine = content.keepMineTitle {
+            alert.addButton(withTitle: keepMine)
+            choices.append(true)
+        }
+        alert.addButton(withTitle: content.keepGooglesTitle)
+        choices.append(false)
+        alert.addButton(withTitle: content.laterTitle)
+        choices.append(nil)
+
+        NSApp.activate(ignoringOtherApps: true)
+        let index = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        return choices.indices.contains(index) ? choices[index] : nil
     }
 
     /// The popover total is fixed, so each strip around the list takes its

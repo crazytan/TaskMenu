@@ -12,12 +12,14 @@ enum PendingEditPresentation {
     /// What the strip is showing, which picks its symbol and tint.
     enum StripStyle: Equatable {
         case offline
+        case waiting
         case syncing(fractionCompleted: Double)
         case conflicts
     }
 
     static func stripStyle(
         progress: PendingEditSyncProgress?,
+        isOffline: Bool,
         queuedCount: Int,
         conflictCount: Int
     ) -> StripStyle? {

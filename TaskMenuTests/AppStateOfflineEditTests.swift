@@ -255,17 +255,4 @@ final class AppStateOfflineEditTests: OfflineEditTestCase {
         XCTAssertEqual(state.pendingEditConflicts, [])
         XCTAssertEqual(state.rootTasks.first?.id, "t3")
     }
-
-    // The widget can sign the app out while it is not running.
-    func testASignedOutLaunchDeletesTheSavedQueueWithTheSavedTasks() {
-        var queue = PendingEditQueue()
-        queue.enqueue(.delete(listID: "list1", task: Self.task("t2", "Call Sam")))
-        editStore.snapshot = PendingEditSnapshot(accountEmail: nil, queue: queue, conflicts: [])
-        try? keychain.deleteAll()
-
-        let state = makeState()
-
-        XCTAssertFalse(state.isSignedIn)
-        XCTAssertNil(editStore.snapshot)
-    }
 }

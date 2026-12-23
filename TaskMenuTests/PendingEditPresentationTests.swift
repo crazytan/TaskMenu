@@ -21,13 +21,20 @@ final class PendingEditPresentationTests: XCTestCase {
     // MARK: Strip
 
     func testNoStripWithNothingQueuedOrInConflict() {
-        XCTAssertNil(PendingEditPresentation.stripStyle(progress: nil, queuedCount: 0, conflictCount: 0))
+        XCTAssertNil(PendingEditPresentation.stripStyle(progress: nil, isOffline: false, queuedCount: 0, conflictCount: 0))
     }
 
     func testQueuedEditsShowTheOfflineStrip() {
         XCTAssertEqual(
-            PendingEditPresentation.stripStyle(progress: nil, queuedCount: 2, conflictCount: 1),
+            PendingEditPresentation.stripStyle(progress: nil, isOffline: true, queuedCount: 2, conflictCount: 1),
             .offline
+        )
+    }
+
+    func testQueuedEditsShowAPlainWaitingStripWhileOnline() {
+        XCTAssertEqual(
+            PendingEditPresentation.stripStyle(progress: nil, isOffline: false, queuedCount: 1, conflictCount: 0),
+            .waiting
         )
     }
 
@@ -35,6 +42,7 @@ final class PendingEditPresentationTests: XCTestCase {
         XCTAssertEqual(
             PendingEditPresentation.stripStyle(
                 progress: PendingEditSyncProgress(completed: 1, total: 4),
+                isOffline: false,
                 queuedCount: 3,
                 conflictCount: 2
             ),
@@ -44,7 +52,7 @@ final class PendingEditPresentationTests: XCTestCase {
 
     func testConflictsAloneShowTheReviewStrip() {
         XCTAssertEqual(
-            PendingEditPresentation.stripStyle(progress: nil, queuedCount: 0, conflictCount: 1),
+            PendingEditPresentation.stripStyle(progress: nil, isOffline: false, queuedCount: 0, conflictCount: 1),
             .conflicts
         )
     }

@@ -87,6 +87,12 @@ actor ServerTasksAPI: TasksAPIProtocol {
         tasksByListID[listID]?.removeAll { $0.id == taskID }
     }
 
+    /// What another Google account holds, as after signing in to it.
+    func switchAccount(taskLists: [TaskList], tasksByListID: [String: [TaskItem]]) {
+        self.taskLists = taskLists
+        self.tasksByListID = tasksByListID
+    }
+
     func serverTasks(in listID: String) -> [TaskItem] {
         tasksByListID[listID] ?? []
     }
