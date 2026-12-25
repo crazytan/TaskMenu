@@ -563,6 +563,7 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
         TaskList(id: "seeded-long-subtasks", title: "Long Subtasks", selfLink: nil, updated: nil),
         TaskList(id: "seeded-empty", title: "Empty List", selfLink: nil, updated: nil)
     ]
+    private static let refusesDeadlineTaskID = "deadline-refused"
     private var lists = TestingWindowTasksAPI.seededLists
     private var tasksByListID: [String: [TaskItem]]
 
@@ -583,6 +584,7 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
             notes: String? = nil,
             status: TaskItem.TaskStatus = .needsAction,
             dueInDays: Int? = nil,
+            deadlineInDays: Int? = nil,
             parent: String? = nil,
             position: Int,
             updatedHoursAgo: Int? = nil
@@ -598,7 +600,10 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
                 position: String(format: "%020d", position),
                 updated: updatedHoursAgo.map { hours in
                     DateFormatting.formatRFC3339Timestamp(Date().addingTimeInterval(-Double(hours) * 3600))
-                }
+                },
+                deadline: deadlineInDays
+                    .flatMap { Calendar.current.date(byAdding: .day, value: $0, to: Date()) }
+                    .map { TaskDeadline(date: $0) }
             )
         }
 
@@ -650,7 +655,13 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
                 task("due-future", "Standalone due in two weeks", dueInDays: 14, position: 2, updatedHoursAgo: 2),
                 task("due-today", "Standalone due today", notes: "A long note that runs past the edge of the row so the preview has to end with an ellipsis instead of wrapping.", dueInDays: 0, position: 3, updatedHoursAgo: 72),
                 task("due-none", "Standalone without a due date", position: 4, updatedHoursAgo: 9),
-                task("due-completed-root", "Completed root due last week", status: .completed, dueInDays: -7, position: 5, updatedHoursAgo: 400)
+                task("due-completed-root", "Completed root due last week", status: .completed, dueInDays: -7, position: 5, updatedHoursAgo: 400),
+                task("deadline-later", "Today, deadline later", dueInDays: 0, deadlineInDays: 16, position: 6),
+                task("deadline-tomorrow", "Today, deadline tomorrow", dueInDays: 0, deadlineInDays: 1, position: 7),
+                task("deadline-today", "Deadline today", deadlineInDays: 0, position: 8),
+                task("deadline-passed", "Deadline yesterday", dueInDays: -3, deadlineInDays: -1, position: 9),
+                task("deadline-only", "Only a deadline", deadlineInDays: 20, position: 10),
+                task(refusesDeadlineTaskID, "Repeats, so a deadline is refused", dueInDays: 2, position: 11)
             ],
             "seeded-long-subtasks": [
                 task("long-parent", "Parent with 12 subtasks", position: 0)
@@ -728,12 +739,21 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
             selfLink: task.selfLink,
             parent: task.parent,
             position: task.position,
-            updated: DateFormatting.formatRFC3339Timestamp(Date())
+            updated: DateFormatting.formatRFC3339Timestamp(Date()),
+            deadline: task.deadline
         )
         if let index = tasksByListID[listId]?.firstIndex(where: { $0.id == taskId }) {
             tasksByListID[listId]?[index] = updated
         }
         return updated
+    }
+
+    /// Refuses a deadline on the seeded repeating task the way Google does.
+    func updateTask(listId: String, taskId: String, task: TaskItem, changesDeadline: Bool) async throws -> TaskItem {
+        if changesDeadline, task.deadline != nil, taskId == Self.refusesDeadlineTaskID {
+            throw APIError.serverError(400, "Deadlines are not permitted on recurring tasks")
+        }
+        return try await updateTask(listId: listId, taskId: taskId, task: task)
     }
 
     func deleteTask(listId: String, taskId: String) async throws {

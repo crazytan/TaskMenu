@@ -463,6 +463,63 @@ final class GoogleTasksAPIBehaviorTests: XCTestCase {
         XCTAssertEqual(body["due"] as? String, "2026-04-02T00:00:00.000Z")
     }
 
+    func testUpdateTaskSendsDeadlineOnlyWhenItChanged() async throws {
+        MockURLProtocol.requestHandler = { request in
+            Self.capturedRequestBody = requestBodyData(from: request)
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, Data(#"{"id":"t1","title":"Updated","status":"needsAction"}"#.utf8))
+        }
+        func sentDeadline(_ task: TaskItem, changesDeadline: Bool) async throws -> Any? {
+            Self.capturedRequestBody = nil
+            _ = try await api.updateTask(listId: "list1", taskId: "t1", task: task, changesDeadline: changesDeadline)
+            let bodyData = try XCTUnwrap(Self.capturedRequestBody)
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: bodyData) as? [String: Any])
+            return body["deadline"]
+        }
+        var task = TaskItem(id: "t1", title: "Updated", notes: nil, status: .needsAction, due: nil, selfLink: nil, parent: nil, position: nil, updated: nil)
+        task.deadline = TaskDeadline(year: 2027, month: 1, day: 9)
+
+        let untouched = try await sentDeadline(task, changesDeadline: false)
+        XCTAssertNil(untouched)
+
+        let changed = try await sentDeadline(task, changesDeadline: true)
+        XCTAssertEqual(changed as? [String: [String: Int]], ["date": ["year": 2027, "month": 1, "day": 9]])
+
+        task.deadline = nil
+        let cleared = try await sentDeadline(task, changesDeadline: true)
+        XCTAssertTrue(cleared is NSNull, "null clears it")
+    }
+
+    /// Google answers 200 to an empty deadline object but keeps the deadline;
+    /// only null clears it. The handler below merges a PATCH the same way.
+    func testClearingADeadlineRemovesItFromTheStoredTask() async throws {
+        nonisolated(unsafe) var stored: [String: Any] = [
+            "id": "t1", "title": "Renew passport", "status": "needsAction",
+            "deadline": ["date": ["year": 2027, "month": 1, "day": 9]],
+        ]
+        MockURLProtocol.requestHandler = { request in
+            let body = try JSONSerialization.jsonObject(with: requestBodyData(from: request) ?? Data()) as? [String: Any]
+            for (field, value) in body ?? [:] {
+                if value is NSNull {
+                    stored[field] = nil
+                } else if (value as? [String: Any])?.isEmpty != true {
+                    stored[field] = value
+                }
+            }
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, try JSONSerialization.data(withJSONObject: stored))
+        }
+        var task = TaskItem(id: "t1", title: "Renew passport abroad", notes: nil, status: .needsAction, due: nil, selfLink: nil, parent: nil, position: nil, updated: nil)
+
+        let renamed = try await api.updateTask(listId: "list1", taskId: "t1", task: task, changesDeadline: false)
+        XCTAssertEqual(renamed.title, "Renew passport abroad")
+        XCTAssertEqual(renamed.deadline, TaskDeadline(year: 2027, month: 1, day: 9))
+
+        task.deadline = nil
+        let cleared = try await api.updateTask(listId: "list1", taskId: "t1", task: task, changesDeadline: true)
+        XCTAssertNil(cleared.deadline)
+    }
+
     // MARK: - listTaskLists
 
     func testListTaskListsReturnsLists() async throws {

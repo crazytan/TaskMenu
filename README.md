@@ -7,7 +7,7 @@
 <p align="center">
   A free, open-source Google Tasks app for the Mac menu bar.
   <br />
-  TaskMenu lets you quickly add tasks, manage subtasks, set due-date reminders, and view two lists side by side.
+  TaskMenu lets you quickly add tasks, manage subtasks, get reminders for scheduled tasks, and view two lists side by side.
 </p>
 
 <p align="center">
@@ -30,7 +30,7 @@ TaskMenu keeps your Google Tasks a click away while you work. Open a compact pop
 
 <p align="center">
   <img src="screenshots/task-list.png" alt="TaskMenu task list popover with quick add and filtering" width="320" />
-  <img src="screenshots/task-detail.png" alt="TaskMenu edit task view with due date and subtasks" width="320" />
+  <img src="screenshots/task-detail.png" alt="TaskMenu edit task view with scheduled date and subtasks" width="320" />
 </p>
 
 ## Features
@@ -39,14 +39,14 @@ TaskMenu keeps your Google Tasks a click away while you work. Open a compact pop
 - Google sign-in with OAuth 2.0 and PKCE
 - Quick add, inline filtering, list switching, and refresh from the popover
 - Create, edit, complete, and delete Google Tasks
-- Due dates, subtasks, and local due-date reminders
+- Scheduled dates, deadlines, subtasks, and local reminders for scheduled tasks
 - Secure token storage in the macOS Keychain
 - Optional launch at login
 - Native Settings window with update checks, support links, and account controls
 - Two lists side by side, each with its own picker, filter, quick add, sort order, and editor
 - Create, rename and delete task lists, and move tasks with their subtasks between lists
-- Drag-and-drop task reordering and nesting, or Move commands from the right-click menu and keyboard (⌥⌘↑/↓, ⌘]/⌘[), plus sorting by due date or last modified, in either direction
-- Optional menu bar count of open tasks or tasks due today, including overdue tasks
+- Drag-and-drop task reordering and nesting, or Move commands from the right-click menu and keyboard (⌥⌘↑/↓, ⌘]/⌘[), plus sorting by scheduled date or last modified, in either direction
+- Optional menu bar count of open tasks or tasks scheduled today, including overdue tasks
 - Keyboard shortcuts: ⌘N to add a task, ⌘F to filter, and ⌘, to open Settings
 - Demo mode with sample lists, available before signing in
 - Opens with your saved lists and tasks when offline, and refreshes from Google when the connection returns
@@ -71,7 +71,7 @@ After opening TaskMenu, sign in with Google or choose **Explore the Demo** to tr
 
 TaskMenu connects directly to Google for OAuth 2.0 sign-in with PKCE and task sync. Sign-in tokens are stored in the macOS Keychain. There is no TaskMenu account or TaskMenu-operated server storing your tasks, and no third-party analytics SDK.
 
-Due-date reminders are local macOS notifications. Apple's MetricKit diagnostics are saved locally and are not uploaded. Direct-download builds also contact GitHub for release update checks; App Store builds leave out that update path. TaskMenu keeps a copy of your task lists and tasks in its Caches folder so it can open offline; signing out deletes it. Source builds with the desktop widget keep a minimized task snapshot locally in the shared App Group so the widget can display cached content.
+Reminders for scheduled tasks are local macOS notifications. Apple's MetricKit diagnostics are saved locally and are not uploaded. Direct-download builds also contact GitHub for release update checks; App Store builds leave out that update path. TaskMenu keeps a copy of your task lists and tasks in its Caches folder so it can open offline; signing out deletes it. Source builds with the desktop widget keep a minimized task snapshot locally in the shared App Group so the widget can display cached content.
 
 Read the [privacy policy](https://taskmenu.crazytan.dev/privacy).
 
@@ -137,17 +137,17 @@ xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenu \
 
 ### Why does TaskMenu not match every feature in the Google Tasks web app?
 
-TaskMenu uses the public Google Tasks API, which is smaller than the Google Tasks and Google Calendar web interfaces. The API can manage task lists and core task fields such as title, notes, completion status, ordering, subtasks, and due dates, but not every first-party UI feature is exposed as a public read/write field.
+TaskMenu uses the public Google Tasks API, which is smaller than the Google Tasks and Google Calendar web interfaces. The API can manage task lists and core task fields such as title, notes, completion status, ordering, subtasks, scheduled dates, and deadlines, but not every first-party UI feature is exposed as a public read/write field.
 
-For reference, Google documents the public task resource in the [Tasks API reference](https://developers.google.com/workspace/tasks/reference/rest/v1/tasks), while the web app can also create tasks with features like date/time, deadlines, repeating schedules, and notifications in [Google Tasks Help](https://support.google.com/tasks/answer/7675838?co=GENIE.Platform%3DDesktop&hl=en).
+For reference, Google documents the public task resource in the [Tasks API reference](https://developers.google.com/workspace/tasks/reference/rest/v1/tasks), while the web app can also create tasks with features like date/time, repeating schedules, and notifications in [Google Tasks Help](https://support.google.com/tasks/answer/7675838?co=GENIE.Platform%3DDesktop&hl=en).
 
 ### Why can I set a date, but not an exact task time?
 
-The API's `due` field is date-only. Google accepts it as an RFC 3339 timestamp, but discards the time portion when the due date is set, and the API cannot read or write the time a task is due. TaskMenu therefore syncs calendar days, not task times.
+The date TaskMenu shows as Scheduled is the API's `due` field, which is date-only. Google accepts it as an RFC 3339 timestamp, but discards the time portion when that field is set, and the API cannot read or write the time a task is due. TaskMenu therefore syncs calendar days, not task times. Deadlines are calendar days too, and Google doesn't allow them on repeating tasks.
 
 ### Are TaskMenu reminders the same as Google Tasks notifications?
 
-No. Google Tasks and Google Calendar can send their own notifications for tasks, including tasks with a date and time. TaskMenu can only see the date-only value exposed by the API, so its due-date reminders are local macOS notifications scheduled by TaskMenu. They do not create or edit Google Tasks notification settings.
+No. Google Tasks and Google Calendar can send their own notifications for tasks, including tasks with a date and time. TaskMenu can only see the date-only value exposed by the API, so its reminders are local macOS notifications scheduled by TaskMenu. They do not create or edit Google Tasks notification settings.
 
 ### Can TaskMenu create or edit repeating tasks?
 

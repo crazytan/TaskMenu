@@ -43,7 +43,7 @@ final class MenuBarCounterTests: XCTestCase {
 
     func testModeCasesAreOrderedOffOpenDue() {
         XCTAssertEqual(MenuBarCounterMode.allCases, [.off, .openTasks, .dueToday])
-        XCTAssertEqual(MenuBarCounterMode.allCases.map(\.title), ["Off", "Open tasks", "Due today"])
+        XCTAssertEqual(MenuBarCounterMode.allCases.map(\.title), ["Off", "Open tasks", "Scheduled today"])
         for mode in MenuBarCounterMode.allCases {
             XCTAssertEqual(MenuBarCounterMode(rawValue: mode.rawValue), mode)
         }

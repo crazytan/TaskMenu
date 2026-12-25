@@ -17,7 +17,7 @@ enum TaskSortOrder: String, Codable, Sendable, CaseIterable {
     var displayName: String {
         switch self {
         case .myOrder: "My order"
-        case .dueDate: "Due date"
+        case .dueDate: "Scheduled"
         case .lastModified: "Last modified"
         }
     }

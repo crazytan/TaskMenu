@@ -17,7 +17,7 @@ final class DueDateNotificationServiceTests: XCTestCase {
         XCTAssertEqual(addedRequests.count, 1)
         XCTAssertEqual(addedRequests[0].identifier, DueDateNotificationService.identifier(forTaskID: "task1", listID: "list1"))
         XCTAssertEqual(addedRequests[0].title, "File taxes")
-        XCTAssertEqual(addedRequests[0].body, "Due in Work")
+        XCTAssertEqual(addedRequests[0].body, "Scheduled in Work")
         XCTAssertEqual(
             addedRequests[0].trigger,
             .calendar(DateComponents(calendar: calendar, timeZone: calendar.timeZone, year: 2026, month: 3, day: 11, hour: 9, minute: 0, second: 0))
@@ -56,7 +56,7 @@ final class DueDateNotificationServiceTests: XCTestCase {
 
         let addedRequests = await center.addedRequests()
         XCTAssertEqual(addedRequests.count, 1)
-        XCTAssertEqual(addedRequests[0].body, "Due today")
+        XCTAssertEqual(addedRequests[0].body, "Scheduled today")
         XCTAssertEqual(addedRequests[0].trigger, .timeInterval(1))
     }
 
@@ -211,7 +211,7 @@ final class DueDateNotificationServiceTests: XCTestCase {
         )
 
         // Post-9AM sync after the user dismissed the delivered notification
-        // (empty delivered list) must not fire a second "Due today".
+        // (empty delivered list) must not fire a second "Scheduled today".
         let laterNow = DateFormatting.parseRFC3339("2026-03-10T10:00:00.000Z")!
         let secondCenter = TestUserNotificationCenterClient(authorizationStatus: .authorized)
         let secondService = DueDateNotificationService(center: secondCenter, calendar: calendar, now: { laterNow }, defaults: defaults)

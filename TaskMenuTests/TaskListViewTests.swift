@@ -664,7 +664,7 @@ final class TaskListViewTests: XCTestCase {
         header.render(listTitle: "Tasks", taskLists: [], selectedListID: nil, sortOrder: .dueDate, isLoading: false)
 
         let sortMenu = header.sortMenu()
-        XCTAssertEqual(sortMenu.items.map(\.title), ["My order", "Due date", "Last modified", "", "Reverse order"])
+        XCTAssertEqual(sortMenu.items.map(\.title), ["My order", "Scheduled", "Last modified", "", "Reverse order"])
         XCTAssertTrue(sortMenu.items[3].isSeparatorItem)
         XCTAssertEqual(sortMenu.items.map(\.state), [.off, .on, .off, .off, .off])
     }
@@ -709,7 +709,7 @@ final class TaskListViewTests: XCTestCase {
             listTitle: "Tasks", taskLists: [], selectedListID: nil,
             sortOrder: .dueDate, isSortReversed: true, isLoading: false
         )
-        XCTAssertEqual(button.toolTip, "Sorted by Due date, reversed")
+        XCTAssertEqual(button.toolTip, "Sorted by Scheduled, reversed")
         XCTAssertEqual(button.contentTintColor, .controlAccentColor)
 
         header.render(
