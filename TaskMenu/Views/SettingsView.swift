@@ -243,7 +243,7 @@ private final class SettingsViewController: NSViewController {
                 }
             ),
             switchRow(
-                title: "Due date notifications",
+                title: "Scheduled task notifications",
                 isOn: appState.dueDateNotificationsEnabled,
                 onChange: { [appState] isOn in
                     appState.dueDateNotificationsEnabled = isOn

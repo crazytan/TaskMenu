@@ -84,7 +84,7 @@ final class TaskDeadlineTests: XCTestCase {
         XCTAssertEqual(label.flagTone, .normal)
         XCTAssertEqual(
             label.fullDescription,
-            "Due date: \(DateFormatting.displayString(day(0)))\nDeadline: \(DateFormatting.displayString(day(2)))"
+            "Scheduled: \(DateFormatting.displayString(day(0)))\nDeadline: \(DateFormatting.displayString(day(2)))"
         )
     }
 

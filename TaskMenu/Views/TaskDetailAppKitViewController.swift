@@ -110,7 +110,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         self.appState = appState
         self.pane = pane ?? appState.primaryPane
         self.task = task
-        self.dueDateField = TaskDetailDateField(date: task.dueDate, calendarLabel: "Choose a due date")
+        self.dueDateField = TaskDetailDateField(date: task.dueDate, calendarLabel: "Choose a scheduled date")
         self.deadlineField = TaskDetailDateField(date: task.deadlineDate, calendarLabel: "Choose a deadline")
         self.originalDeadline = task.deadlineDate
         self.backTitle = backTitle
@@ -452,7 +452,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         group.setContentCompressionResistancePriority(.required, for: .vertical)
         group.widthAnchor.constraint(equalToConstant: TaskDetailViewMetrics.contentWidth).isActive = true
 
-        group.addArrangedSubview(metaRow(label: "Due date", control: dueDateField.controls))
+        group.addArrangedSubview(metaRow(label: "Scheduled", control: dueDateField.controls))
         group.addArrangedSubview(TaskMenuAppKit.separator())
         group.addArrangedSubview(metaRow(label: "Deadline", control: deadlineField.controls))
         group.addArrangedSubview(TaskMenuAppKit.separator())

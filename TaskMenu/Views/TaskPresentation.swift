@@ -164,7 +164,7 @@ struct TaskRowDateLabel: Equatable {
             tone = deadlineTone
         }
         fullDescription = [
-            due.map { "Due date: \(DateFormatting.displayString($0))" },
+            due.map { "Scheduled: \(DateFormatting.displayString($0))" },
             "Deadline: \(DateFormatting.displayString(deadline))"
         ].compactMap { $0 }.joined(separator: "\n")
     }
