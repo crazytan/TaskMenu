@@ -32,8 +32,8 @@
 TaskMenu keeps your Google Tasks a click away while you work. Open a compact popover from the menu bar, add a task, check off a subtask, or compare two lists side by side. It stays out of the Dock and syncs changes directly with your Google account.
 
 <p align="center">
-  <img src="screenshots/task-list.png" alt="TaskMenu task list popover with quick add and filtering" width="320" />
-  <img src="screenshots/task-detail.png" alt="TaskMenu edit task view with scheduled date and subtasks" width="320" />
+  <img src="screenshots/task-list.png" alt="TaskMenu task list popover with quick add, scheduled dates, a deadline and notes" width="320" />
+  <img src="screenshots/task-detail.png" alt="TaskMenu task editor with formatted notes, a scheduled date, a deadline and subtasks" width="320" />
 </p>
 
 ## Features
@@ -43,6 +43,8 @@ TaskMenu keeps your Google Tasks a click away while you work. Open a compact pop
 - Quick add, inline filtering, list switching, and refresh from the popover
 - Create, edit, complete, and delete Google Tasks
 - Scheduled dates, deadlines, subtasks, and local reminders for scheduled tasks
+- Notes written in Markdown shown formatted, with checklist progress in the task list
+- Clickable web, email and app links in titles and notes
 - Secure token storage in the macOS Keychain
 - Optional launch at login
 - Native Settings window with update checks, support links, and account controls
@@ -52,8 +54,8 @@ TaskMenu keeps your Google Tasks a click away while you work. Open a compact pop
 - Optional menu bar count of open tasks or tasks scheduled today, including overdue tasks
 - Keyboard shortcuts: ⌘N to add a task, ⌘F to filter, and ⌘, to open Settings
 - Demo mode with sample lists, available before signing in
-- Opens with your saved lists and tasks when offline, and refreshes from Google when the connection returns
-- Keeps working offline: edits wait in a queue, each marked as waiting to sync, and reach Google in order when the connection returns, with conflicting changes from other devices held for you to review
+- Works offline: your saved lists and tasks open without a connection, and your edits wait in a queue until it returns
+- Changes that conflict with another device are held for you to review, so nothing is overwritten silently
 - Configurable desktop widget for viewing and completing tasks, with live refresh and offline cached content
 
 ## Installation

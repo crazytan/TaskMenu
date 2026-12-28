@@ -158,7 +158,7 @@ figcaption { font-size: var(--text-sm); color: var(--color-muted); text-align: c
 }
 .overview-heading { max-width: 25ch; margin-bottom: var(--space-2xl); }
 .capabilities { margin: 0; display: grid; gap: var(--space-2xl) var(--space-3xl); }
-.capabilities div { display: grid; gap: var(--space-sm); }
+.capabilities div { display: grid; align-content: start; gap: var(--space-sm); }
 .capabilities dt { font-size: var(--text-lg); font-weight: 600; letter-spacing: -0.02em; }
 .capabilities dd { margin: 0; max-width: 47ch; color: var(--color-muted); }
 kbd {
