@@ -339,8 +339,13 @@ final class AppState {
     /// or the list still shows its saved copy (`savedOnlyListIDs`), so the
     /// replay checks Google's copy before anything is written over it.
     private func shouldQueueEdit(to listID: String) -> Bool {
-        shouldQueueEdits || (isSignedIn && !isDemoMode && savedOnlyListIDs.contains(listID))
+        shouldQueueEdits
+            || (isSignedIn && !isDemoMode && (savedOnlyListIDs.contains(listID) || staleListIDs.contains(listID)))
     }
+
+    /// Lists not fetched since the connection came back: like a saved copy,
+    /// another device may have changed them meanwhile.
+    @ObservationIgnored private var staleListIDs: Set<String> = []
 
     /// As `shouldQueueEdit(to:)`, and also while an earlier request for one
     /// of `taskIDs` has no answer yet: overlapping requests could reach
@@ -987,14 +992,31 @@ final class AppState {
         // Revoking the access is what ended the session: that sign-out
         // finishes on its own.
         guard !isDisconnecting else { return }
+        queueEverythingUnsent()
+        authService.signOut()
+        clearSignedInState(unsyncedEdits: .saved)
+    }
+
+    /// Moves what Google has not confirmed into the saved queue: the moves
+    /// not sent yet, and the requests without an answer.
+    private func queueEverythingUnsent() {
         enqueuePendingMoveBurst()
         queueUnsentMovesOffline()
         // Google may have these, or not: their retry finds out.
         for (order, request) in unansweredRequests.sorted(by: { $0.key < $1.key }) {
             queueForNextSignIn(request.edits, request: order, attempted: true, knownIDs: request.knownIDs)
         }
-        authService.signOut()
-        clearSignedInState(unsyncedEdits: .saved)
+    }
+
+    /// The app is about to quit: saves the edits still on their way to
+    /// Google, and the tasks as shown, which are normally saved a moment
+    /// after a change.
+    func prepareForTermination() {
+        guard isSignedIn, !isDemoMode, !isDisconnecting else { return }
+        queueEverythingUnsent()
+        guard taskCacheSaveTask != nil else { return }
+        taskCacheSaveTask?.cancel()
+        saveTaskCacheNow()
     }
 
     func disconnectGoogleAccount() async {
@@ -1078,6 +1100,7 @@ final class AppState {
         taskStateGeneration += 1
         savedTasksDate = nil
         savedOnlyListIDs = []
+        staleListIDs = []
         taskSavedAtByListID = [:]
         // A pending save would write the signed-out account's tasks back.
         taskCacheSaveTask?.cancel()
@@ -1993,9 +2016,13 @@ final class AppState {
 
     /// Saves an edited task. Pass `changesDeadline` when the edit sets, moves
     /// or clears the deadline; otherwise it is left as Google has it.
+    /// `opened` is the copy an editor started from: only what differs from it
+    /// is the user's change. The task may have been refreshed since, and when
+    /// the same field changed there too, the replay asks which one to keep.
     @discardableResult
     func updateTask(
         _ task: TaskItem,
+        openedAs opened: TaskItem? = nil,
         changesDeadline: Bool = false,
         in pane: TaskListPane? = nil
     ) async -> TaskSaveOutcome {
@@ -2008,7 +2035,19 @@ final class AppState {
         let before = tasks(in: listId).first { $0.id == task.id } ?? task
         if !changesDeadline {
             // `task` may be an editor's older copy.
-            task.deadline = before.deadline
+            task.deadline = (opened ?? before).deadline
+        }
+        if let opened = opened.map(withCurrentTaskIDs) {
+            let edited = task
+            task = before.applyingChanges(from: opened, to: edited)
+            // Differs where both changed the same field. With edits of the
+            // task still queued, the other change was made here.
+            let changedThere = edited.applyingChanges(from: opened, to: before)
+            if !PendingEditQueue.hasSameFields(task, changedThere),
+               !pendingEdits.edits.contains(where: { $0.taskID == task.id }) {
+                await askAboutUpdate(from: opened, to: edited, showing: task, in: listId)
+                return .saved
+            }
         }
         if shouldQueueEdit(to: listId, changing: [task.id]) {
             await updateTaskOffline(task, in: listId)
@@ -2075,6 +2114,24 @@ final class AppState {
         shownDeadlineRefusal = nil
     }
 
+    /// Queues an edit made on a copy older than the one on screen, of a field
+    /// that changed since: against that older copy, so the replay finds the
+    /// other device's change and asks instead of writing over it.
+    private func askAboutUpdate(
+        from opened: TaskItem,
+        to edited: TaskItem,
+        showing task: TaskItem,
+        in listId: String
+    ) async {
+        commitTaskChange(to: listId) { tasks in
+            if let index = tasks.firstIndex(where: { $0.id == task.id }) {
+                tasks[index] = tasks[index].withFields(of: task)
+            }
+        }
+        queueEdit(.update(listID: listId, before: opened, after: edited))
+        await syncDueDateNotificationsIfNeeded()
+    }
+
     /// Shows an edit at once and queues it against the copy Google last sent.
     private func updateTaskOffline(_ task: TaskItem, in listId: String) async {
         let before = tasks(in: listId).first { $0.id == task.id } ?? task
@@ -2121,9 +2178,30 @@ final class AppState {
     /// Google last sent. A delete always goes last: it replaces the queued
     /// changes of the task. `attempted` says a direct request for it failed.
     private func deleteTaskOffline(_ task: TaskItem, in listId: String, attempted: Bool = false) async {
-        let known = tasks(in: listId).first { $0.id == task.id } ?? task
-        queueEdit(.delete(listID: listId, task: known), attempted: attempted)
+        let shown = tasks(in: listId)
+        let known = shown.first { $0.id == task.id } ?? task
+        // Nothing is sent for a task Google never got, so the subtasks Google
+        // has that were put under it need their own delete.
+        let deleted = pendingEdits.isUnsentCreate(of: task.id, sending: pendingEditInFlightID)
+            ? knownTasks(topmostBeneath: task.id, in: shown) + [known]
+            : [known]
+        for task in deleted {
+            let beneath = Set(taskIDsIncludingDescendants(of: task.id, in: shown)).subtracting([task.id])
+            queueEdit(
+                .delete(listID: listId, task: task),
+                attempted: attempted,
+                knownSubtasks: shown.filter { beneath.contains($0.id) }
+            )
+        }
         await removeDeletedTask(task.id, from: listId)
+    }
+
+    /// The tasks Google has that are beneath `taskID`, created offline,
+    /// without those beneath another one of them.
+    private func knownTasks(topmostBeneath taskID: String, in tasks: [TaskItem]) -> [TaskItem] {
+        tasks.filter { $0.parent == taskID }.flatMap { child in
+            PendingEditQueue.isTemporaryID(child.id) ? knownTasks(topmostBeneath: child.id, in: tasks) : [child]
+        }
     }
 
     /// Drops a deleted task and its subtasks from the list and their reminders.
@@ -2865,6 +2943,7 @@ final class AppState {
         taskSavedAtByListID[listId] = currentDate()
         partiallyCachedListIDs.remove(listId)
         // Fresh from Google: no longer only the saved copy.
+        staleListIDs.remove(listId)
         savedOnlyListIDs.remove(listId)
         noteGoogleAnswered()
         publishListToWidget(listId, tasks: fetchedTasks, requestStartedAt: requestStartedAt)
@@ -2993,6 +3072,7 @@ final class AppState {
         failedRequest: Int? = nil,
         attempted: Bool? = nil,
         knownIDs: [String]? = nil,
+        knownSubtasks: [TaskItem]? = nil,
         startsSync: Bool = true
     ) {
         let attempted = attempted ?? (failedRequest != nil)
@@ -3002,7 +3082,7 @@ final class AppState {
             failedRequestOrders[edit.id] = failedRequest
             pendingEdits.insert(edit, at: index)
         } else {
-            enqueueAfterOthers(kind, attempted: attempted)
+            enqueueAfterOthers(kind, attempted: attempted, knownSubtasks: knownSubtasks)
         }
         savePendingEdits()
         // The edit is already on screen; save it with the tasks so an
@@ -3051,8 +3131,17 @@ final class AppState {
     }
 
     /// Adds an edit, already on screen, behind those in the queue.
-    private func enqueueAfterOthers(_ kind: PendingEdit.Kind, attempted: Bool = false) {
-        let unchanged = pendingEdits.enqueue(kind, sending: pendingEditInFlightID, attempted: attempted)
+    private func enqueueAfterOthers(
+        _ kind: PendingEdit.Kind,
+        attempted: Bool = false,
+        knownSubtasks: [TaskItem]? = nil
+    ) {
+        let unchanged = pendingEdits.enqueue(
+            kind,
+            sending: pendingEditInFlightID,
+            attempted: attempted,
+            knownSubtasks: knownSubtasks
+        )
         guard let unchanged, case let .update(listID, _, _) = kind else { return }
         // The changes cancelled out. The time this Mac stamped the task with
         // goes too, or the next edit would look as if it was made on a copy
@@ -3190,7 +3279,14 @@ final class AppState {
     /// stay on screen. False when there are none.
     @discardableResult
     private func rebaseQueuedUpdates(onto task: TaskItem, in listID: String) -> Bool {
-        guard pendingEdits.edits.contains(where: { $0.updatesTask(task.id) }) else { return false }
+        guard pendingEdits.edits.contains(where: { $0.updatesTask(task.id) }) else {
+            if pendingEdits.edits.contains(where: { $0.taskID == task.id }) {
+                // A delete or move queued meanwhile was made on this copy.
+                pendingEdits.rebase(taskID: task.id, updated: task.updated)
+                savePendingEdits()
+            }
+            return false
+        }
         pendingEdits.rebaseUpdates(of: task.id, onto: task)
         pendingEdits.rebase(taskID: task.id, updated: task.updated)
         savePendingEdits()
@@ -3227,8 +3323,10 @@ final class AppState {
 
     private func networkPathChanged(isSatisfied: Bool) {
         isSystemPathSatisfied = isSatisfied
+        let wasSatisfied = isNetworkPathSatisfied
         isNetworkPathSatisfied = isSatisfied && !isPathForcedDown
         guard isNetworkPathSatisfied else { return }
+        if !wasSatisfied { staleListIDs.formUnion(taskCacheByListID.keys) }
         // A new path is worth a try even if the last request failed.
         lastRequestFailedOffline = false
         startPendingEditSync()
@@ -3778,6 +3876,14 @@ final class AppState {
                 return outcome(for: error)
             }
             if let serverTask = serverTasks.first(where: { $0.id == base.id }) {
+                if case .move = edit.kind, serverTask.parent != base.parent,
+                   !Self.hasApplied(edit, serverTask: serverTask, in: serverTasks) {
+                    // Google does not restamp a task that is nested.
+                    return .conflict(.changedElsewhere, serverTask: serverTask)
+                }
+                if case .delete = edit.kind, hasUnseenSubtasks(edit, in: serverTasks) {
+                    return .conflict(.changedElsewhere, serverTask: serverTask)
+                }
                 if let baseUpdated = base.updated, let serverUpdated = serverTask.updated, serverUpdated != baseUpdated {
                     // Google may have applied this very edit before its
                     // reply was lost: then it is done, not a conflict.
@@ -3793,7 +3899,6 @@ final class AppState {
                     }
                 }
             } else {
-                if case .delete = edit.kind { return .sent }
                 if case let .move(listID, _, _, _, destinationListID?) = edit.kind {
                     // Already in the destination: the move reached Google.
                     do {
@@ -3807,6 +3912,14 @@ final class AppState {
                         return outcome(for: error)
                     }
                 }
+                do {
+                    if let found = try await findInAnotherList(base.id, than: edit.listID) {
+                        return await replay(edit, ofTaskMovedTo: found.listID, serverTask: found.task, base: base)
+                    }
+                } catch {
+                    return outcome(for: error)
+                }
+                if case .delete = edit.kind { return .sent }
                 return .conflict(.deletedElsewhere, serverTask: nil)
             }
         }
@@ -3952,6 +4065,63 @@ final class AppState {
                 return .conflict(.deletedElsewhere, serverTask: nil)
             }
             return outcome(for: error)
+        }
+    }
+
+    /// Another device moved the task of `edit` to `listID`: the edit follows
+    /// it there, unless the task was also changed.
+    private func replay(
+        _ edit: PendingEdit,
+        ofTaskMovedTo listID: String,
+        serverTask: TaskItem,
+        base: TaskItem
+    ) async -> ReplayOutcome {
+        if case .move(_, _, _, _, nil) = edit.kind {
+            return .conflict(.failed(message: "Another device moved the task to another list."), serverTask: nil)
+        }
+        pendingEdits.follow(taskID: base.id, from: edit.listID, to: listID)
+        savePendingEdits()
+        // The move itself gave the task a new parent and stamp.
+        let sameFields = switch edit.kind {
+        case .move: PendingEditQueue.hasSameFields(serverTask, base)
+        default: Self.onlyStampChanged(for: edit, base: base, serverTask: serverTask)
+        }
+        var followed = edit
+        followed.move(toList: listID)
+        do {
+            let serverTasks = try await replayServerCopy(of: listID)
+            if Self.hasApplied(followed, serverTask: serverTask, in: serverTasks) {
+                recordWrite(serverTask, by: followed)
+                return .sent
+            }
+            if !sameFields || hasUnseenSubtasks(followed, in: serverTasks) {
+                return .conflict(.changedElsewhere, serverTask: serverTask)
+            }
+        } catch {
+            return outcome(for: error)
+        }
+        return await replay(followed, checkingConflicts: false)
+    }
+
+    /// Google's copy of a task missing from `listID`, if another list has it.
+    private func findInAnotherList(_ taskID: String, than listID: String) async throws -> (listID: String, task: TaskItem)? {
+        for list in taskLists where list.id != listID && !PendingEditQueue.isTemporaryID(list.id) {
+            if let task = try await replayServerCopy(of: list.id).first(where: { $0.id == taskID }) {
+                return (list.id, task)
+            }
+        }
+        return nil
+    }
+
+    /// Whether Google would delete, with the task of `edit`, a subtask the
+    /// user did not see, or saw before another device changed it.
+    private func hasUnseenSubtasks(_ edit: PendingEdit, in serverTasks: [TaskItem]) -> Bool {
+        guard case let .delete(_, task) = edit.kind, let seen = edit.knownSubtasks else { return false }
+        let beneath = Set(taskIDsIncludingDescendants(of: task.id, in: serverTasks)).subtracting([task.id])
+        return serverTasks.contains { subtask in
+            guard beneath.contains(subtask.id), !replayWrittenTaskIDs.contains(subtask.id) else { return false }
+            guard let known = seen.first(where: { $0.id == subtask.id }) else { return true }
+            return known.updated != subtask.updated && !PendingEditQueue.hasSameFields(known, subtask)
         }
     }
 
@@ -4108,7 +4278,13 @@ final class AppState {
                 break
             }
         }
-        let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        let message = if case let APIError.serverError(status, body) = error {
+            status == 404
+                ? "The task, its parent or its list no longer exists."
+                : GoogleErrorText.message(in: body) ?? "Error \(status)."
+        } else {
+            (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
         return .conflict(.failed(message: message), serverTask: nil)
     }
 
@@ -4170,19 +4346,25 @@ final class AppState {
             pendingEditConflicts[index].edit.replaceTaskID(temporaryID, with: created.id)
         }
         pendingEdits.rebase(taskID: created.id, updated: created.updated)
-        commitTaskChange(to: listID) { tasks in
-            // Google's copy may be on screen already: not twice.
-            if tasks.contains(where: { $0.id == temporaryID }) {
-                tasks.removeAll { $0.id == created.id }
-            }
-            tasks = tasks.map { task in
-                if task.id == temporaryID {
-                    return task.with(id: created.id, updated: .some(created.updated))
+        // A queued move may have it on screen in another list already.
+        let holdingListIDs = taskCacheByListID.filter { id, tasks in
+            id != listID && tasks.contains { $0.id == temporaryID || $0.parent == temporaryID }
+        }.keys
+        for listID in [listID] + holdingListIDs {
+            commitTaskChange(to: listID) { tasks in
+                // Google's copy may be on screen already: not twice.
+                if tasks.contains(where: { $0.id == temporaryID }) {
+                    tasks.removeAll { $0.id == created.id }
                 }
-                if task.parent == temporaryID {
-                    return task.with(parent: .some(created.id))
+                tasks = tasks.map { task in
+                    if task.id == temporaryID {
+                        return task.with(id: created.id, updated: .some(created.updated))
+                    }
+                    if task.parent == temporaryID {
+                        return task.with(parent: .some(created.id))
+                    }
+                    return task
                 }
-                return task
             }
         }
     }
@@ -4204,8 +4386,13 @@ final class AppState {
         }
 
         if let create = createEdit(for: conflict) {
+            let generation = sessionGeneration
+            let placed = await placedWhereItCanBeCreated(create)
+            guard generation == sessionGeneration,
+                  let index = pendingEditConflicts.firstIndex(where: { $0.id == id })
+            else { return }
             pendingEditConflicts.remove(at: index)
-            await createAgain(create)
+            await createAgain(placed)
             return
         }
 
@@ -4257,6 +4444,30 @@ final class AppState {
         default:
             return nil
         }
+    }
+
+    /// `edit`, a create, out from under a parent that is gone, and in the
+    /// first list when its own is gone: Google would refuse it for good. One
+    /// whose parent or list is itself waiting to be created stays as it is.
+    private func placedWhereItCanBeCreated(_ edit: PendingEdit) async -> PendingEdit {
+        guard case let .createTask(listID, task) = edit.kind else { return edit }
+        let waiting = pendingEdits.edits + pendingEditConflicts.map(\.edit)
+        var placedListID = listID
+        var parentID = task.parent
+        if !waiting.contains(where: { if case .createList(listID, _) = $0.kind { true } else { false } }) {
+            guard let lists = try? await api.listTaskLists(), let first = lists.first else { return edit }
+            if !lists.contains(where: { $0.id == listID }) {
+                placedListID = first.id
+                parentID = nil
+            }
+        }
+        if let id = parentID, !waiting.contains(where: { $0.createsTask(id) }) {
+            guard let tasks = try? await api.listTasks(listId: placedListID, showCompleted: true, showHidden: true)
+            else { return edit }
+            if !tasks.contains(where: { $0.id == id }) { parentID = nil }
+        }
+        guard placedListID != listID || parentID != task.parent else { return edit }
+        return PendingEdit(kind: .createTask(listID: placedListID, task: task.with(parent: .some(parentID))))
     }
 
     /// Queues `edit`, a create the reload after the replay took off the

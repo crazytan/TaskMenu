@@ -255,4 +255,124 @@ final class AppStateOfflineEditTests: OfflineEditTestCase {
         XCTAssertEqual(state.pendingEditConflicts, [])
         XCTAssertEqual(state.rootTasks.first?.id, "t3")
     }
+
+    // MARK: Quitting
+
+    /// As in the app: saved tasks are written a second after a change.
+    private func makeStateWithProductionDelay() -> AppState {
+        AppState(
+            authService: GoogleAuthService(keychain: keychain, session: MockURLProtocol.mockSession()),
+            api: api,
+            userDefaults: userDefaults,
+            dueDateNotificationService: TestDueDateNotificationService(),
+            updateChecker: DisabledUpdateChecker(),
+            widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher(),
+            taskCacheStore: cacheStore,
+            pendingEditStore: editStore,
+            networkMonitor: monitor
+        )
+    }
+
+    /// Wi-Fi is up but Google does not answer; the app quits meanwhile.
+    func testAnEditWhoseRequestHangsWhenTheAppQuitsIsNotLost() async throws {
+        let state = makeState()
+        await state.loadTaskLists()
+        await api.pause(beforeWrite: 1)
+        var task = try XCTUnwrap(liveTask("t2", in: state))
+        task.title = "Call Sam today"
+        let saving = Task { [task] in await state.updateTask(task) }
+        await waitUntil { await self.api.isPaused }
+
+        // Quit: only what is on disk after this survives.
+        state.prepareForTermination()
+        let savedAtQuit = editStore.snapshot
+
+        // The request dies with the app.
+        await api.setOffline(true)
+        await api.resume()
+        _ = await saving.value
+        await state.waitForPendingEditSync()
+        editStore.snapshot = savedAtQuit
+        await api.setOffline(false)
+        let relaunched = makeState()
+        await relaunched.loadTaskLists()
+        await relaunched.syncPendingEdits()
+
+        let server = await api.serverTasks(in: "list1").first { $0.id == "t2" }
+        XCTAssertEqual(server?.title, "Call Sam today", "the edit was never written to disk")
+    }
+
+    /// Offline, add a task and quit at once.
+    func testATaskAddedOfflineJustBeforeQuittingIsOnScreenAfterRelaunch() async throws {
+        let state = makeStateWithProductionDelay()
+        await state.loadTaskLists()
+        try await Task.sleep(for: .milliseconds(1500))
+        await api.setOffline(true)
+        monitor.send(false)
+        _ = await state.addTask(title: "Water plants")
+        state.prepareForTermination()
+
+        let relaunched = makeStateWithProductionDelay()
+        XCTAssertEqual(relaunched.pendingEditCount, 1)
+        XCTAssertTrue(
+            relaunched.tasks.contains { $0.title == "Water plants" },
+            "queued but not shown; on screen: \(relaunched.tasks.map(\.title))"
+        )
+    }
+
+    /// Offline, Move Up and quit within half a second.
+    func testAMoveCommandJustBeforeQuittingIsNotLost() async throws {
+        let state = await makeOfflineState()
+        await state.moveTask(try XCTUnwrap(liveTask("t3", in: state)), by: .up)
+        XCTAssertEqual(state.rootTasks.map(\.id), ["t1", "t3", "t2"])
+
+        state.prepareForTermination()
+        let savedAtQuit = editStore.snapshot
+        await state.flushPendingMoves()
+        editStore.snapshot = savedAtQuit
+        let relaunched = makeState()
+        await goOnline(relaunched)
+        await relaunched.loadTaskLists()
+
+        let order = await api.serverTasks(in: "list1").filter { $0.parent == nil }
+            .sorted { ($0.position ?? "") < ($1.position ?? "") }.map(\.id)
+        XCTAssertEqual(order, ["t1", "t3", "t2"], "the move was never written to disk")
+    }
+
+    // MARK: A second change while the first has no answer
+
+    private func stalledRename() async throws -> (AppState, Task<Void, Never>) {
+        let state = makeState()
+        await state.loadTaskLists()
+        await api.pause(beforeWrite: 1)
+        var task = try XCTUnwrap(liveTask("t2", in: state))
+        task.title = "Call Sam today"
+        let saving = Task { [task] in _ = await state.updateTask(task) }
+        await waitUntil { await self.api.isPaused }
+        return (state, saving)
+    }
+
+    func testDeletingATaskWhileItsSaveIsInFlightIsNotAConflict() async throws {
+        let (state, saving) = try await stalledRename()
+        await state.deleteTask(try XCTUnwrap(liveTask("t2", in: state)))
+        await api.resume()
+        await saving.value
+        await state.syncPendingEdits()
+
+        XCTAssertEqual(state.pendingEditConflicts.map(\.reason), [])
+        let left = await api.serverTasks(in: "list1").map(\.id)
+        XCTAssertFalse(left.contains("t2"), "the deleted task is still on Google")
+    }
+
+    func testMovingATaskToAnotherListWhileItsSaveIsInFlightIsNotAConflict() async throws {
+        let (state, saving) = try await stalledRename()
+        await state.moveTask(try XCTUnwrap(liveTask("t2", in: state)), toList: "list2")
+        await api.resume()
+        await saving.value
+        await state.syncPendingEdits()
+
+        XCTAssertEqual(state.pendingEditConflicts.map(\.reason), [])
+        let moved = await api.serverTasks(in: "list2").first { $0.id == "t2" }
+        XCTAssertEqual(moved?.title, "Call Sam today", "the move did not reach Google")
+    }
 }

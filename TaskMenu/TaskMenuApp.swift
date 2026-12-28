@@ -414,6 +414,11 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        guard !TaskMenuApp.isUnitTesting else { return }
+        appState.prepareForTermination()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Install before any UI. The main menu is what routes Cut/Copy/Paste/
         // Select All/Undo to the first responder, and every UI mode needs it:

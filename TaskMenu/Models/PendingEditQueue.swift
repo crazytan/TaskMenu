@@ -52,6 +52,11 @@ struct PendingEdit: Codable, Sendable, Equatable, Identifiable {
     var failedTries: Int?
     var failingSince: Date?
 
+    /// For a delete, the subtasks the user saw go with the task. Google
+    /// deletes whatever is beneath it by then, so one that is new or changed
+    /// there is asked about. Nil when that was not known.
+    var knownSubtasks: [TaskItem]?
+
     init(id: UUID = UUID(), kind: Kind, sendAttempted: Bool = false, knownIDs: [String]? = nil) {
         self.id = id
         self.kind = kind
@@ -100,7 +105,8 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
     /// already sent once (`sendAttempted`) is kept the same way: Google may
     /// have it, and its retry finds out.
     ///
-    /// `attempted` marks the new edit itself as sent once.
+    /// `attempted` marks the new edit itself as sent once, and
+    /// `knownSubtasks` goes with a delete (`PendingEdit.knownSubtasks`).
     ///
     /// When the change takes the task back to the fields Google has, nothing
     /// is left to send: returns Google's copy, whose `updated` stamp the task
@@ -110,7 +116,8 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
         _ kind: PendingEdit.Kind,
         id: UUID = UUID(),
         sending sentID: UUID? = nil,
-        attempted: Bool = false
+        attempted: Bool = false,
+        knownSubtasks: [TaskItem]? = nil
     ) -> TaskItem? {
         func isPinned(_ edit: PendingEdit) -> Bool {
             edit.id == sentID || edit.sendAttempted == true
@@ -172,7 +179,9 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                     || (!keepsMoves && edit.movesTask(task.id)))
             }
             dropTasks(unsentIDs)
-            edits.append(PendingEdit(id: id, kind: .delete(listID: deleteListID, task: base), sendAttempted: attempted))
+            var delete = PendingEdit(id: id, kind: .delete(listID: deleteListID, task: base), sendAttempted: attempted)
+            delete.knownSubtasks = knownSubtasks
+            edits.append(delete)
         case let .complete(_, task):
             // Tapped twice before it synced: one completion is enough, unless
             // the task was reopened in between.
@@ -201,6 +210,21 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
         var base = task
         base.isCompleted = false
         return base
+    }
+
+    /// Whether Google certainly does not have `taskID`: its create is still
+    /// queued and was never sent.
+    func isUnsentCreate(of taskID: String, sending sentID: UUID?) -> Bool {
+        edits.contains { $0.createsTask(taskID) && $0.id != sentID && $0.sendAttempted != true }
+    }
+
+    /// Another device moved `taskID` from `listID` to `newListID`: its edits
+    /// go there, up to one that moves it to another list itself.
+    mutating func follow(taskID: String, from listID: String, to newListID: String) {
+        for index in edits.indices where edits[index].taskID == taskID && edits[index].listID == listID {
+            edits[index].move(toList: newListID)
+            if edits[index].movesToAnotherList { return }
+        }
     }
 
     /// Whether an edit is sent to `listID`, or moves a task into it.
@@ -485,6 +509,7 @@ extension PendingEdit {
         func swapTask(_ task: TaskItem) -> TaskItem {
             task.with(id: swap(task.id), parent: .some(swap(task.parent)))
         }
+        knownSubtasks = knownSubtasks?.map(swapTask)
         switch kind {
         case .createList:
             break
@@ -528,6 +553,25 @@ extension PendingEdit {
                 parentID: parentID,
                 previousID: previousID,
                 destinationListID: destinationListID.map(swap)
+            )
+        }
+    }
+
+    /// Sends the edit to another list than the one it was made in.
+    mutating func move(toList newListID: String) {
+        switch kind {
+        case .createList: break
+        case let .createTask(_, task): kind = .createTask(listID: newListID, task: task)
+        case let .update(_, before, after): kind = .update(listID: newListID, before: before, after: after)
+        case let .delete(_, task): kind = .delete(listID: newListID, task: task)
+        case let .complete(_, task): kind = .complete(listID: newListID, task: task)
+        case let .move(_, task, parentID, previousID, destinationListID):
+            kind = .move(
+                listID: newListID,
+                task: task,
+                parentID: parentID,
+                previousID: previousID,
+                destinationListID: destinationListID
             )
         }
     }

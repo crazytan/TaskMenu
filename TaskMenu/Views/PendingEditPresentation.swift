@@ -75,9 +75,13 @@ enum PendingEditPresentation {
                 laterTitle: "Later"
             )
         case let .failed(message):
+            var informative = change + "\nGoogle Tasks said: \(message)"
+            if case .createTask = conflict.edit.kind {
+                informative += "\nIf its parent task or list is gone, Try Again adds it without the parent, or to your first list."
+            }
             return ConflictAlert(
                 messageText: "“\(conflict.title)” could not be saved",
-                informativeText: change + "\nGoogle Tasks said: \(message)",
+                informativeText: informative,
                 keepMineTitle: "Try Again",
                 keepGooglesTitle: "Discard",
                 laterTitle: "Later"
@@ -98,6 +102,8 @@ enum PendingEditPresentation {
         if base.isCompleted != serverTask.isCompleted {
             changes.append(serverTask.isCompleted ? "marked completed" : "marked not completed")
         }
+        // Then only the subtasks can be why a delete was held back.
+        if case .delete = edit.kind, changes.isEmpty, base.title == serverTask.title { changes.append("its subtasks") }
         return changes
     }
 

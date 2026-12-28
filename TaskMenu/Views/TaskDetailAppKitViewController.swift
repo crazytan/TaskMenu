@@ -73,6 +73,10 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     let deadlineField: TaskDetailDateField
     /// The deadline the editor opened with; see `changesDeadline`.
     private let originalDeadline: Date?
+    /// The task as the fields were filled from it. `task` follows later
+    /// refreshes and the fields don't, so what the user changed is judged
+    /// against this.
+    private let openedTask: TaskItem
     /// Internal so tests can inspect the list picker's items and state.
     let listPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let subtaskScrollView = NSScrollView()
@@ -113,6 +117,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         self.dueDateField = TaskDetailDateField(date: task.dueDate, calendarLabel: "Choose a scheduled date")
         self.deadlineField = TaskDetailDateField(date: task.deadlineDate, calendarLabel: "Choose a deadline")
         self.originalDeadline = task.deadlineDate
+        self.openedTask = task
         self.backTitle = backTitle
         self.formatsMarkdown = appState.markdownNotesEnabled
         self.notesSource = task.notes ?? ""
@@ -532,17 +537,16 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     func moveTask(toList destinationListID: String) {
         closeCalendar()
         let edited = editedTaskFromFields()
-        // Judge "unsaved" against what AppState holds, not the initial copy,
-        // since background refreshes update `task` while the editor is open.
-        let current = pane.tasks.first { $0.id == task.id } ?? task
-        let hasUnsavedEdits = edited.title != current.title
-            || edited.notes != current.notes
-            || edited.due != current.due
-            || changesDeadline
+        let hasUnsavedEdits = !PendingEditQueue.hasSameFields(edited, openedTask)
         isClosing = true
-        Task { [appState, pane, onDismiss, changesDeadline] in
+        Task { [appState, pane, onDismiss, changesDeadline, openedTask] in
             if hasUnsavedEdits {
-                let outcome = await appState.updateTask(edited, changesDeadline: changesDeadline, in: pane)
+                let outcome = await appState.updateTask(
+                    edited,
+                    openedAs: openedTask,
+                    changesDeadline: changesDeadline,
+                    in: pane
+                )
                 if outcome == .deadlineRefused {
                     self.keepEditingAfterRefusedDeadline()
                     return
@@ -951,14 +955,22 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
     }
 
-    /// Reads the title, notes, and date fields into `task` and returns
-    /// the task as "Done" would save it. Shared by save and move so the two
+    /// The task as "Done" would save it: as it was opened, with the title,
+    /// notes, and dates in the fields. Shared by save and move so the two
     /// cannot drift.
     private func editedTaskFromFields() -> TaskItem {
-        task.title = TaskDetailEditing.effectiveTitle(fieldText: titleField.stringValue, existingTitle: task.title)
+        var edited = openedTask
+        edited.title = TaskDetailEditing.effectiveTitle(
+            fieldText: titleField.stringValue,
+            existingTitle: openedTask.title
+        )
         let notes = currentNotesText.trimmingCharacters(in: .whitespacesAndNewlines)
-        task.notes = notes.isEmpty ? nil : notes
-        var edited = TaskDetailDueDateState(date: dueDateField.date).applying(to: task)
+        if notes != (openedTask.notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines) {
+            edited.notes = notes.isEmpty ? nil : notes
+        }
+        if dueDateField.date != openedTask.dueDate {
+            edited = TaskDetailDueDateState(date: dueDateField.date).applying(to: edited)
+        }
         if changesDeadline {
             edited.deadlineDate = deadlineField.date
         }
@@ -994,8 +1006,13 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         guard !isClosing else { return }
         let updatedTask = editedTaskFromFields()
         isClosing = true
-        Task { [appState, pane, onDismiss, changesDeadline] in
-            let outcome = await appState.updateTask(updatedTask, changesDeadline: changesDeadline, in: pane)
+        Task { [appState, pane, onDismiss, changesDeadline, openedTask] in
+            let outcome = await appState.updateTask(
+                updatedTask,
+                openedAs: openedTask,
+                changesDeadline: changesDeadline,
+                in: pane
+            )
             if outcome == .deadlineRefused {
                 self.keepEditingAfterRefusedDeadline()
                 return

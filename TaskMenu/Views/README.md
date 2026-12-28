@@ -51,6 +51,7 @@ Views render the AppKit menu-bar popover and settings UI. Keep business behavior
 ## Task Detail Interaction Rules
 
 - The Scheduled row pairs a text/stepper `NSDatePicker` with a calendar button. The calendar renders as an overlay inside the detail view, never an `NSPopover`: a nested popover gets its own window, which the status item's `.transient` popover and `StatusBarController`'s outside-click monitors both read as a click elsewhere and close the task detail mid-edit. Note the testing window hosts the detail view in a plain window, so it will not reproduce that failure.
+- The fields are not refilled when the task is refreshed, so the editor saves with `updateTask(_:openedAs:…)`: only what differs from the copy the fields were filled from is the user's change. When the same field changed on another device too, the edit goes through the queue, which asks.
 - Picking a date writes into the existing picker instance rather than rebuilding the Scheduled row, preserving the guarantee that background refreshes never discard in-progress edits or steal focus.
 - The Scheduled and Deadline rows are both `TaskDetailDateField`s sharing one calendar overlay (`openCalendar(for:)`). A refused deadline leaves the editor open with its edits; `AppState.clearDeadlineRefusal(in:)` takes its message down after the next successful save in that pane, and when an editor opens or closes there. `TaskRowDateLabel` decides the one date a task row shows and its flag.
 - Escape closes an open calendar first and only dismisses the editor on a second press.
