@@ -289,7 +289,7 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
         let request = DueDateNotificationRequestData(
             identifier: Self.identifier(forTaskID: task.id, listID: list.id),
             title: task.title,
-            body: firesToday ? "Due today" : "Due in \(list.title)",
+            body: firesToday ? "Scheduled today" : "Scheduled in \(list.title)",
             trigger: trigger
         )
 

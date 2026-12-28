@@ -13,7 +13,7 @@ enum MenuBarCounterMode: String, Codable, Sendable, CaseIterable, Identifiable {
         switch self {
         case .off: "Off"
         case .openTasks: "Open tasks"
-        case .dueToday: "Due today"
+        case .dueToday: "Scheduled today"
         }
     }
 

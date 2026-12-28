@@ -381,11 +381,11 @@ final class TaskDetailViewTests: XCTestCase {
             return XCTFail("Expected a due-date picker for a task with a due date")
         }
 
-        controller.openDueDateCalendar()
-        guard let calendar = controller.dueDateCalendarPicker else {
+        controller.openCalendar(for: controller.dueDateField)
+        guard let calendar = controller.calendarPicker else {
             return XCTFail("Expected the calendar overlay to be open")
         }
-        XCTAssertTrue(controller.isDueDateCalendarOpen)
+        XCTAssertTrue(controller.isCalendarOpen)
         XCTAssertEqual(calendar.dateValue, picker.dateValue)
 
         let picked = Date(timeIntervalSince1970: 1_900_000_000)
@@ -395,7 +395,7 @@ final class TaskDetailViewTests: XCTestCase {
         // The text picker is updated in place, not rebuilt.
         XCTAssertTrue(controller.dueDatePicker === picker)
         XCTAssertEqual(picker.dateValue, picked)
-        XCTAssertFalse(controller.isDueDateCalendarOpen)
+        XCTAssertFalse(controller.isCalendarOpen)
     }
 
     @MainActor
@@ -412,11 +412,11 @@ final class TaskDetailViewTests: XCTestCase {
         )
         _ = controller.view
 
-        controller.openDueDateCalendar()
-        XCTAssertTrue(controller.isDueDateCalendarOpen)
+        controller.openCalendar(for: controller.dueDateField)
+        XCTAssertTrue(controller.isCalendarOpen)
 
         controller.cancelOperation(nil)
-        XCTAssertFalse(controller.isDueDateCalendarOpen)
+        XCTAssertFalse(controller.isCalendarOpen)
         XCTAssertFalse(dismissed, "First Escape should only close the calendar")
 
         controller.cancelOperation(nil)
@@ -429,15 +429,15 @@ final class TaskDetailViewTests: XCTestCase {
         parent.dueDate = Date(timeIntervalSince1970: 1_800_000_000)
         let (_, controller) = makeDetailController(task: parent, tasks: [parent])
 
-        controller.openDueDateCalendar()
-        XCTAssertTrue(controller.isDueDateCalendarOpen)
+        controller.openCalendar(for: controller.dueDateField)
+        XCTAssertTrue(controller.isCalendarOpen)
 
         guard let clearButton = controller.dueDateClearButton else {
             return XCTFail("Expected a Clear button while a due date is set")
         }
         clearButton.sendAction(clearButton.action, to: clearButton.target)
 
-        XCTAssertFalse(controller.isDueDateCalendarOpen)
+        XCTAssertFalse(controller.isCalendarOpen)
         XCTAssertNil(controller.dueDatePicker)
     }
 
@@ -446,10 +446,10 @@ final class TaskDetailViewTests: XCTestCase {
         let parent = makeTask(id: "p1")
         let (_, controller) = makeDetailController(task: parent, tasks: [parent])
 
-        controller.openDueDateCalendar()
+        controller.openCalendar(for: controller.dueDateField)
 
-        XCTAssertFalse(controller.isDueDateCalendarOpen)
-        XCTAssertNil(controller.dueDateCalendarPicker)
+        XCTAssertFalse(controller.isCalendarOpen)
+        XCTAssertNil(controller.calendarPicker)
     }
 
     @MainActor

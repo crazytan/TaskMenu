@@ -12,6 +12,10 @@ protocol TasksAPIProtocol: Sendable {
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem]
     func createTask(listId: String, title: String, notes: String?, due: String?, parentId: String?) async throws -> TaskItem
     func updateTask(listId: String, taskId: String, task: TaskItem) async throws -> TaskItem
+    /// `updateTask` that also sends the deadline when `changesDeadline` is
+    /// true. Other updates leave it out, so they can't erase a deadline set
+    /// elsewhere, and never fail over one Google doesn't allow.
+    func updateTask(listId: String, taskId: String, task: TaskItem, changesDeadline: Bool) async throws -> TaskItem
     func deleteTask(listId: String, taskId: String) async throws
     /// Moves a task under `parentId` (top level when nil), directly after
     /// sibling `previousTaskId` (first among siblings when nil). When
@@ -50,6 +54,12 @@ extension TasksAPIProtocol {
 
     func createTask(listId: String, title: String, notes: String? = nil, due: String? = nil, parentId: String? = nil) async throws -> TaskItem {
         try await createTask(listId: listId, title: title, notes: notes, due: due, parentId: parentId)
+    }
+
+    /// Default: fakes and demo doubles store the whole task they are given,
+    /// deadline included.
+    func updateTask(listId: String, taskId: String, task: TaskItem, changesDeadline: Bool) async throws -> TaskItem {
+        try await updateTask(listId: listId, taskId: taskId, task: task)
     }
 
     /// Default: fetches the task from `listId`, marks it completed, and

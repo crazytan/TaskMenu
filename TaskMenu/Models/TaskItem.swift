@@ -10,6 +10,9 @@ struct TaskItem: Codable, Identifiable, Sendable {
     var parent: String?
     var position: String?
     let updated: String?
+    /// The day the task has to be done by, set separately from `due` (the day
+    /// it is planned for). Google refuses one on repeating tasks.
+    var deadline: TaskDeadline?
 
     enum TaskStatus: String, Codable, Sendable {
         case needsAction
@@ -33,6 +36,20 @@ struct TaskItem: Codable, Identifiable, Sendable {
     func dueDate(in calendar: Calendar) -> Date? {
         guard let due else { return nil }
         return DateFormatting.parseGoogleTaskDueDate(due, calendar: calendar)
+    }
+
+    /// The deadline as the start of that day in the user's calendar.
+    var deadlineDate: Date? {
+        get {
+            deadlineDate(in: .current)
+        }
+        set {
+            deadline = newValue.map { TaskDeadline(date: $0) }
+        }
+    }
+
+    func deadlineDate(in calendar: Calendar) -> Date? {
+        deadline?.localDate(in: calendar)
     }
 
     mutating func enableDueDate(defaultDate: Date = Date()) {
@@ -59,13 +76,44 @@ extension TaskItem {
             selfLink: selfLink,
             parent: parent,
             position: position,
-            updated: updated
+            updated: updated,
+            deadline: deadline
         )
     }
 
     /// A copy stamped as modified at `date`, in the RFC 3339 shape Google uses.
     func stampedAsModified(at date: Date = Date()) -> TaskItem {
         withUpdated(DateFormatting.formatRFC3339Timestamp(date))
+    }
+}
+
+/// Google's deadline object: a calendar day without a time zone. Every field
+/// is optional so an incomplete one never makes the whole list fail to load.
+struct TaskDeadline: Codable, Sendable, Equatable {
+    struct Day: Codable, Sendable, Equatable {
+        var year: Int?
+        var month: Int?
+        var day: Int?
+    }
+
+    var date: Day?
+
+    init(year: Int, month: Int, day: Int) {
+        date = Day(year: year, month: month, day: day)
+    }
+
+    /// The day `date` falls on in the user's time zone.
+    init(date: Date, calendar: Calendar = .current) {
+        let components = DateFormatting.gregorianDay(of: date, calendar: calendar)
+        self.date = Day(year: components.year, month: components.month, day: components.day)
+    }
+
+    /// Nil for an incomplete day: Google sends 0, or leaves the field out.
+    func localDate(in calendar: Calendar = .current) -> Date? {
+        guard let year = date?.year, let month = date?.month, let day = date?.day,
+              year > 0, month > 0, day > 0
+        else { return nil }
+        return DateFormatting.startOfGregorianDay(year: year, month: month, day: day, calendar: calendar)
     }
 }
 

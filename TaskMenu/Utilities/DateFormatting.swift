@@ -58,19 +58,29 @@ enum DateFormatting: Sendable {
         guard
             let year = components.year,
             let month = components.month,
-            let day = components.day,
-            let localDate = gregorianCalendar(in: calendar.timeZone)
-                .date(from: DateComponents(year: year, month: month, day: day))
+            let day = components.day
         else {
             return nil
         }
 
-        return calendar.startOfDay(for: localDate)
+        return startOfGregorianDay(year: year, month: month, day: day, calendar: calendar)
+    }
+
+    /// The start of a Gregorian day in the user's time zone.
+    static func startOfGregorianDay(year: Int, month: Int, day: Int, calendar: Calendar = .current) -> Date? {
+        gregorianCalendar(in: calendar.timeZone)
+            .date(from: DateComponents(year: year, month: month, day: day))
+            .map { calendar.startOfDay(for: $0) }
+    }
+
+    /// The Gregorian year, month and day `date` falls on in the user's time zone.
+    static func gregorianDay(of date: Date, calendar: Calendar = .current) -> DateComponents {
+        gregorianCalendar(in: calendar.timeZone)
+            .dateComponents([.year, .month, .day], from: date)
     }
 
     static func formatGoogleTaskDueDate(_ date: Date, calendar: Calendar = .current) -> String {
-        let components = gregorianCalendar(in: calendar.timeZone)
-            .dateComponents([.year, .month, .day], from: date)
+        let components = gregorianDay(of: date, calendar: calendar)
         guard
             let year = components.year,
             let month = components.month,

@@ -161,6 +161,15 @@ func tasksMovingTaskTree(
     return (sourceTasks.filter { !movedIDs.contains($0.id) }, destination, movedTask)
 }
 
+/// How saving an edited task ended.
+enum TaskSaveOutcome: Sendable, Equatable {
+    case saved
+    case failed
+    /// Google rejected the save that set a deadline, as it does on repeating
+    /// tasks. The editor stays open so the other edits aren't lost.
+    case deadlineRefused
+}
+
 @MainActor
 @Observable
 final class AppState {
@@ -1515,18 +1524,38 @@ final class AppState {
         await syncDueDateNotificationsIfNeeded()
     }
 
-    func updateTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
+    /// Saves an edited task. Pass `changesDeadline` when the edit sets, moves
+    /// or clears the deadline; otherwise it is left as Google has it.
+    @discardableResult
+    func updateTask(
+        _ task: TaskItem,
+        changesDeadline: Bool = false,
+        in pane: TaskListPane? = nil
+    ) async -> TaskSaveOutcome {
         let pane = pane ?? primaryPane
-        guard canEditTasks(in: pane) else { return }
-        guard let listId = pane.selectedListId else { return }
+        guard canEditTasks(in: pane) else { return .failed }
+        guard let listId = pane.selectedListId else { return .failed }
         do {
-            let result = try await api.updateTask(listId: listId, taskId: task.id, task: task)
-            guard isSignedIn else { return }
+            let result = try await api.updateTask(
+                listId: listId,
+                taskId: task.id,
+                task: task,
+                changesDeadline: changesDeadline
+            )
+            guard isSignedIn else { return .failed }
             commitSavedTask(result, to: listId)
             await syncDueDateNotificationsIfNeeded()
+            return .saved
         } catch {
-            guard isSignedIn else { return }
+            guard isSignedIn else { return .failed }
+            // The API doesn't say which tasks repeat, so a deadline on one is
+            // only found out here. Short, so the popover's strip shows it whole.
+            if changesDeadline, task.deadline != nil, case APIError.serverError(400, _) = error {
+                errorMessage = "Repeating tasks can't have a deadline."
+                return .deadlineRefused
+            }
             handleError(error)
+            return .failed
         }
     }
 

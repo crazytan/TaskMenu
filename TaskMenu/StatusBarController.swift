@@ -54,7 +54,7 @@ final class StatusBarController: NSObject {
         }
     }
 
-    /// A "Due today" count rolls over at midnight without waiting for the
+    /// A "Scheduled today" count rolls over at midnight without waiting for the
     /// next periodic tick.
     private func observeDayChanges() {
         dayChangeObserver = NotificationCenter.default.addObserver(

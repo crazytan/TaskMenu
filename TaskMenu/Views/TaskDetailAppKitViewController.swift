@@ -7,6 +7,8 @@ private enum TaskDetailViewMetrics {
     /// View mode grows it to (#42).
     static let notesMinHeight: CGFloat = 62
     static let notesMaxHeight: CGFloat = 200
+    /// Just taller than its controls, so three rows fit beside a tall title.
+    static let metaRowHeight: CGFloat = 28
     static let subtaskRowHeight: CGFloat = 32
     static let maxVisibleSubtaskRows: CGFloat = 5
     /// Rows the subtask list keeps when the editor runs short of height (a
@@ -31,7 +33,6 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// through it, so the second pane's editor never touches the first's list.
     private let pane: TaskListPane
     private var task: TaskItem
-    private var dueDateState: TaskDetailDueDateState
     private let onDismiss: () -> Void
     /// Back button label; defaults to the list title. A subtask editor pushed
     /// from its parent's editor names the parent instead.
@@ -67,7 +68,11 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         font: .systemFont(ofSize: 13),
         color: .tertiaryLabelColor
     )
-    private let dueDateControls = NSStackView()
+    /// The due date and deadline rows. Internal so tests can drive them.
+    let dueDateField: TaskDetailDateField
+    let deadlineField: TaskDetailDateField
+    /// The deadline the editor opened with; see `changesDeadline`.
+    private let originalDeadline: Date?
     /// Internal so tests can inspect the list picker's items and state.
     let listPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let subtaskScrollView = NSScrollView()
@@ -81,18 +86,19 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private(set) var addSubtaskField: TaskMenuTextField?
     private(set) var addSubtaskRowView: NSView?
     private var addSubtaskFieldNeedsInitialFocus = false
-    private(set) weak var dueDatePicker: NSDatePicker?
-    private(set) weak var dueDateCalendarPicker: NSDatePicker?
-    private(set) weak var dueDateClearButton: NSButton?
-    private weak var dueDateCalendarButton: NSButton?
-    private var dueDateCalendarOverlay: NSView?
+    var dueDatePicker: NSDatePicker? { dueDateField.picker }
+    var dueDateClearButton: NSButton? { dueDateField.clearButton }
+    /// The open calendar, of either date row.
+    private(set) weak var calendarPicker: NSDatePicker?
+    private var calendarOverlay: NSView?
+    private weak var calendarField: TaskDetailDateField?
     private(set) weak var backButton: NSButton?
     /// The notes box's wanted height; View mode fits it to the notes.
     private(set) var notesHeightConstraint: NSLayoutConstraint?
     private let appStateObserver = TaskMenuAppStateObserver()
 
     var taskID: String { task.id }
-    var isDueDateCalendarOpen: Bool { dueDateCalendarOverlay != nil }
+    var isCalendarOpen: Bool { calendarOverlay != nil }
 
     init(
         appState: AppState,
@@ -104,7 +110,9 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         self.appState = appState
         self.pane = pane ?? appState.primaryPane
         self.task = task
-        self.dueDateState = TaskDetailDueDateState(task: task)
+        self.dueDateField = TaskDetailDateField(date: task.dueDate, calendarLabel: "Choose a scheduled date")
+        self.deadlineField = TaskDetailDateField(date: task.deadlineDate, calendarLabel: "Choose a deadline")
+        self.originalDeadline = task.deadlineDate
         self.backTitle = backTitle
         self.formatsMarkdown = appState.markdownNotesEnabled
         self.notesSource = task.notes ?? ""
@@ -133,7 +141,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        renderDueDateControls()
+        configureDateFields()
         renderSubtasks()
         observeAppState()
         // Notes open formatted when there are any; new or empty notes open
@@ -144,8 +152,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
     override func cancelOperation(_ sender: Any?) {
         // Escape closes the calendar first so it does not also discard the edit.
-        if isDueDateCalendarOpen {
-            closeDueDateCalendar()
+        if isCalendarOpen {
+            closeCalendar()
             return
         }
         onDismiss()
@@ -363,6 +371,11 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             stack.addArrangedSubview(subtaskSection())
         }
 
+        // The spacer is empty, so a gap above it would only take height the
+        // rows need.
+        if let lastRow = stack.arrangedSubviews.last {
+            stack.setCustomSpacing(0, after: lastRow)
+        }
         stack.addArrangedSubview(detailContentSpacer())
 
         // Fills the editor when nothing else sets its height. In the popover
@@ -439,7 +452,9 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         group.setContentCompressionResistancePriority(.required, for: .vertical)
         group.widthAnchor.constraint(equalToConstant: TaskDetailViewMetrics.contentWidth).isActive = true
 
-        group.addArrangedSubview(metaRow(label: "Due date", control: dueDateControls))
+        group.addArrangedSubview(metaRow(label: "Scheduled", control: dueDateField.controls))
+        group.addArrangedSubview(TaskMenuAppKit.separator())
+        group.addArrangedSubview(metaRow(label: "Deadline", control: deadlineField.controls))
         group.addArrangedSubview(TaskMenuAppKit.separator())
         group.addArrangedSubview(metaRow(label: "List", control: configuredListPopup()))
         return group
@@ -462,9 +477,9 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         TaskMenuAppKit.pin(
             stack,
             to: container,
-            insets: NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
+            insets: NSEdgeInsets(top: 3, left: 10, bottom: 3, right: 10)
         )
-        container.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        container.heightAnchor.constraint(equalToConstant: TaskDetailViewMetrics.metaRowHeight).isActive = true
         return container
     }
 
@@ -515,7 +530,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// Saves pending edits the way "Done" would, then moves the task and pops
     /// back to the list. Internal so tests can drive it without a menu.
     func moveTask(toList destinationListID: String) {
-        closeDueDateCalendar()
+        closeCalendar()
         let edited = editedTaskFromFields()
         // Judge "unsaved" against what AppState holds, not the initial copy,
         // since background refreshes update `task` while the editor is open.
@@ -523,72 +538,18 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         let hasUnsavedEdits = edited.title != current.title
             || edited.notes != current.notes
             || edited.due != current.due
+            || changesDeadline
         isClosing = true
-        Task { [appState, pane, onDismiss] in
+        Task { [appState, pane, onDismiss, changesDeadline] in
             if hasUnsavedEdits {
-                await appState.updateTask(edited, in: pane)
+                let outcome = await appState.updateTask(edited, changesDeadline: changesDeadline, in: pane)
+                if outcome == .deadlineRefused {
+                    self.keepEditingAfterRefusedDeadline()
+                    return
+                }
             }
             await appState.moveTask(edited, toList: destinationListID, from: pane)
             onDismiss()
-        }
-    }
-
-    /// Rebuilt only at load and when the user enables or clears the due date.
-    /// Task updates must not reach these controls so the picker instance,
-    /// in-progress typing, and first-responder status survive background
-    /// refreshes. The calendar overlay writes straight into the existing
-    /// picker for the same reason.
-    private func renderDueDateControls() {
-        closeDueDateCalendar()
-        dueDateControls.arrangedSubviews.forEach { view in
-            dueDateControls.removeArrangedSubview(view)
-            view.removeFromSuperview()
-        }
-        dueDateControls.orientation = .horizontal
-        dueDateControls.alignment = .centerY
-        dueDateControls.spacing = 6
-
-        if dueDateState.isEnabled {
-            let picker = NSDatePicker()
-            picker.datePickerElements = .yearMonthDay
-            picker.datePickerStyle = .textFieldAndStepper
-            picker.controlSize = .small
-            picker.dateValue = dueDateState.selection
-            picker.target = self
-            picker.action = #selector(dueDateChanged(_:))
-            dueDateControls.addArrangedSubview(picker)
-            dueDatePicker = picker
-
-            let calendarButton = NSButton(
-                image: NSImage(
-                    systemSymbolName: "calendar",
-                    accessibilityDescription: "Choose a due date"
-                ) ?? NSImage(),
-                target: self,
-                action: #selector(toggleDueDateCalendar)
-            )
-            calendarButton.bezelStyle = .texturedRounded
-            calendarButton.controlSize = .small
-            calendarButton.imagePosition = .imageOnly
-            calendarButton.setAccessibilityLabel("Choose a due date")
-            calendarButton.toolTip = "Choose a due date"
-            dueDateControls.addArrangedSubview(calendarButton)
-            dueDateCalendarButton = calendarButton
-
-            let clearButton = NSButton(title: "Clear", target: self, action: #selector(clearDueDate))
-            clearButton.isBordered = false
-            clearButton.controlSize = .small
-            clearButton.contentTintColor = .controlAccentColor
-            dueDateControls.addArrangedSubview(clearButton)
-            dueDateClearButton = clearButton
-        } else {
-            dueDatePicker = nil
-            dueDateCalendarButton = nil
-            dueDateClearButton = nil
-            let setButton = NSButton(title: "Set", target: self, action: #selector(enableDueDate))
-            setButton.controlSize = .small
-            setButton.bezelStyle = .rounded
-            dueDateControls.addArrangedSubview(setButton)
         }
     }
 
@@ -706,7 +667,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// round trip.
     func openSubtask(_ child: TaskItem) {
         guard !isClosing else { return }
-        closeDueDateCalendar()
+        closeCalendar()
         onOpenSubtask?(child)
     }
 
@@ -868,25 +829,22 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         task = updated
     }
 
-    @objc private func enableDueDate() {
-        dueDateState.enable()
-        renderDueDateControls()
-    }
-
-    @objc private func clearDueDate() {
-        dueDateState.clear()
-        renderDueDateControls()
-    }
-
-    @objc private func dueDateChanged(_ sender: NSDatePicker) {
-        dueDateState.selection = sender.dateValue
-    }
-
-    @objc private func toggleDueDateCalendar() {
-        if isDueDateCalendarOpen {
-            closeDueDateCalendar()
-        } else {
-            openDueDateCalendar()
+    private func configureDateFields() {
+        deadlineField.defaultDate = { [weak self] in
+            TaskDetailDeadline.defaultDate(dueDate: self?.dueDateField.date)
+        }
+        for field in [dueDateField, deadlineField] {
+            field.onToggleCalendar = { [weak self] field in
+                guard let self else { return }
+                if isCalendarOpen {
+                    closeCalendar()
+                } else {
+                    openCalendar(for: field)
+                }
+            }
+            field.onRebuild = { [weak self] in
+                self?.closeCalendar()
+            }
         }
     }
 
@@ -894,13 +852,13 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// `NSPopover`. A nested popover would live in its own window, which both
     /// the status item's `.transient` popover and its outside-click monitors
     /// treat as a click elsewhere, closing the whole task detail mid-edit.
-    func openDueDateCalendar() {
-        guard !isDueDateCalendarOpen, dueDateState.isEnabled, let anchor = dueDateCalendarButton else { return }
+    func openCalendar(for field: TaskDetailDateField) {
+        guard !isCalendarOpen, let date = field.date, let anchor = field.calendarButton else { return }
 
         let scrim = TaskDetailCalendarScrimView()
         scrim.translatesAutoresizingMaskIntoConstraints = false
         scrim.onClickOutside = { [weak self] in
-            self?.closeDueDateCalendar()
+            self?.closeCalendar()
         }
 
         let panel = NSVisualEffectView()
@@ -918,9 +876,9 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         calendar.datePickerStyle = .clockAndCalendar
         calendar.drawsBackground = false
         calendar.isBordered = false
-        calendar.dateValue = dueDatePicker?.dateValue ?? dueDateState.selection
+        calendar.dateValue = date
         calendar.target = self
-        calendar.action = #selector(dueDateCalendarChanged(_:))
+        calendar.action = #selector(calendarChanged(_:))
         calendar.translatesAutoresizingMaskIntoConstraints = false
 
         panel.addSubview(calendar)
@@ -955,37 +913,56 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         preferredTrailing.priority = .defaultHigh
         preferredTrailing.isActive = true
 
-        dueDateCalendarOverlay = scrim
-        dueDateCalendarPicker = calendar
+        calendarOverlay = scrim
+        calendarPicker = calendar
+        calendarField = field
         view.window?.makeFirstResponder(calendar)
     }
 
-    func closeDueDateCalendar() {
-        guard let overlay = dueDateCalendarOverlay else { return }
+    func closeCalendar() {
+        guard let overlay = calendarOverlay else { return }
         overlay.removeFromSuperview()
-        dueDateCalendarOverlay = nil
-        dueDateCalendarPicker = nil
+        calendarOverlay = nil
+        calendarPicker = nil
+        calendarField = nil
     }
 
-    @objc private func dueDateCalendarChanged(_ sender: NSDatePicker) {
-        dueDateState.selection = sender.dateValue
-        // Write into the existing picker instead of rebuilding the row so the
-        // picker instance and first-responder status survive.
-        dueDatePicker?.dateValue = sender.dateValue
-        closeDueDateCalendar()
+    @objc private func calendarChanged(_ sender: NSDatePicker) {
+        calendarField?.choose(sender.dateValue)
+        closeCalendar()
     }
 
-    /// Reads the title, notes, and due-date fields into `task` and returns
+    /// Whether the user set, moved or cleared the deadline. An untouched one
+    /// is not saved, so a change made elsewhere meanwhile survives.
+    private var changesDeadline: Bool {
+        TaskDetailDeadline.isChanged(from: originalDeadline, to: deadlineField.date)
+    }
+
+    /// Google refused the deadline, and the error strip says why: nothing was
+    /// saved, so the editor stays open with every edit in it.
+    private func keepEditingAfterRefusedDeadline() {
+        isClosing = false
+        isClosingFromReturn = false
+        // A move that was waiting for the save did not happen.
+        if let index = listPopup.itemArray.firstIndex(where: {
+            $0.representedObject as? String == pane.selectedListId
+        }) {
+            listPopup.selectItem(at: index)
+        }
+    }
+
+    /// Reads the title, notes, and date fields into `task` and returns
     /// the task as "Done" would save it. Shared by save and move so the two
     /// cannot drift.
     private func editedTaskFromFields() -> TaskItem {
         task.title = TaskDetailEditing.effectiveTitle(fieldText: titleField.stringValue, existingTitle: task.title)
         let notes = currentNotesText.trimmingCharacters(in: .whitespacesAndNewlines)
         task.notes = notes.isEmpty ? nil : notes
-        if dueDateState.isEnabled, let dueDatePicker {
-            dueDateState.selection = dueDatePicker.dateValue
+        var edited = TaskDetailDueDateState(date: dueDateField.date).applying(to: task)
+        if changesDeadline {
+            edited.deadlineDate = deadlineField.date
         }
-        return dueDateState.applying(to: task)
+        return edited
     }
 
     /// The title stays one paragraph (#33): Return is Done, and the
@@ -1017,8 +994,12 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         guard !isClosing else { return }
         let updatedTask = editedTaskFromFields()
         isClosing = true
-        Task { [appState, pane, onDismiss] in
-            await appState.updateTask(updatedTask, in: pane)
+        Task { [appState, pane, onDismiss, changesDeadline] in
+            let outcome = await appState.updateTask(updatedTask, changesDeadline: changesDeadline, in: pane)
+            if outcome == .deadlineRefused {
+                self.keepEditingAfterRefusedDeadline()
+                return
+            }
             onDismiss()
         }
     }
@@ -1044,7 +1025,121 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     }
 }
 
-/// Transparent full-bleed layer behind the due-date calendar. It stays inside
+/// The controls of one date row in the editor: Set, or a typed date with a
+/// calendar button and Clear. The due date and the deadline each have one.
+@MainActor
+final class TaskDetailDateField: NSObject {
+    let controls = NSStackView()
+    private(set) weak var picker: NSDatePicker?
+    private(set) weak var calendarButton: NSButton?
+    private(set) weak var clearButton: NSButton?
+    /// The day Set starts from.
+    var defaultDate: () -> Date = { Date() }
+    var onToggleCalendar: ((TaskDetailDateField) -> Void)?
+    /// Called before the controls are replaced, which an open calendar is
+    /// anchored to.
+    var onRebuild: (() -> Void)?
+
+    private var state: TaskDetailDueDateState
+    private let calendarLabel: String
+
+    /// The chosen day, including one typed but not committed yet. Nil when unset.
+    var date: Date? {
+        guard state.isEnabled else { return nil }
+        return picker?.dateValue ?? state.selection
+    }
+
+    init(date: Date?, calendarLabel: String) {
+        state = TaskDetailDueDateState(date: date)
+        self.calendarLabel = calendarLabel
+        super.init()
+        controls.orientation = .horizontal
+        controls.alignment = .centerY
+        controls.spacing = 6
+        render()
+    }
+
+    /// Writes into the existing picker instead of rebuilding the row, so the
+    /// picker instance and first-responder status survive.
+    func choose(_ date: Date) {
+        state.selection = date
+        picker?.dateValue = date
+    }
+
+    /// Rebuilt only at load and when the user sets or clears the date. Task
+    /// updates must not reach these controls so the picker instance,
+    /// in-progress typing, and first-responder status survive background
+    /// refreshes.
+    private func render() {
+        onRebuild?()
+        controls.arrangedSubviews.forEach { view in
+            controls.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+
+        guard state.isEnabled else {
+            picker = nil
+            calendarButton = nil
+            clearButton = nil
+            let setButton = NSButton(title: "Set", target: self, action: #selector(setDate))
+            setButton.controlSize = .small
+            setButton.bezelStyle = .rounded
+            controls.addArrangedSubview(setButton)
+            return
+        }
+
+        let picker = NSDatePicker()
+        picker.datePickerElements = .yearMonthDay
+        picker.datePickerStyle = .textFieldAndStepper
+        picker.controlSize = .small
+        picker.dateValue = state.selection
+        picker.target = self
+        picker.action = #selector(pickerChanged(_:))
+        controls.addArrangedSubview(picker)
+        self.picker = picker
+
+        let calendarButton = NSButton(
+            image: NSImage(systemSymbolName: "calendar", accessibilityDescription: calendarLabel) ?? NSImage(),
+            target: self,
+            action: #selector(toggleCalendar)
+        )
+        calendarButton.bezelStyle = .texturedRounded
+        calendarButton.controlSize = .small
+        calendarButton.imagePosition = .imageOnly
+        calendarButton.setAccessibilityLabel(calendarLabel)
+        calendarButton.toolTip = calendarLabel
+        controls.addArrangedSubview(calendarButton)
+        self.calendarButton = calendarButton
+
+        let clearButton = NSButton(title: "Clear", target: self, action: #selector(clearDate))
+        clearButton.isBordered = false
+        clearButton.controlSize = .small
+        clearButton.contentTintColor = .controlAccentColor
+        controls.addArrangedSubview(clearButton)
+        self.clearButton = clearButton
+    }
+
+    /// Internal so tests can press Set.
+    @objc func setDate() {
+        state.enable(defaultDate: defaultDate())
+        render()
+    }
+
+    @objc private func clearDate() {
+        state.clear()
+        render()
+    }
+
+    @objc private func pickerChanged(_ sender: NSDatePicker) {
+        state.selection = sender.dateValue
+    }
+
+    @objc private func toggleCalendar() {
+        onToggleCalendar?(self)
+    }
+}
+
+/// Transparent full-bleed layer behind the date rows' calendar. It stays inside
 /// the detail view's own window so dismissing the calendar never reads as a
 /// click outside the status item popover. Clicks that the calendar itself does
 /// not consume land here and close it.

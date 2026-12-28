@@ -49,6 +49,7 @@ Services isolate external systems and side effects from views. Keep protocols na
 - Subtask creation uses the optional `parent` query parameter on `createTask`.
 - `moveTask` posts to the `/move` endpoint with optional `parent` and `previous` query parameters; omitting `parent` moves the task to the top level and omitting `previous` places it first among its siblings. The optional `destinationListId` becomes the `destinationTasklist` query parameter, moving the task out of `listId`; `parent`/`previous` then refer to the destination list. Google rejects moving recurring tasks between lists; that error surfaces through `errorMessage`. The four-argument overload in the protocol extension is the same-list move.
 - For task updates, send nullable `notes` and `due` values when clearing fields.
+- Send `deadline` only through `updateTask(listId:taskId:task:changesDeadline:)` with `changesDeadline` true; `null` clears it (Google accepts `{}` but keeps the deadline).
 - `setTaskCompleted(listId:taskId:)` sends a PATCH whose body contains only `{"status": "completed"}` and returns the decoded, authoritative `TaskItem` — used by the widget's completion intent so it never needs notes or a full task payload.
 
 ## Notifications And Metrics
