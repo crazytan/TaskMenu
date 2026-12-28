@@ -43,8 +43,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Test the update scripts
+      - name: Test the release scripts
         run: |
+          python3 scripts/test_app_store_connect.py
           python3 scripts/test_generate_appcast.py
           ./scripts/verify_update_signature.swift --self-test
 

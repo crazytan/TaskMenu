@@ -485,15 +485,19 @@ report it and keep Step 7 going.
 
 | Part | Who |
 | --- | --- |
-| Archive, check, preview images, What's New text | Claude |
+| Archive, check, preview images, What's New, description, review notes | Claude |
 | Upload the build | Claude, after the user's yes, using the account signed in to Xcode |
 | Certificates, profiles, agreements, sign-in | User |
-| Fill in the version in App Store Connect | User, with the text and images Claude prepared |
+| Fill in the version draft in App Store Connect, attach the build | Claude, with the API key |
+| App Privacy answers, release timing | User |
 | Submit for Review | User |
 
-Never ask for an Apple password, sign-in code or API key. If the user asks Claude
-to fill in App Store Connect in a browser where they are already signed in, do
-that, but leave Submit for Review to them.
+Never ask for an Apple password, sign-in code or API key. `scripts/app_store_connect.py`
+reads the key from a config file on the release Mac that `--config` or
+`APP_STORE_CONNECT_CONFIG` names; its location is private, so it isn't in this
+repository. Never open, print or copy the key. If no config is set up, give the
+user the text and images to fill in by hand. Never submit a version for review or
+release one, through the API or a browser: that is always the user's step.
 
 ### Archive and check
 
@@ -550,21 +554,44 @@ xcodebuild -exportArchive \
 
 ### Fill in and submit
 
-4. Apple takes a few minutes or more to process the build, then emails the user.
-   Give the user this list, with the What's New text and the image folder:
-   - Open TaskMenu in [App Store Connect](https://appstoreconnect.apple.com/apps/6763780237)
-     and add a macOS version `{version}`.
-   - Paste the What's New text.
-   - If the images were redone, replace the screenshots with the three
-     `2880x1800` PNGs in `AppStorePreviews/`.
-   - Update the description if it uses old names or misses a major feature. Offer
-     the new wording.
-   - Update the App Privacy answers and review notes if the release changed what
-     data the app handles or how a reviewer signs in. The review notes should
-     mention "Explore the Demo", which needs no Google account.
-   - Select build `{build}`, choose how it is released after approval, then click
-     Add for Review and Submit for Review.
-5. Report the App Store version as submitted, not released. It is live when the
+The draft can be filled in before the build is uploaded.
+
+4. Put the approved files in one folder, such as `scratch/app-store/{version}/`:
+   `whats-new.txt`, `description.txt`, `review-notes.txt` and the three `2880x1800`
+   PNGs from `AppStorePreviews/`. Start the description and review notes from the
+   live ones, which `backup` saves:
+
+```bash
+python3 scripts/app_store_connect.py status
+python3 scripts/app_store_connect.py backup --out scratch/app-store/backups
+```
+
+   - Update the description if it uses old names or misses a major feature.
+   - Keep the parts of the review notes that are still true, and correct the rest:
+     how to use "Explore the Demo" without a Google account, why there is no demo
+     account, the guideline 4.8 argument, and how to quit.
+   - Show the user any wording they haven't approved yet.
+5. See what would change, then apply it. `--apply` saves a backup, creates the
+   version if needed, replaces the text and screenshots, and reads them back. It
+   stops if another version is in progress; ask the user then.
+
+```bash
+python3 scripts/app_store_connect.py fill --version {version} --from scratch/app-store/{version}
+python3 scripts/app_store_connect.py fill --version {version} --from scratch/app-store/{version} --apply
+```
+
+6. Apple takes a few minutes or more to process an uploaded build. Then attach it:
+
+```bash
+python3 scripts/app_store_connect.py attach-build --version {version} --build {build} --apply
+```
+
+7. Ask the user to open TaskMenu in
+   [App Store Connect](https://appstoreconnect.apple.com/apps/6763780237), look
+   through the draft, check how it is released after approval, then click Add for
+   Review and Submit for Review. Tell them if the release changed what data the app
+   handles, since the App Privacy answers then need updating too.
+8. Report the App Store version as submitted, not released. It is live when the
    Step 1 lookup shows `{version}`.
 
 ### If App Review rejects it

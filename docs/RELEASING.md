@@ -322,3 +322,15 @@ To confirm the gating held before uploading, check the archived app. It must rep
 ```bash
 scripts/verify_app.sh --channel appstore --app build/TaskMenu-AppStore.xcarchive/Products/Applications/TaskMenu.app
 ```
+
+### Filling in the App Store version
+
+`scripts/app_store_connect.py` fills in the version draft with the App Store Connect API: What's New, description, review notes, screenshots and the build. It shows what it would change until you add `--apply`, saves what was there first, and never submits for review; do that yourself in App Store Connect.
+
+It needs `PyJWT` (`python3 -m pip install 'pyjwt[crypto]'`) and an API key with App Manager access. Point `--config` or `APP_STORE_CONNECT_CONFIG` at a file outside the repository that sets `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID` and `APP_STORE_CONNECT_KEY_PATH`.
+
+```bash
+python3 scripts/app_store_connect.py status
+python3 scripts/app_store_connect.py fill --version X.Y.Z --from scratch/app-store/X.Y.Z
+python3 scripts/app_store_connect.py attach-build --version X.Y.Z --build N
+```

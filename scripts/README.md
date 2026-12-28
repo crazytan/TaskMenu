@@ -1,5 +1,6 @@
 # Release scripts
 
+- `app_store_connect.py` shows, backs up and fills in the Mac App Store version draft, and attaches its build. It never submits for review (tests: `python3 scripts/test_app_store_connect.py`).
 - `AppStoreExportOptions.plist` is the `xcodebuild -exportArchive` configuration that signs and uploads the Mac App Store archive. It fails on a reused build number instead of changing it.
 - `export_direct_app.sh` exports the Developer ID app from an archive, which signs Sparkle's nested helpers. Ship this app, not the archived one.
 - `extract_changelog.sh` extracts release notes for a version from `CHANGELOG.md`.
