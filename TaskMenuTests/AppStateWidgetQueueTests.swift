@@ -563,4 +563,69 @@ final class AppStateWidgetQueueTests: OfflineEditTestCase {
         XCTAssertEqual(state.pendingEditCount, 0)
         XCTAssertEqual(widgetStore.read(), [])
     }
+
+    // MARK: - Other versions than the app's
+
+    /// Completed when the app last looked, reopened elsewhere since, and
+    /// completed again in the widget.
+    func testATapOnATaskReopenedElsewhereCompletesItAgain() async throws {
+        await api.completeElsewhere("t2", in: "list1")
+        let state = await makeOfflineState()
+        XCTAssertEqual(liveTask("t2", in: state)?.isCompleted, true)
+        let reopenedAt = "2026-12-11T12:00:00.000Z"
+        await api.changeElsewhere("t2", in: "list1", updated: reopenedAt) { $0.isCompleted = false }
+        try widgetTapsOffline("t2", title: "Call Sam", updated: reopenedAt)
+
+        XCTAssertTrue(state.importWidgetCompletions())
+        XCTAssertEqual(widgetStore.pendingTaskIDs(inList: "list1"), ["t2"])
+        await goOnline(state)
+
+        let writes = await api.writes
+        XCTAssertEqual(writes, ["complete t2"])
+        let server = await api.serverTasks(in: "list1").first { $0.id == "t2" }
+        XCTAssertEqual(server?.isCompleted, true)
+        XCTAssertEqual(widgetStore.read(), [])
+    }
+
+    /// The widget had the older copy: the completion is the newer news.
+    func testATapOnAnOlderCopyOfACompletedTaskIsSettled() async throws {
+        await api.completeElsewhere("t2", in: "list1")
+        let state = await makeOfflineState()
+        try widgetTapsOffline("t2", title: "Call Sam")
+
+        XCTAssertFalse(state.importWidgetCompletions())
+        XCTAssertEqual(state.pendingEditCount, 0)
+        XCTAssertEqual(widgetStore.read(), [])
+    }
+
+    func testDeletingATaskAfterATapOnANewerCopyIsAConflict() async throws {
+        let state = await makeOfflineState()
+        await api.editElsewhere("t2", in: "list1", title: "Call Sam at noon")
+        try widgetTapsOffline("t2", title: "Call Sam at noon", updated: ServerTasksAPI.elsewhereUpdated)
+        state.importWidgetCompletions()
+        await state.deleteTask(try XCTUnwrap(liveTask("t2", in: state)))
+
+        await goOnline(state)
+
+        XCTAssertEqual(state.pendingEditConflicts.map(\.reason), [.changedElsewhere])
+        let server = await api.serverTasks(in: "list1")
+        XCTAssertTrue(server.contains { $0.id == "t2" })
+    }
+
+    func testDeletingATaskCompletedInTheWidgetIsSentWhenNothingElseChanged() async throws {
+        for updated in [ServerTasksAPI.baseUpdated, "2026-12-10T09:00:00.000Z"] {
+            try await tearDown()
+            try await setUp()
+            let state = await makeOfflineState()
+            try widgetTapsOffline("t2", title: "Call Sam", updated: updated)
+            state.importWidgetCompletions()
+            await state.deleteTask(try XCTUnwrap(liveTask("t2", in: state)))
+
+            await goOnline(state)
+
+            let writes = await api.writes
+            XCTAssertEqual(writes, ["delete t2"])
+            XCTAssertEqual(state.pendingEditConflicts, [])
+        }
+    }
 }

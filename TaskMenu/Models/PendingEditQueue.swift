@@ -164,7 +164,7 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
                 !isPinned(edit) && (edit.updatesTask(task.id) || edit.movesTask(task.id) || edit.completesTask(task.id))
             }) {
                 keepsMoves = edits[firstIndex...].contains { $0.movesToAnotherList && !$0.movesTask(task.id) }
-                base = edits[firstIndex].serverBase ?? task
+                base = deleteBase(of: task, from: firstIndex, isPinned: isPinned)
                 if !keepsMoves { deleteListID = edits[firstIndex].listID }
             }
             edits.removeAll { edit in
@@ -185,6 +185,22 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
             edits.append(PendingEdit(id: id, kind: kind, sendAttempted: attempted))
         }
         return nil
+    }
+
+    /// Google's copy of `task` as this app last had it, for the conflict
+    /// check of a delete that replaces the queued edits from `index` on. A
+    /// widget completion may have been made on a newer copy, which the user
+    /// deleting the task here never saw: that one must not vouch for it.
+    private func deleteBase(of task: TaskItem, from index: Int, isPinned: (PendingEdit) -> Bool) -> TaskItem {
+        let replaced = edits[index...].filter { !isPinned($0) && $0.taskID == task.id }
+        for edit in replaced {
+            guard case let .complete(_, seen) = edit.kind else { return edit.serverBase ?? task }
+            if seen.updated == task.updated { return seen }
+        }
+        // Shown completed for the widget; Google's copy was still open.
+        var base = task
+        base.isCompleted = false
+        return base
     }
 
     /// Whether an edit is sent to `listID`, or moves a task into it.

@@ -92,12 +92,17 @@ actor ServerTasksAPI: TasksAPIProtocol {
     }
 
     /// Changes any field of a task the way another device would.
-    func changeElsewhere(_ taskID: String, in listID: String, _ change: @Sendable (inout TaskItem) -> Void) {
+    func changeElsewhere(
+        _ taskID: String,
+        in listID: String,
+        updated: String = ServerTasksAPI.elsewhereUpdated,
+        _ change: @Sendable (inout TaskItem) -> Void
+    ) {
         guard let index = tasksByListID[listID]?.firstIndex(where: { $0.id == taskID }),
               var task = tasksByListID[listID]?[index]
         else { return }
         change(&task)
-        tasksByListID[listID]?[index] = Self.copy(task, updated: Self.elsewhereUpdated)
+        tasksByListID[listID]?[index] = Self.copy(task, updated: updated)
     }
 
     /// Deletes a task the way another device would.

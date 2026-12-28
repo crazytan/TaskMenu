@@ -3245,7 +3245,13 @@ final class AppState {
             let shown = visiblePanes.first(where: { $0.selectedListId == listID })?.tasks
                 ?? taskCacheByListID[listID]
             if let original = shown?.first(where: { $0.id == taskID }) {
-                guard !original.isCompleted else { continue }
+                // Already completed here, unless the widget saw it open in a
+                // newer version: reopened elsewhere since.
+                if original.isCompleted {
+                    guard !awaitsCompletion(taskID),
+                          let seenAt = completion.task.updated, let shownAt = original.updated, seenAt > shownAt
+                    else { continue }
+                }
                 queueWidgetCompletion(completion.task, of: original, in: listID, at: modifiedAt)
             } else if PendingEditQueue.isTemporaryID(taskID) || PendingEditQueue.isTemporaryID(listID) {
                 // Created offline and gone since: nothing to complete.
@@ -3275,7 +3281,7 @@ final class AppState {
         var isAnotherVersion = false
         var newest = original
         if let seenAt = seen.updated, let shownAt = original.updated, seenAt != shownAt,
-           !pendingEdits.edits.contains(where: { $0.taskID == original.id }) {
+           original.isCompleted || !pendingEdits.edits.contains(where: { $0.taskID == original.id }) {
             isAnotherVersion = true
             // Both are Google's stamps, in one format that sorts by time.
             if seenAt > shownAt { newest = seen.taskItem(id: original.id) }

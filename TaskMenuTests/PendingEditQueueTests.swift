@@ -343,16 +343,23 @@ final class PendingEditQueueWidgetCompletionTests: XCTestCase {
         XCTAssertEqual(edit.serverBase?.updated, "2026-12-10T10:00:00.000Z")
     }
 
-    func testDeletingReplacesTheCompletionAndKeepsItsBase() throws {
+    /// The widget may have completed a newer copy than the app shows. The
+    /// user deleted the one in the app, so that is what the conflict check
+    /// compares with: with the widget's copy as the base, a change from
+    /// another device that nobody here saw would be deleted without asking.
+    func testDeletingReplacesTheCompletionAndKeepsTheAppsOwnBase() throws {
         var queue = PendingEditQueue()
-        queue.enqueue(.complete(listID: "l1", task: task("t1")))
-        queue.enqueue(.delete(listID: "l1", task: task("t1", updated: "local-stamp")))
+        var shown = task("t1")
+        shown.isCompleted = true
+        queue.enqueue(.complete(listID: "l1", task: task("t1", updated: "2026-12-11T10:00:00.000Z")))
+        queue.enqueue(.delete(listID: "l1", task: shown))
 
         XCTAssertEqual(queue.count, 1)
         guard case let .delete(_, base) = try XCTUnwrap(queue.edits.first).kind else {
             return XCTFail("expected a delete")
         }
         XCTAssertEqual(base.updated, "2026-12-10T10:00:00.000Z")
+        XCTAssertFalse(base.isCompleted, "completed only on screen, for the widget")
     }
 
     func testIDSwapsAndRebasesReachTheCompletion() throws {
