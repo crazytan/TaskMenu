@@ -338,4 +338,16 @@ final class MenuBarWindowChromeTests: XCTestCase {
 
         XCTAssertEqual(refreshCount, 2)
     }
+
+    func testTestingWindowShortensALongNameBesideTheNetworkButton() {
+        XCTAssertEqual(TestingWindowController.title(bundleName: "TaskMenuTest-offline-final"), "TaskMenuTest-offline-final")
+        XCTAssertEqual(
+            TestingWindowController.title(bundleName: "TaskMenuTest-offline-final", besideNetworkButton: true),
+            "offline-final"
+        )
+        XCTAssertEqual(
+            TestingWindowController.title(bundleName: "TaskMenuTest-pr40", besideNetworkButton: true),
+            "TaskMenuTest-pr40"
+        )
+    }
 }

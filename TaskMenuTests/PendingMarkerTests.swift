@@ -174,10 +174,15 @@ final class PendingMarkerTests: OfflineEditTestCase {
         let inbox = try XCTUnwrap(items.first { $0.title == "Inbox" })
         XCTAssertEqual(groceries.image?.accessibilityDescription, PendingEditPresentation.pendingMarkerLabel)
         XCTAssertNil(inbox.image)
+        #if compiler(>=6.4)
+        if #available(macOS 27.0, *) {
+            XCTAssertEqual(groceries.preferredImageVisibility, .visible, "Hidden by default since macOS 27")
+        }
+        #endif
     }
 
     func testTheMarkerUsesTheAgreedSymbolAndLabel() {
-        XCTAssertEqual(PendingEditPresentation.pendingMarkerSymbol, "clock.arrow.circlepath")
+        XCTAssertEqual(PendingEditPresentation.pendingMarkerSymbol, "icloud.and.arrow.up")
         XCTAssertEqual(PendingEditPresentation.pendingMarkerLabel, "Waiting to sync")
         XCTAssertNotNil(NSImage(systemSymbolName: PendingEditPresentation.pendingMarkerSymbol, accessibilityDescription: nil))
     }

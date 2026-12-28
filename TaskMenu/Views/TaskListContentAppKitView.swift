@@ -1552,7 +1552,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
             let marker = NSImageView(
                 image: TaskMenuAppKit.symbol(PendingEditPresentation.pendingMarkerSymbol, pointSize: 11) ?? NSImage()
             )
-            marker.contentTintColor = .tertiaryLabelColor
+            marker.contentTintColor = .secondaryLabelColor
             marker.setAccessibilityLabel(PendingEditPresentation.pendingMarkerLabel)
             marker.toolTip = PendingEditPresentation.pendingMarkerLabel
             marker.setContentCompressionResistancePriority(.required, for: .horizontal)

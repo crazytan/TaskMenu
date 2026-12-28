@@ -6,7 +6,7 @@ import Foundation
 enum PendingEditPresentation {
     /// The marker on a task row, or a list in the picker, whose change has
     /// not reached Google yet.
-    static let pendingMarkerSymbol = "clock.arrow.circlepath"
+    static let pendingMarkerSymbol = "icloud.and.arrow.up"
     static let pendingMarkerLabel = "Waiting to sync"
 
     /// What the strip is showing, which picks its symbol and tint.

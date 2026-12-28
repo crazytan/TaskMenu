@@ -18,7 +18,10 @@ final class TestingWindowController: NSWindowController {
             backing: .buffered,
             defer: false
         )
-        window.title = Self.title(bundleName: Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String)
+        window.title = Self.title(
+            bundleName: Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String,
+            besideNetworkButton: networkToggle != nil
+        )
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         window.center()
@@ -80,8 +83,14 @@ final class TestingWindowController: NSWindowController {
 
     /// Test copies made by the review-pr skill carry their own bundle name
     /// (e.g. "TaskMenuTest-pr46"), which tells several open copies apart.
-    static func title(bundleName: String?) -> String {
+    /// Beside the network button a long name would run under it, so only the
+    /// part that tells the copies apart is shown.
+    static func title(bundleName: String?, besideNetworkButton: Bool = false) -> String {
         guard let bundleName, bundleName != "TaskMenu" else { return "TaskMenu Testing" }
+        let prefix = "TaskMenuTest-"
+        if besideNetworkButton, bundleName.count > 18, bundleName.hasPrefix(prefix) {
+            return String(bundleName.dropFirst(prefix.count))
+        }
         return bundleName
     }
 

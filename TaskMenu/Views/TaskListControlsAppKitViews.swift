@@ -407,6 +407,11 @@ final class TaskListHeaderView: NSView {
                     systemSymbolName: PendingEditPresentation.pendingMarkerSymbol,
                     accessibilityDescription: PendingEditPresentation.pendingMarkerLabel
                 )
+                #if compiler(>=6.4)
+                // macOS 27 hides menu item images unless asked. The older
+                // SDKs don't have the property.
+                if #available(macOS 27.0, *) { item.preferredImageVisibility = .visible }
+                #endif
                 item.toolTip = PendingEditPresentation.pendingMarkerLabel
             }
             menu.addItem(item)
