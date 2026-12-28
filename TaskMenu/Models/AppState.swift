@@ -216,8 +216,8 @@ final class AppState {
             }
         }
     }
-    /// Edits kept from an expired session that may belong to another account
-    /// than the one signed in now (`claimKeptEdits()`). Neither sent nor
+    /// Saved edits, of an expired session or the last launch, that may belong
+    /// to another account than the one signed in now (`claimKeptEdits()`). Neither sent nor
     /// counted, but saved with this account's own.
     @ObservationIgnored private var keptEdits: [PendingEditSnapshot] = []
     /// Progress of the replay in flight; nil while none runs.
@@ -277,10 +277,11 @@ final class AppState {
     /// edited meanwhile: the change could no longer be sent.
     private(set) var isDisconnecting = false
 
-    /// Queued edits, and moves already on screen that Google has not
-    /// confirmed: what "Sync and Sign Out" sends first.
+    /// Queued edits, and moves and direct requests that Google has not
+    /// confirmed: what "Sync and Sign Out" sends or waits for first.
     var unsentChangeCount: Int {
         pendingEdits.count + queuedMoves.count + (pendingMoveBurst == nil ? 0 : 1)
+            + unansweredRequests.values.reduce(0) { $0 + max(1, $1.edits.count) }
     }
 
     /// Unsent changes plus unresolved conflicts: what a sign-out would lose.
@@ -303,6 +304,8 @@ final class AppState {
                 ? "Offline. \(changes) sync when you're back online."
                 : "\(count == 1 ? "1 change is" : "\(count) changes are") waiting to sync."
         }
+        // Only requests in flight are left.
+        if pendingSignOut != nil { return "Waiting for Google to save your changes…" }
         if !pendingEditConflicts.isEmpty {
             let count = pendingEditConflicts.count
             return count == 1
@@ -972,6 +975,10 @@ final class AppState {
         guard !isDisconnecting else { return }
         enqueuePendingMoveBurst()
         queueUnsentMovesOffline()
+        // Google may have these, or not: their retry finds out.
+        for (order, request) in unansweredRequests.sorted(by: { $0.key < $1.key }) {
+            queueForNextSignIn(request.edits, request: order, attempted: true, knownIDs: request.knownIDs)
+        }
         authService.signOut()
         clearSignedInState(unsyncedEdits: .saved)
     }
@@ -1251,7 +1258,11 @@ final class AppState {
         // Saved lists may miss some that Google has.
         let knownIDs = savedTasksDate == nil ? self.knownIDs(taskLists.map(\.id)) : nil
         do {
-            let list = try await sendDirectly(request) { try await api.createTaskList(title: trimmedTitle) }
+            let list = try await sendDirectly(
+                request,
+                edits: [.createList(listID: PendingEditQueue.makeTemporaryID(), title: trimmedTitle)],
+                knownIDs: knownIDs
+            ) { try await api.createTaskList(title: trimmedTitle) }
             // Sign-out (or leaving the demo) during the request cleared the
             // lists; do not repopulate signed-out state.
             guard isSignedIn else { return nil }
@@ -1266,7 +1277,7 @@ final class AppState {
             await selectList(list.id, in: pane)
             return list
         } catch {
-            guard isSignedIn else { return nil }
+            guard isSignedIn, !(error is SessionEndedError) else { return nil }
             if canQueue(after: error) {
                 markRequestFailedOffline()
                 // The reply was lost, but a fetch has shown the list since.
@@ -1279,7 +1290,11 @@ final class AppState {
                 }
                 return createTaskListOffline(title: trimmedTitle, in: pane, failedRequest: request, knownIDs: knownIDs)
             }
-            handleError(error)
+            handleUnsavedEdit(
+                error,
+                [.createList(listID: PendingEditQueue.makeTemporaryID(), title: trimmedTitle)],
+                request: request
+            )
             return nil
         }
     }
@@ -1712,8 +1727,11 @@ final class AppState {
         }
         let request = nextRequestOrder()
         let knownIDs = knownTaskIDs(in: listId)
+        let create = PendingEdit.Kind.createTask(listID: listId, task: Self.newTask(title: title, parentId: nil))
         do {
-            let task = try await sendDirectly(request) { try await api.createTask(listId: listId, title: title) }
+            let task = try await sendDirectly(request, edits: [create], knownIDs: knownIDs) {
+                try await api.createTask(listId: listId, title: title)
+            }
             guard isSignedIn else { return nil }
             noteCreatedHere(task.id)
             commitTaskChange(to: listId) { tasks in
@@ -1724,7 +1742,7 @@ final class AppState {
             await syncDueDateNotificationsIfNeeded()
             return task
         } catch {
-            guard isSignedIn else { return nil }
+            guard isSignedIn, !(error is SessionEndedError) else { return nil }
             if canQueue(after: error) {
                 markRequestFailedOffline()
                 if let arrived = taskShownWithoutReply(title: title, parentId: nil, in: listId, knownIDs: knownIDs) {
@@ -1738,7 +1756,7 @@ final class AppState {
                     knownIDs: knownIDs
                 )
             }
-            handleError(error)
+            handleUnsavedEdit(error, [create], request: request)
             return nil
         }
     }
@@ -1753,7 +1771,17 @@ final class AppState {
         failedRequest: Int? = nil,
         knownIDs: [String]? = nil
     ) -> TaskItem {
-        let task = TaskItem(
+        let task = Self.newTask(title: title, parentId: parentId)
+        commitTaskChange(to: listId) { tasks in
+            tasks = tasksWithCreatedTask(task, in: tasks)
+        }
+        queueEdit(.createTask(listID: listId, task: task), failedRequest: failedRequest, knownIDs: knownIDs)
+        return task
+    }
+
+    /// A task Google does not have yet, with a temporary id.
+    private static func newTask(title: String, parentId: String?) -> TaskItem {
+        TaskItem(
             id: PendingEditQueue.makeTemporaryID(),
             title: title,
             notes: nil,
@@ -1764,11 +1792,6 @@ final class AppState {
             position: nil,
             updated: nil
         )
-        commitTaskChange(to: listId) { tasks in
-            tasks = tasksWithCreatedTask(task, in: tasks)
-        }
-        queueEdit(.createTask(listID: listId, task: task), failedRequest: failedRequest, knownIDs: knownIDs)
-        return task
     }
 
     /// Creates a subtask under `parentId`. The Tasks API inserts a task that
@@ -1791,8 +1814,9 @@ final class AppState {
         }
         let request = nextRequestOrder()
         let knownIDs = knownTaskIDs(in: listId)
+        let create = PendingEdit.Kind.createTask(listID: listId, task: Self.newTask(title: title, parentId: parentId))
         do {
-            let task = try await sendDirectly(request) {
+            let task = try await sendDirectly(request, edits: [create], knownIDs: knownIDs) {
                 try await api.createTask(listId: listId, title: title, parentId: parentId)
             }
             guard isSignedIn else { return nil }
@@ -1808,7 +1832,7 @@ final class AppState {
             await syncDueDateNotificationsIfNeeded()
             return task
         } catch {
-            guard isSignedIn else { return nil }
+            guard isSignedIn, !(error is SessionEndedError) else { return nil }
             if canQueue(after: error) {
                 markRequestFailedOffline()
                 if let arrived = taskShownWithoutReply(title: title, parentId: parentId, in: listId, knownIDs: knownIDs) {
@@ -1822,7 +1846,7 @@ final class AppState {
                     knownIDs: knownIDs
                 )
             }
-            handleError(error)
+            handleUnsavedEdit(error, [create], request: request)
             return nil
         }
     }
@@ -1874,16 +1898,28 @@ final class AppState {
         }
 
         let request = nextRequestOrder()
+        let childEdits = zip(cascadedChildren, completedChildren).map { child, completedChild in
+            PendingEdit.Kind.update(listID: listId, before: child, after: completedChild)
+        }
+        let edits = [PendingEdit.Kind.update(listID: listId, before: original, after: updated)] + childEdits
         do {
             // The subtasks count as unanswered too: theirs are sent next.
-            let result = try await sendDirectly(request, changing: [original.id] + cascadedChildren.map(\.id)) {
+            let result = try await sendDirectly(
+                request,
+                changing: [original.id] + cascadedChildren.map(\.id),
+                edits: edits
+            ) {
                 try await api.updateTask(listId: listId, taskId: original.id, task: updated)
             }
             guard isSignedIn else { return }
             // Update with server response
             commitSavedTask(result, to: listId)
         } catch {
-            guard isSignedIn else { return }
+            guard isSignedIn, !(error is SessionEndedError) else { return }
+            if Self.endsSession(error) {
+                handleUnsavedEdit(error, edits, request: request)
+                return
+            }
             if canQueue(after: error) {
                 // Keep the optimistic completions; Google gets them later.
                 markRequestFailedOffline()
@@ -1911,26 +1947,31 @@ final class AppState {
             for task in [original] + cascadedChildren {
                 rebaseQueuedUpdates(onto: task, in: listId)
             }
-            handleError(error)
+            handleUnsavedEdit(error, edits, request: request)
             return
         }
 
         for (index, completedChild) in completedChildren.enumerated() {
             do {
-                let result = try await sendDirectly(request, changing: completedChildren[index...].map(\.id)) {
+                let result = try await sendDirectly(
+                    request,
+                    changing: completedChildren[index...].map(\.id),
+                    edits: Array(childEdits[index...])
+                ) {
                     try await api.updateTask(listId: listId, taskId: completedChild.id, task: completedChild)
                 }
                 guard isSignedIn else { return }
                 commitSavedTask(result, to: listId)
             } catch {
-                guard isSignedIn else { return }
+                guard isSignedIn, !(error is SessionEndedError) else { return }
                 if canQueue(after: error), let child = cascadedChildren.first(where: { $0.id == completedChild.id }) {
                     markRequestFailedOffline()
                     queueEdit(.update(listID: listId, before: child, after: completedChild), failedRequest: request)
                     continue
                 }
                 // Leave the optimistic completion in place; the next refresh reconciles
-                handleError(error)
+                handleUnsavedEdit(error, Array(childEdits[index...]), request: request)
+                guard isSignedIn else { return }
             }
         }
         await syncDueDateNotificationsIfNeeded()
@@ -1949,25 +1990,28 @@ final class AppState {
         // hold a newer change.
         let before = tasks(in: listId).first { $0.id == task.id } ?? task
         let request = nextRequestOrder()
+        let edits: [PendingEdit.Kind] = PendingEditQueue.hasSameFields(before, task)
+            ? []
+            : [.update(listID: listId, before: before, after: task)]
         do {
-            let result = try await sendDirectly(request, changing: [task.id]) {
+            let result = try await sendDirectly(request, changing: [task.id], edits: edits) {
                 try await api.updateTask(listId: listId, taskId: task.id, task: task)
             }
             guard isSignedIn else { return }
             commitSavedTask(result, to: listId)
             await syncDueDateNotificationsIfNeeded()
         } catch {
-            guard isSignedIn else { return }
+            guard isSignedIn, !(error is SessionEndedError) else { return }
             if canQueue(after: error) {
                 markRequestFailedOffline()
-                if !PendingEditQueue.hasSameFields(before, task) {
-                    queueEdit(.update(listID: listId, before: before, after: task), failedRequest: request)
+                if let edit = edits.first {
+                    queueEdit(edit, failedRequest: request)
                     showQueuedUpdates(of: task.id)
                 }
                 await syncDueDateNotificationsIfNeeded()
                 return
             }
-            handleError(error)
+            handleUnsavedEdit(error, edits, request: request)
         }
     }
 
@@ -1993,20 +2037,23 @@ final class AppState {
             await deleteTaskOffline(task, in: listId)
             return
         }
+        let request = nextRequestOrder()
+        let known = tasks(in: listId).first { $0.id == task.id } ?? task
+        let edits = [PendingEdit.Kind.delete(listID: listId, task: known)]
         do {
-            try await sendDirectly(nextRequestOrder(), changing: [task.id]) {
+            try await sendDirectly(request, changing: [task.id], edits: edits) {
                 try await api.deleteTask(listId: listId, taskId: task.id)
             }
             guard isSignedIn else { return }
             await removeDeletedTask(task.id, from: listId)
         } catch {
-            guard isSignedIn else { return }
+            guard isSignedIn, !(error is SessionEndedError) else { return }
             if canQueue(after: error) {
                 markRequestFailedOffline()
                 await deleteTaskOffline(task, in: listId, attempted: true)
                 return
             }
-            handleError(error)
+            handleUnsavedEdit(error, edits, request: request)
         }
     }
 
@@ -2280,6 +2327,13 @@ final class AppState {
                 if let failure, Self.endsSession(failure) {
                     // Kept with the moves behind it for the next sign-in.
                     handleError(failure)
+                    if queuedMoves.first === move {
+                        // The access is being revoked, which signs out on its
+                        // own: these can't be sent any more, and whoever
+                        // waits for them must not wait forever.
+                        queuedMoves = []
+                        moveSender = nil
+                    }
                     return
                 }
             }
@@ -2444,7 +2498,8 @@ final class AppState {
             let moved = try await sendDirectly(
                 request,
                 changing: movedIDs,
-                movingBetween: [sourceListID, destinationListID]
+                movingBetween: [sourceListID, destinationListID],
+                edits: [queuedMove]
             ) {
                 try await api.moveTask(
                     listId: sourceListID,
@@ -2458,7 +2513,11 @@ final class AppState {
             adoptStamp(ofMoved: moved, in: destinationListID)
             await moveReminders(ofTaskIDs: movedIDs, from: sourceListID, to: destinationListID)
         } catch {
-            guard isSignedIn else { return }
+            guard isSignedIn, !(error is SessionEndedError) else { return }
+            if Self.endsSession(error) {
+                handleUnsavedEdit(error, [queuedMove], request: request)
+                return
+            }
             if canQueue(after: error) {
                 markRequestFailedOffline()
                 queueEdit(queuedMove, failedRequest: request)
@@ -2474,7 +2533,7 @@ final class AppState {
                 tasks.removeAll { movedIDSet.contains($0.id) }
                 tasks.insert(contentsOf: movedTasks, at: min(originalIndex, tasks.endIndex))
             }
-            handleError(error)
+            handleUnsavedEdit(error, [queuedMove], request: request)
         }
     }
 
@@ -2873,7 +2932,8 @@ final class AppState {
         _ kind: PendingEdit.Kind,
         failedRequest: Int? = nil,
         attempted: Bool? = nil,
-        knownIDs: [String]? = nil
+        knownIDs: [String]? = nil,
+        startsSync: Bool = true
     ) {
         let attempted = attempted ?? (failedRequest != nil)
         if let failedRequest {
@@ -2889,9 +2949,45 @@ final class AppState {
         // offline relaunch shows it too. The queue is not re-applied at
         // launch, so it is never applied twice.
         scheduleTaskCacheSave()
-        if isNetworkPathSatisfied, !lastRequestFailedOffline {
+        if startsSync, isNetworkPathSatisfied, !lastRequestFailedOffline {
             startPendingEditSync()
         }
+        finishSignOutIfNothingWaits()
+    }
+
+    /// Queues edits whose direct request can't be repeated in this session,
+    /// just before it ends: they are saved and sent once the same account
+    /// signs in again. `attempted` says Google may have the first of them.
+    private func queueForNextSignIn(
+        _ edits: [PendingEdit.Kind],
+        request: Int,
+        attempted: Bool,
+        knownIDs: [String]? = nil
+    ) {
+        guard isSignedIn, !isDemoMode, !isDisconnecting else { return }
+        for (index, kind) in edits.enumerated() {
+            let isAttempted = attempted && index == 0
+            queueEdit(
+                kind,
+                failedRequest: request,
+                attempted: isAttempted,
+                knownIDs: isAttempted ? knownIDs : nil,
+                startsSync: false
+            )
+        }
+    }
+
+    /// Google refused a direct request. When that ends the session, `edits`
+    /// (what the request, and those that were to follow it, change) wait for
+    /// the next sign-in; otherwise they are given up, and a sign-out waiting
+    /// for them is called off, since it would hide the error.
+    private func handleUnsavedEdit(_ error: Error, _ edits: [PendingEdit.Kind], request: Int) {
+        if Self.endsSession(error) {
+            queueForNextSignIn(edits, request: request, attempted: false)
+        } else {
+            pendingSignOut = nil
+        }
+        handleError(error)
     }
 
     /// Adds an edit, already on screen, behind those in the queue.
@@ -2959,11 +3055,18 @@ final class AppState {
     // MARK: Requests sent directly
 
     /// What a request sent straight to Google changes: tasks, and the lists
-    /// a task moves between.
+    /// a task moves between. `edits` are the same as queued edits, with those
+    /// that follow it, for when the session ends before the answer.
     private struct UnansweredRequest {
         let taskIDs: Set<String>
         let listIDs: Set<String>
+        let edits: [PendingEdit.Kind]
+        let knownIDs: [String]?
     }
+
+    /// The answer to a direct request came after its session ended: whatever
+    /// it says, it must not touch the state of the next one.
+    private struct SessionEndedError: Error {}
 
     /// Each request sent straight to Google that has no answer yet, by the
     /// order they were made in. Later changes to the same tasks are queued
@@ -2986,14 +3089,28 @@ final class AppState {
         _ order: Int,
         changing taskIDs: [String] = [],
         movingBetween listIDs: [String] = [],
+        edits: [PendingEdit.Kind],
+        knownIDs: [String]? = nil,
         _ request: @MainActor () async throws -> Answer
     ) async throws -> Answer {
-        unansweredRequests[order] = UnansweredRequest(taskIDs: Set(taskIDs), listIDs: Set(listIDs))
+        let generation = sessionGeneration
+        unansweredRequests[order] = UnansweredRequest(
+            taskIDs: Set(taskIDs),
+            listIDs: Set(listIDs),
+            edits: edits,
+            knownIDs: knownIDs
+        )
         defer {
             unansweredRequests[order] = nil
             if unansweredRequests.isEmpty { resumeUnansweredRequestWaiters() }
         }
-        return try await request()
+        do {
+            let answer = try await request()
+            guard generation == sessionGeneration else { throw SessionEndedError() }
+            return answer
+        } catch {
+            throw generation == sessionGeneration ? error : SessionEndedError()
+        }
     }
 
     private func waitForUnansweredRequests() async {
@@ -3017,6 +3134,7 @@ final class AppState {
         pendingEdits.rebaseUpdates(of: task.id, onto: task)
         pendingEdits.rebase(taskID: task.id, updated: task.updated)
         savePendingEdits()
+        defer { finishSignOutIfNothingWaits() }
         let shown = pendingEdits.lastUpdate(of: task.id) ?? task
         commitTaskChange(to: listID) { tasks in
             if let index = tasks.firstIndex(where: { $0.id == task.id }) {
@@ -3054,6 +3172,10 @@ final class AppState {
         // A new path is worth a try even if the last request failed.
         lastRequestFailedOffline = false
         startPendingEditSync()
+        if isSignedIn, !keptEdits.isEmpty, pendingEdits.isEmpty {
+            // Edits whose account is not confirmed yet: the lists tell.
+            Task { [weak self] in await self?.loadTaskLists() }
+        }
     }
 
     private func savePendingEdits() {
@@ -3076,22 +3198,15 @@ final class AppState {
         ))
     }
 
-    /// Reloads the queue and conflicts saved by the previous launch. The
-    /// saved task cache already shows those edits, so nothing is re-applied.
-    /// A queue saved for another account is deleted unread.
+    /// Reloads the queue and conflicts saved by the previous launch, if they
+    /// are this account's (`claimKeptEdits()`). The saved task cache already
+    /// shows those edits, so nothing is re-applied.
     private func restorePendingEdits() {
-        guard !isDemoMode, let snapshot = pendingEditStore.load() else { return }
-        if hasSameEmail(as: snapshot) == false {
-            pendingEditStore.clear()
-            return
-        }
-        keptEdits = snapshot.kept ?? []
-        for id in snapshot.widgetCompletionIDs ?? [] {
-            takenWidgetCompletions[id] = ""
-        }
-        noteTakenWidgetCompletions()
-        pendingEdits = snapshot.queue
-        pendingEditConflicts = snapshot.conflicts
+        guard !isDemoMode, let saved = pendingEditStore.load() else { return }
+        var own = saved
+        own.kept = nil
+        keptEdits = (saved.kept ?? []) + [own].filter { !$0.isEmpty }
+        claimKeptEdits()
     }
 
     // MARK: - Widget completions made offline
@@ -3287,8 +3402,12 @@ final class AppState {
         }
         pendingSignOut = kind
         let generation = sessionGeneration
-        await flushPendingMoves()
-        guard generation == sessionGeneration, pendingSignOut != nil else { return }
+        // Requests in flight first: one that fails now joins the queue.
+        repeat {
+            await flushPendingMoves()
+            await waitForUnansweredRequests()
+            guard generation == sessionGeneration, pendingSignOut != nil else { return }
+        } while moveSender != nil || !unansweredRequests.isEmpty
         guard !pendingEdits.isEmpty else {
             await finishPendingSignOut()
             return
@@ -3303,7 +3422,7 @@ final class AppState {
         pendingSignOut = nil
     }
 
-    /// Called by the replay once the queue is empty: signs out as asked, or
+    /// Called once nothing is left to send: signs out as asked, or
     /// stops when conflicts still need a decision.
     private func finishPendingSignOut() async {
         guard let kind = pendingSignOut else { return }
@@ -3313,6 +3432,17 @@ final class AppState {
             return
         }
         await performSignOut(kind)
+    }
+
+    /// Finishes a waiting sign-out when the last change it waited for went
+    /// without a sync, such as a completion taken back: no replay comes to do
+    /// it, and it must not catch the user at some later sync.
+    private func finishSignOutIfNothingWaits() {
+        guard pendingSignOut != nil, pendingEditSyncTask == nil, unsentChangeCount == 0 else { return }
+        Task { [weak self] in
+            guard let self, self.pendingEditSyncTask == nil, self.unsentChangeCount == 0 else { return }
+            await self.finishPendingSignOut()
+        }
     }
 
     // Each fits the one-line strip at the popover's normal width.
@@ -3335,12 +3465,7 @@ final class AppState {
     func completeSignIn(profile: GoogleAccountProfile?) async {
         isSignedIn = true
         googleAccountProfile = profile
-        if !isDemoMode, let saved = pendingEditStore.load() {
-            var own = saved
-            own.kept = nil
-            keptEdits = (saved.kept ?? []) + [own].filter { !$0.isEmpty }
-            claimKeptEdits()
-        }
+        restorePendingEdits()
         importWidgetCompletions()
         await loadTaskLists()
     }
@@ -3430,6 +3555,8 @@ final class AppState {
             if isFinished || generation != self.sessionGeneration, !self.isOffline {
                 self.startPendingEditSync()
             }
+            // The queue emptied while a replay was stopping.
+            self.finishSignOutIfNothingWaits()
         }
     }
 
@@ -3682,8 +3809,19 @@ final class AppState {
                 }
                 return .sent
 
-            case let .update(listID, _, after):
-                let result = try await api.updateTask(listId: listID, taskId: after.id, task: after)
+            case let .update(listID, before, after):
+                var sent = after
+                if !checkingConflicts, let latest = try await api.listTasks(
+                    listId: listID,
+                    showCompleted: true,
+                    showHidden: true
+                ).first(where: { $0.id == after.id }) {
+                    // An update sends every field: keeping mine must not put
+                    // back those only the other device changed.
+                    sent = latest.applyingChanges(from: before, to: after)
+                    guard generation == sessionGeneration else { return .stopped }
+                }
+                let result = try await api.updateTask(listId: listID, taskId: after.id, task: sent)
                 guard isSignedIn else { return .stopped }
                 recordWrite(result)
                 return .sent
@@ -3928,7 +4066,8 @@ final class AppState {
     }
 
     /// Settles a conflict: `keepingMine` sends the queued edit without the
-    /// conflict check; otherwise it is discarded and Google's copy stays.
+    /// conflict check, an update as Google's copy with only the fields it
+    /// changed; otherwise it is discarded and Google's copy stays.
     /// A task or list to create goes back through the queue instead, which
     /// knows how to follow it with a completion and how to retry it without
     /// creating it twice when the reply is lost.
@@ -3974,6 +4113,10 @@ final class AppState {
         case .conflict(let reason, _):
             if case let .failed(message) = reason {
                 errorMessage = message
+            } else if let index = pendingEditConflicts.firstIndex(where: { $0.id == id }) {
+                // Deleted there since: the next Review says so.
+                pendingEditConflicts[index] = PendingEditConflict(edit: conflict.edit, serverTask: nil, reason: reason)
+                savePendingEdits()
             }
         case .stopped:
             return

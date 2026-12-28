@@ -57,6 +57,19 @@ final class PendingEditPresentationTests: XCTestCase {
         )
     }
 
+    func testAWaitingSignOutAlwaysShowsAStrip() {
+        XCTAssertEqual(
+            PendingEditPresentation.stripStyle(
+                progress: nil,
+                isOffline: false,
+                queuedCount: 0,
+                conflictCount: 0,
+                isSignOutWaiting: true
+            ),
+            .waiting
+        )
+    }
+
     // MARK: Conflict alerts
 
     func testChangedElsewhereOffersKeepMineAndShowsGooglesVersion() {
@@ -76,6 +89,36 @@ final class PendingEditPresentationTests: XCTestCase {
         XCTAssertEqual(alert.keepMineTitle, "Keep Mine")
         XCTAssertEqual(alert.keepGooglesTitle, "Keep Google's")
         XCTAssertEqual(alert.laterTitle, "Later")
+    }
+
+    /// With the same title, the question would not show what else is there.
+    func testChangedElsewhereNamesTheOtherFieldsChangedThere() {
+        var server = task("Buy milk", completed: true)
+        server.notes = "Two litres"
+        server.due = "2026-12-30T00:00:00.000Z"
+        let conflict = PendingEditConflict(
+            edit: PendingEdit(kind: .update(listID: "l", before: task("Buy milk"), after: task("Buy oat milk"))),
+            serverTask: server,
+            reason: .changedElsewhere
+        )
+
+        XCTAssertEqual(
+            PendingEditPresentation.conflictAlert(for: conflict).informativeText,
+            "Your change: Title: Buy milk → Buy oat milk.\nGoogle Tasks now has: “Buy milk”."
+                + "\nAlso changed there: notes, due date, marked completed."
+        )
+    }
+
+    func testAWidgetCompletionDoesNotClaimTheNotesChanged() {
+        var server = task("Buy soy milk")
+        server.notes = "Two litres"
+        let conflict = PendingEditConflict(
+            edit: PendingEdit(kind: .complete(listID: "l", task: task("Buy milk"))),
+            serverTask: server,
+            reason: .changedElsewhere
+        )
+
+        XCTAssertFalse(PendingEditPresentation.conflictAlert(for: conflict).informativeText.contains("notes"))
     }
 
     func testAnEditOfATaskDeletedElsewhereCanRecreateIt() {

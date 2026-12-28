@@ -453,4 +453,332 @@ final class AppStateSignOutWithQueueTests: OfflineEditTestCase {
         XCTAssertEqual(state.pendingEditCount, 0)
         XCTAssertNil(state.errorMessage)
     }
+
+    // MARK: - Changes sent directly when the session expires
+
+    private func onlineState() async -> AppState {
+        saveProfile("me@example.com")
+        let state = makeState()
+        await state.loadTaskLists()
+        await state.selectList("list2")
+        await state.selectList("list1")
+        return state
+    }
+
+    private func signInAgain(_ state: AppState) async {
+        signIn()
+        await state.completeSignIn(profile: me)
+        await state.waitForPendingEditSync()
+    }
+
+    private struct DirectEdit {
+        let write: String
+        let make: @MainActor (AppState, AppStateSignOutWithQueueTests) async throws -> Void
+        /// Whether Google has it, once.
+        let isSaved: @MainActor (ServerTasksAPI) async -> Bool
+    }
+
+    /// Every kind of edit that goes straight to Google while online.
+    private var directEdits: [DirectEdit] {
+        [
+            DirectEdit(write: "create list1 Water plants") { state, _ in
+                _ = await state.addTask(title: "Water plants")
+            } isSaved: { api in
+                await api.serverTasks(in: "list1").filter { $0.title == "Water plants" }.count == 1
+            },
+            DirectEdit(write: "create list1 Oat milk under t1") { state, _ in
+                _ = await state.addSubtask(title: "Oat milk", parentId: "t1")
+            } isSaved: { api in
+                await api.serverTasks(in: "list1").filter { $0.title == "Oat milk" }.map(\.parent) == ["t1"]
+            },
+            DirectEdit(write: "update t1 Buy milk completed") { state, test in
+                await state.toggleTask(try XCTUnwrap(test.liveTask("t1", in: state)))
+            } isSaved: { api in
+                await api.serverTasks(in: "list1").filter { ["t1", "t1a"].contains($0.id) }.allSatisfy(\.isCompleted)
+            },
+            DirectEdit(write: "update t2 Call Sam back") { state, test in
+                var task = try XCTUnwrap(test.liveTask("t2", in: state))
+                task.title = "Call Sam back"
+                await state.updateTask(task)
+            } isSaved: { api in
+                await api.serverTasks(in: "list1").first { $0.id == "t2" }?.title == "Call Sam back"
+            },
+            DirectEdit(write: "delete t2") { state, test in
+                await state.deleteTask(try XCTUnwrap(test.liveTask("t2", in: state)))
+            } isSaved: { api in
+                await !api.serverTasks(in: "list1").contains { $0.id == "t2" }
+            },
+            DirectEdit(write: "move t1 to list2") { state, test in
+                await state.moveTask(try XCTUnwrap(test.liveTask("t1", in: state)), toList: "list2")
+            } isSaved: { api in
+                await api.serverTasks(in: "list2").filter { ["t1", "t1a"].contains($0.id) }.count == 2
+            },
+            DirectEdit(write: "createList Groceries") { state, _ in
+                _ = await state.createTaskList(title: "Groceries")
+            } isSaved: { api in
+                await api.serverLists().filter { $0.title == "Groceries" }.count == 1
+            },
+        ]
+    }
+
+    func testAnEditRefusedForAnExpiredSessionIsSentAfterSigningInAgain() async throws {
+        for edit in directEdits {
+            try await tearDown()
+            try await setUp()
+            let state = await onlineState()
+            await api.failWrite(startingWith: edit.write, with: APIError.unauthorized)
+            try await edit.make(state, self)
+            XCTAssertFalse(state.isSignedIn, edit.write)
+            let isAttempted = editStore.snapshot?.queue.edits.contains { $0.sendAttempted == true }
+            XCTAssertEqual(isAttempted, false, "\(edit.write): refused, so Google does not have it")
+
+            await signInAgain(state)
+
+            let isSaved = await edit.isSaved(api)
+            XCTAssertTrue(isSaved, edit.write)
+            XCTAssertEqual(state.pendingEditCount, 0, edit.write)
+            XCTAssertEqual(state.pendingEditConflicts, [], edit.write)
+        }
+    }
+
+    /// The session ends, by another request, while an edit has no answer.
+    /// Google got the edit in one round, and did not in the other.
+    func testAnEditUnansweredWhenTheSessionEndsIsSavedOnce() async throws {
+        for (edit, reachesGoogle) in directEdits.flatMap({ [($0, true), ($0, false)] }) {
+            try await tearDown()
+            try await setUp()
+            let name = "\(edit.write), reaches Google: \(reachesGoogle)"
+            let state = await onlineState()
+            await api.pause(beforeWrite: 1)
+            let making = Task { try await edit.make(state, self) }
+            await waitUntil { [api] in await api!.isPaused }
+            await api.failWrite(startingWith: "update t3", with: APIError.unauthorized)
+            await state.toggleTask(try XCTUnwrap(liveTask("t3", in: state)))
+            XCTAssertFalse(state.isSignedIn, name)
+
+            if !reachesGoogle { await api.setOffline(true) }
+            await api.resume()
+            try await making.value
+            await api.setOffline(false)
+            await signInAgain(state)
+
+            let isSaved = await edit.isSaved(api)
+            XCTAssertTrue(isSaved, name)
+            let t3 = await api.serverTasks(in: "list1").first { $0.id == "t3" }
+            XCTAssertEqual(t3?.isCompleted, true, name)
+            XCTAssertEqual(state.pendingEditCount, 0, name)
+            XCTAssertEqual(state.pendingEditConflicts, [], name)
+        }
+    }
+
+    /// The answer comes when the user is signed in again: the edit was
+    /// already queued when the session ended.
+    func testAnAnswerFromTheLastSessionChangesNothingInTheNext() async throws {
+        let state = await onlineState()
+        await api.loseReply(startingWith: "create list1 Water plants", hanging: true)
+        let adding = Task { await state.addTask(title: "Water plants") }
+        await waitUntil { [api] in await api!.isPaused }
+        await api.failWrite(startingWith: "update t3", with: APIError.unauthorized)
+        await state.toggleTask(try XCTUnwrap(liveTask("t3", in: state)))
+        await signInAgain(state)
+
+        await api.resume()
+        let late = await adding.value
+        await state.waitForPendingEditSync()
+
+        XCTAssertNil(late)
+        XCTAssertFalse(state.isOffline)
+        let server = await api.serverTasks(in: "list1")
+        XCTAssertEqual(server.filter { $0.title == "Water plants" }.count, 1)
+        XCTAssertEqual(state.tasks.filter { $0.title == "Water plants" }.count, 1)
+    }
+
+    func testASubtaskRefusedForAnExpiredSessionIsCompletedAfterSigningInAgain() async throws {
+        let state = await onlineState()
+        await api.failWrite(startingWith: "update t1a", with: APIError.unauthorized)
+        await state.toggleTask(try XCTUnwrap(liveTask("t1", in: state)))
+        XCTAssertFalse(state.isSignedIn)
+        XCTAssertEqual(editStore.snapshot?.queue.edits.map(\.taskID), ["t1a"], "t1 was saved")
+
+        await signInAgain(state)
+
+        let server = await api.serverTasks(in: "list1").filter { ["t1", "t1a"].contains($0.id) }
+        XCTAssertEqual(server.map(\.isCompleted), [true, true])
+        XCTAssertEqual(state.pendingEditConflicts, [])
+    }
+
+    // MARK: - Signing out with requests in flight
+
+    func testARequestInFlightCountsAndIsWaitedForBeforeSigningOut() async throws {
+        for isLost in [false, true] {
+            try await tearDown()
+            try await setUp()
+            let state = await onlineState()
+            await api.pause(beforeWrite: 1)
+            let updating = Task { await state.toggleTask(try XCTUnwrap(self.liveTask("t2", in: state))) }
+            await waitUntil { [api] in await api!.isPaused }
+
+            XCTAssertTrue(state.requiresSignOutConfirmation)
+            XCTAssertEqual(state.unsyncedChangeCount, 1)
+            let signOut = Task { await state.signOutAfterSync() }
+            await waitUntil { await MainActor.run { state.pendingSignOut != nil } }
+            XCTAssertTrue(state.isSignedIn)
+            XCTAssertEqual(state.pendingEditStatusMessage, "Waiting for Google to save your changes…")
+
+            if isLost {
+                await api.failWrite(
+                    startingWith: "update t2",
+                    with: APIError.networkError(URLError(.networkConnectionLost))
+                )
+            }
+            await api.resume()
+            try await updating.value
+            await signOut.value
+            await state.waitForPendingEditSync()
+
+            let server = await api.serverTasks(in: "list1").first { $0.id == "t2" }
+            XCTAssertEqual(server?.isCompleted, true, "lost first: \(isLost)")
+            XCTAssertFalse(state.isSignedIn)
+        }
+    }
+
+    func testAnEditRefusedWhileASignOutWaitsCallsItOff() async throws {
+        let state = await onlineState()
+        await api.pause(beforeWrite: 1)
+        let updating = Task { await state.toggleTask(try XCTUnwrap(self.liveTask("t2", in: state))) }
+        await waitUntil { [api] in await api!.isPaused }
+        let signOut = Task { await state.signOutAfterSync() }
+        await waitUntil { await MainActor.run { state.pendingSignOut != nil } }
+
+        await api.failWrite(startingWith: "update t2", with: APIError.serverError(400, "Bad request"))
+        await api.resume()
+        try await updating.value
+        await signOut.value
+
+        XCTAssertTrue(state.isSignedIn)
+        XCTAssertNil(state.pendingSignOut)
+        XCTAssertEqual(state.errorMessage, "Server error 400: Bad request")
+    }
+
+    /// While the access is being revoked, a refused move ends no session of
+    /// its own; waiting for the moves must still end.
+    func testAMoveRefusedWhileAccessIsBeingRevokedIsNotWaitedForForever() async throws {
+        let answer = DispatchSemaphore(value: 0)
+        MockURLProtocol.requestHandler = { request in
+            answer.wait()
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data())
+        }
+        defer { MockURLProtocol.reset() }
+        let state = await onlineState()
+        await api.pause(beforeWrite: 1)
+        let moving = Task { await state.moveTask(try XCTUnwrap(self.liveTask("t3", in: state)), toParent: nil, after: nil) }
+        await waitUntil { [api] in await api!.isPaused }
+        let disconnecting = Task { await state.disconnectGoogleAccount() }
+        await waitUntil { !MockURLProtocol.requestLog.isEmpty }
+        XCTAssertTrue(state.isDisconnecting)
+        await api.failWrite(startingWith: "move t3", with: APIError.unauthorized)
+
+        await api.resume()
+        try await moving.value
+        await state.flushPendingMoves()
+
+        XCTAssertTrue(state.isDisconnecting)
+        answer.signal()
+        await disconnecting.value
+        XCTAssertFalse(state.isSignedIn)
+    }
+
+    // MARK: - A waiting sign-out whose last change is taken back
+
+    func testTakingBackTheLastChangeFinishesTheWaitingSignOut() async throws {
+        let state = await makeOfflineState()
+        await state.toggleTask(try XCTUnwrap(liveTask("t2", in: state)))
+        await state.signOutAfterSync()
+        await state.waitForPendingEditSync()
+        XCTAssertEqual(state.pendingSignOut, .signOut)
+
+        await state.toggleTask(try XCTUnwrap(liveTask("t2", in: state)))
+        await waitUntil { await MainActor.run { !state.isSignedIn } }
+
+        XCTAssertFalse(state.isSignedIn)
+        XCTAssertNil(state.pendingSignOut)
+        let writes = await api.writes
+        XCTAssertEqual(writes, [])
+    }
+
+    func testTakingBackTheLastChangeAfterCancellingStaysSignedIn() async throws {
+        let state = await makeOfflineState()
+        await state.toggleTask(try XCTUnwrap(liveTask("t2", in: state)))
+        await state.signOutAfterSync()
+        await state.waitForPendingEditSync()
+        state.cancelPendingSignOut()
+
+        await state.toggleTask(try XCTUnwrap(liveTask("t2", in: state)))
+        await goOnline(state)
+
+        XCTAssertTrue(state.isSignedIn)
+    }
+
+    // MARK: - A relaunch that does not know the account
+
+    func testEditsSavedForAnotherAccountAreNotSentWhenTheRelaunchKnowsNoEmail() async throws {
+        saveProfile("me@example.com")
+        let first = await makeOfflineState()
+        await first.toggleTask(try XCTUnwrap(liveTask("t2", in: first)))
+        _ = await first.createTaskList(title: "Groceries")
+        let mine = await (api.serverLists(), api.serverTasks(in: "list1"))
+        try? keychain.deleteAll()
+        signIn()
+        cacheStore = InMemoryTaskCacheStore()
+        monitor = FakeNetworkMonitor()
+        await api.switchAccount(taskLists: [Self.list("other1", "Theirs")], tasksByListID: ["other1": []])
+        await api.setOffline(false)
+
+        let relaunched = makeState()
+        await relaunched.loadTaskLists()
+        await relaunched.waitForPendingEditSync()
+
+        XCTAssertNil(relaunched.googleAccountProfile)
+        var writes = await api.writes
+        XCTAssertEqual(writes, [])
+        XCTAssertEqual(relaunched.pendingEditConflicts, [], "not shown to someone else")
+
+        // Their own account still gets them.
+        relaunched.signOut()
+        await api.switchAccount(taskLists: mine.0, tasksByListID: ["list1": mine.1])
+        await signInAgain(relaunched)
+        writes = await api.writes
+        XCTAssertEqual(writes, ["update t2 Call Sam completed", "createList Groceries"])
+    }
+
+    /// Launched offline with no saved lists to tell the account by.
+    func testEditsOfAnUnconfirmedAccountAreSentOnceTheConnectionReturns() async throws {
+        let first = await makeOfflineState()
+        try await queueTwoEdits(in: first)
+        saveProfile("me@example.com")
+        cacheStore = InMemoryTaskCacheStore()
+
+        let relaunched = makeState()
+        XCTAssertEqual(relaunched.pendingEditCount, 0)
+        await goOnline(relaunched)
+        await waitUntil { [api] in await api!.writes.count == 2 }
+        await relaunched.waitForPendingEditSync()
+
+        let writes = await api.writes
+        XCTAssertEqual(writes, bothWrites)
+    }
+
+    func testAnOfflineRelaunchWithoutAnEmailShowsAndSendsItsQueue() async throws {
+        let first = await makeOfflineState()
+        try await queueTwoEdits(in: first)
+        await waitUntil { [cacheStore] in cacheStore!.snapshot?.tasksByListID["list1"]?.contains { $0.isCompleted } == true }
+
+        let relaunched = makeState()
+        XCTAssertEqual(relaunched.pendingEditCount, 2)
+        XCTAssertEqual(relaunched.pendingEditStatusMessage, "Offline. 2 changes will sync when you're back online.")
+        await goOnline(relaunched)
+
+        let writes = await api.writes
+        XCTAssertEqual(writes, bothWrites)
+    }
 }

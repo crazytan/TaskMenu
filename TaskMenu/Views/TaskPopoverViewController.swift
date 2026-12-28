@@ -463,7 +463,8 @@ final class TaskPopoverViewController: NSViewController {
             progress: appState.pendingEditSyncProgress,
             isOffline: appState.isOffline,
             queuedCount: appState.pendingEditCount,
-            conflictCount: appState.pendingEditConflicts.count
+            conflictCount: appState.pendingEditConflicts.count,
+            isSignOutWaiting: appState.pendingSignOut != nil
         )
     }
 
@@ -535,9 +536,10 @@ final class TaskPopoverViewController: NSViewController {
             bar.setAccessibilityLabel("Sync progress")
             stack.addArrangedSubview(bar)
         }
-        if appState.pendingSignOut != nil {
-            // "Sync and Sign Out" is waiting on this queue.
-            let cancel = NSButton(title: "Cancel Sign Out", target: self, action: #selector(cancelPendingSignOut))
+        if let pendingSignOut = appState.pendingSignOut {
+            // "Sync and Sign Out" (or "… Disconnect") is waiting on this queue.
+            let title = pendingSignOut == .disconnect ? "Cancel Disconnect" : "Cancel Sign Out"
+            let cancel = NSButton(title: title, target: self, action: #selector(cancelPendingSignOut))
             cancel.bezelStyle = .rounded
             cancel.controlSize = .small
             cancel.setContentCompressionResistancePriority(.required, for: .horizontal)

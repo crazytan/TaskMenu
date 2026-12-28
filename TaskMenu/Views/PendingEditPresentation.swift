@@ -12,7 +12,8 @@ enum PendingEditPresentation {
     /// What the strip is showing, which picks its symbol and tint.
     enum StripStyle: Equatable {
         case offline
-        /// Queued while online, for the next try.
+        /// Queued while online, for the next try, or a sign-out waiting for
+        /// requests in flight.
         case waiting
         case syncing(fractionCompleted: Double)
         case conflicts
@@ -22,10 +23,12 @@ enum PendingEditPresentation {
         progress: PendingEditSyncProgress?,
         isOffline: Bool,
         queuedCount: Int,
-        conflictCount: Int
+        conflictCount: Int,
+        isSignOutWaiting: Bool = false
     ) -> StripStyle? {
         if let progress { return .syncing(fractionCompleted: progress.fractionCompleted) }
         if queuedCount > 0 { return isOffline ? .offline : .waiting }
+        if isSignOutWaiting { return .waiting }
         if conflictCount > 0 { return .conflicts }
         return nil
     }
@@ -47,6 +50,10 @@ enum PendingEditPresentation {
             var informative = change
             if let serverTask = conflict.serverTask {
                 informative += "\nGoogle Tasks now has: “\(serverTask.title)”."
+                let changes = changesElsewhere(for: conflict.edit, serverTask: serverTask)
+                if !changes.isEmpty {
+                    informative += "\nAlso changed there: \(changes.joined(separator: ", "))."
+                }
             }
             return ConflictAlert(
                 messageText: "“\(conflict.title)” was changed on another device",
@@ -76,6 +83,21 @@ enum PendingEditPresentation {
                 laterTitle: "Later"
             )
         }
+    }
+
+    /// What Google's copy of a task has besides its title that the copy the
+    /// change was made on did not.
+    private static func changesElsewhere(for edit: PendingEdit, serverTask: TaskItem) -> [String] {
+        guard let base = edit.serverBase else { return [] }
+        var changes: [String] = []
+        // The widget never has the notes.
+        let knowsNotes = if case .complete = edit.kind { false } else { true }
+        if knowsNotes, (base.notes ?? "") != (serverTask.notes ?? "") { changes.append("notes") }
+        if base.due != serverTask.due { changes.append("due date") }
+        if base.isCompleted != serverTask.isCompleted {
+            changes.append(serverTask.isCompleted ? "marked completed" : "marked not completed")
+        }
+        return changes
     }
 
     struct SignOutConfirmation: Equatable {

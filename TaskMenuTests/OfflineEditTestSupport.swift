@@ -91,6 +91,15 @@ actor ServerTasksAPI: TasksAPIProtocol {
         tasksByListID[listID]?[index] = Self.copy(task, updated: Self.elsewhereUpdated)
     }
 
+    /// Changes any field of a task the way another device would.
+    func changeElsewhere(_ taskID: String, in listID: String, _ change: @Sendable (inout TaskItem) -> Void) {
+        guard let index = tasksByListID[listID]?.firstIndex(where: { $0.id == taskID }),
+              var task = tasksByListID[listID]?[index]
+        else { return }
+        change(&task)
+        tasksByListID[listID]?[index] = Self.copy(task, updated: Self.elsewhereUpdated)
+    }
+
     /// Deletes a task the way another device would.
     func deleteElsewhere(_ taskID: String, in listID: String) {
         tasksByListID[listID]?.removeAll { $0.id == taskID }
@@ -421,6 +430,7 @@ class OfflineEditTestCase: XCTestCase {
     }
 
     override func tearDown() async throws {
+        MockURLProtocol.reset()
         try? keychain.deleteAll()
         if let userDefaultsSuiteName {
             userDefaults.removePersistentDomain(forName: userDefaultsSuiteName)

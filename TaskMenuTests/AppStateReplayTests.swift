@@ -498,6 +498,40 @@ final class AppStateReplayTests: OfflineEditTestCase {
             XCTAssertEqual(state.pendingEditConflicts, [])
         }
     }
+
+    // MARK: - Keep Mine sends only what you changed
+
+    func testKeepingMineKeepsTheFieldsOnlyTheOtherDeviceChanged() async throws {
+        let state = await makeOfflineState()
+        await state.toggleTask(try XCTUnwrap(liveTask("t2", in: state)))
+        await api.changeElsewhere("t2", in: "list1") { $0.notes = "Ask about Friday" }
+        await goOnline(state)
+        let conflict = try XCTUnwrap(state.pendingEditConflicts.first)
+        // Changed once more before the answer.
+        await api.changeElsewhere("t2", in: "list1") { $0.due = "2026-12-30T00:00:00.000Z" }
+
+        await state.resolveConflict(conflict.id, keepingMine: true)
+
+        let server = await api.serverTasks(in: "list1").first { $0.id == "t2" }
+        XCTAssertEqual(server?.isCompleted, true)
+        XCTAssertEqual(server?.notes, "Ask about Friday")
+        XCTAssertEqual(server?.due, "2026-12-30T00:00:00.000Z")
+        XCTAssertEqual(state.pendingEditConflicts, [])
+    }
+
+    func testKeepingMineOfATaskDeletedSinceTheConflictOffersToAddItAgain() async throws {
+        let state = await makeOfflineState()
+        await state.toggleTask(try XCTUnwrap(liveTask("t2", in: state)))
+        await api.changeElsewhere("t2", in: "list1") { $0.notes = "Ask about Friday" }
+        await goOnline(state)
+        let conflict = try XCTUnwrap(state.pendingEditConflicts.first)
+        await api.deleteElsewhere("t2", in: "list1")
+
+        await state.resolveConflict(conflict.id, keepingMine: true)
+
+        XCTAssertEqual(state.pendingEditConflicts.map(\.reason), [.deletedElsewhere])
+        XCTAssertEqual(state.pendingEditConflicts.map(\.id), [conflict.id])
+    }
 }
 
 /// A clock the test moves by hand.

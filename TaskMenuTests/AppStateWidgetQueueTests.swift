@@ -331,10 +331,10 @@ final class AppStateWidgetQueueTests: OfflineEditTestCase {
         saveProfile()
         let state = await makeOfflineState()
         await api.setOffline(false)
-        await api.failWrite(startingWith: "update t1", with: APIError.unauthorized)
+        await api.failWrite(startingWith: "renameList", with: APIError.unauthorized)
         monitor.send(true)
         await state.loadTaskLists()
-        try await rename("t1", to: "Buy oat milk", in: state)
+        await state.renameTaskList("list1", to: "Errands")
         XCTAssertFalse(state.isSignedIn)
         XCTAssertNil(editStore.snapshot)
         try widgetTapsOffline("w1", title: "Write report", list: "list2", account: Self.me)
@@ -455,6 +455,7 @@ final class AppStateWidgetQueueTests: OfflineEditTestCase {
     // MARK: Quitting between the two files
 
     func testTheSharedFileIsOnlyChangedAfterTheAppSavedItsQueue() async throws {
+        saveProfile()
         let state = await makeOfflineState()
         try widgetTapsOffline("w1", title: "Write report", list: "list2")
         // What is left on disk if the app quits right after its own save.
@@ -463,7 +464,6 @@ final class AppStateWidgetQueueTests: OfflineEditTestCase {
         XCTAssertEqual(saved.queue.count, 1)
         XCTAssertEqual(widgetStore.read().count, 1)
 
-        saveProfile()
         cacheStore.snapshot = nil
         let relaunched = makeState()
         XCTAssertEqual(relaunched.pendingEditCount, 1)

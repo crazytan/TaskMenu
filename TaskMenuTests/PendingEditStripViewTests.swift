@@ -170,4 +170,24 @@ final class PendingEditStripViewTests: OfflineEditTestCase {
         await waitUntil { await MainActor.run { self.button("Sign in with Google", in: popover) != nil } }
         XCTAssertNotNil(button("Sign in with Google", in: popover))
     }
+
+    /// Nothing is queued, only a request in flight.
+    func testASignOutWaitingForARequestInFlightCanBeCancelled() async throws {
+        let state = makeState()
+        await state.loadTaskLists()
+        let popover = host(state)
+        await api.pause(beforeWrite: 1)
+        let updating = Task { try await self.rename("t2", to: "Call Sam back", in: state) }
+        await waitUntil { [api] in await api!.isPaused }
+        let signOut = Task { await state.signOutAfterSync(disconnecting: true) }
+        await waitUntil { await MainActor.run { self.button("Cancel Disconnect", in: popover) != nil } }
+
+        try XCTUnwrap(button("Cancel Disconnect", in: popover)).performClick(nil)
+        await api.resume()
+        try await updating.value
+        await signOut.value
+
+        XCTAssertTrue(state.isSignedIn)
+        XCTAssertNil(state.pendingSignOut)
+    }
 }
