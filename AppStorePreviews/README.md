@@ -1,7 +1,7 @@
 # App Store Previews
 
-This directory contains the workflow for producing App Store screenshot assets
-for the TaskMenu macOS listing. It runs in two steps: capture the app, then
+This directory contains the workflow for producing the App Store screenshots and
+the matching app images in the README and on the website. It runs in two steps: capture the app, then
 frame the captures.
 
 ## 1. Capture the sources
@@ -19,8 +19,11 @@ capture would show controls the shipping Mac App Store build does not have. App
 Review rejects screenshots that don't match the current build (guideline 2.3.3).
 
 This launches the app once per screen with `--testing-window --capture <screen>`
-and writes PNGs to `sources/`, cropped to the content except for Settings, whose
-tabs are in its title bar:
+with `--solid`, so the wallpaper does not tint them, and writes PNGs with
+transparent corners to `sources/`, cropped to the content except for Settings,
+whose tabs are in its title bar. The app comes to the front for a few seconds.
+`--app <path>` uses another build, and naming screens (`list task`) captures
+only those:
 
 - `01-list.png` - the task list
 - `02-task.png` - the task edit screen
@@ -39,8 +42,8 @@ else is on screen. Add a screen by extending `TaskMenuApp.CaptureScreen` and the
 python3 AppStorePreviews/generate_previews.py
 ```
 
-Each capture is composited onto a marketing canvas with a menu bar above it and
-headline copy alongside. The list and task screens hang off the status item the
+Each capture is composited onto a pale canvas with a menu bar above it, a soft
+shadow, and headline copy alongside. The list and task screens hang off the status item the
 way the real popover does; Settings is framed on its own because it is a real
 window, not a popover.
 
@@ -48,7 +51,12 @@ Captures are placed as-is. Nothing is painted over the UI, so a preview cannot
 drift from what the app actually renders - re-run step 1 after UI changes and
 the previews follow.
 
-The script writes three PNGs at `2880x1800`, plus resized copies in:
+`--web` writes the list and task images for the README (`screenshots/`) and the
+website (`docs/assets/`) in the same look, without copy. `--store` writes only
+the App Store set. With neither, it writes both. The website publishes as soon
+as `docs/` reaches `main`, so commit new images there with the release.
+
+The App Store half writes three PNGs at `2880x1800`, plus resized copies in:
 
 - `2560x1600/`
 - `1440x900/`

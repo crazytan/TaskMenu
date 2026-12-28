@@ -32,8 +32,8 @@
 TaskMenu keeps your Google Tasks a click away while you work. Open a compact popover from the menu bar, add a task, check off a subtask, or compare two lists side by side. It stays out of the Dock and syncs changes directly with your Google account.
 
 <p align="center">
-  <img src="screenshots/task-list.png" alt="TaskMenu task list popover with quick add, scheduled dates, a deadline and notes" width="320" />
-  <img src="screenshots/task-detail.png" alt="TaskMenu task editor with formatted notes, a scheduled date, a deadline and subtasks" width="320" />
+  <img src="screenshots/task-list.png" alt="TaskMenu task list popover with quick add, scheduled dates, a deadline and notes" width="400" />
+  <img src="screenshots/task-detail.png" alt="TaskMenu task editor with formatted notes, a scheduled date, a deadline and subtasks" width="400" />
 </p>
 
 ## Features

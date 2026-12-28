@@ -144,13 +144,12 @@ h3 { font-size: var(--text-lg); letter-spacing: -0.015em; }
 .actions + .meta { margin-top: var(--space-md); }
 .product-figure { display: grid; gap: var(--space-md); }
 .product-stage {
-  background: var(--color-stage);
+  width: min(100%, 30rem);
+  margin-inline: auto;
   border-radius: var(--radius-stage);
-  padding: var(--space-md);
-  display: grid;
-  place-items: center;
+  overflow: hidden;
 }
-.product-stage img { width: min(100%, 20rem); }
+.product-stage img { width: 100%; }
 figcaption { font-size: var(--text-sm); color: var(--color-muted); text-align: center; }
 .overview {
   padding-block: var(--space-2xl) var(--space-4xl);
@@ -173,7 +172,6 @@ kbd {
 }
 .detail-section { background: var(--color-surface); padding-block: var(--space-3xl); }
 .detail-grid { display: grid; gap: var(--space-2xl); align-items: center; }
-.detail-stage { background: var(--color-paper); }
 .detail-copy { display: grid; gap: var(--space-lg); }
 .detail-copy > p { max-width: 45ch; color: var(--color-muted); }
 .detail-points { padding: 0; margin: 0; list-style: none; display: grid; gap: var(--space-md); }
@@ -209,7 +207,6 @@ pre { margin: var(--space-sm) 0 var(--space-md); white-space: pre-wrap; overflow
 .footer a:hover { text-decoration: underline; }
 @media (min-width: 40rem) {
   .wrap { width: min(100% - var(--space-3xl), 69rem); }
-  .product-stage { padding: var(--space-2xl); }
   .capabilities { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
@@ -217,7 +214,6 @@ pre { margin: var(--space-sm) 0 var(--space-md); white-space: pre-wrap; overflow
   .nav { padding-block: var(--space-xl); }
   .hero { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: var(--space-3xl); padding-block: var(--space-2xl) var(--space-4xl); }
   .hero-copy { gap: var(--space-xl); }
-  .hero .product-stage { padding-block: var(--space-xl); }
   .detail-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-4xl); }
   .detail-copy { order: 2; }
   .detail-section { padding-block: var(--space-4xl); }

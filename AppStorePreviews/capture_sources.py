@@ -6,16 +6,22 @@ no demo banner, and never a real Google account's tasks. The app prints the
 window it wants captured, so this grabs that exact window rather than trying to
 find it in a screenshot of the whole display.
 
-Run from the repository root after building Debug:
+Run from the repository root after building the App Store configuration:
 
     python3 AppStorePreviews/capture_sources.py
+
+`--app <path>` captures another build, for trying out a layout, and naming
+screens (`list task`) captures only those.
 """
 
 from __future__ import annotations
 
+import argparse
 import re
+import os
 import subprocess
 import sys
+import signal
 import tempfile
 import time
 from pathlib import Path
@@ -55,24 +61,22 @@ def built_app() -> Path:
 
 
 def capture(app: Path, screen: str, destination: Path) -> None:
-    subprocess.run(["pkill", "-f", "TaskMenu/Contents/MacOS"], capture_output=True)
-    time.sleep(1)
-    process = subprocess.Popen(
-        [str(app / "Contents/MacOS/TaskMenu"), "--testing-window", "--capture", screen],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
+    log = Path(tempfile.mkdtemp()) / "stdout.txt"
+    log.touch()
+    # `open` lets the app come to the front, so its switches and selected
+    # segment are drawn in the accent color. The list stays in the background
+    # (-g), which keeps a blinking caret out of its add-task field.
+    subprocess.run(
+        ["open", "-n", *(["-g"] if screen == "list" else []), "--stdout", str(log), str(app),
+         "--args", "--testing-window", "--solid", "--capture", screen],
+        check=True,
     )
     try:
         descriptor = None
         deadline = time.time() + 20
-        while time.time() < deadline:
-            line = process.stdout.readline()
-            if not line:
-                break
-            descriptor = DESCRIPTOR.search(line)
-            if descriptor:
-                break
+        while time.time() < deadline and not descriptor:
+            time.sleep(0.2)
+            descriptor = DESCRIPTOR.search(log.read_text())
         if not descriptor:
             raise SystemExit(f"App did not report a capture window for '{screen}'.")
 
@@ -96,7 +100,9 @@ def capture(app: Path, screen: str, destination: Path) -> None:
                 ["screencapture", "-x", "-o", f"-l{window_number}", str(raw)],
                 check=True,
             )
-            image = Image.open(raw).convert("RGB")
+            # Keep the alpha: the window's rounded corners are transparent,
+            # and dropping it paints them black.
+            image = Image.open(raw).convert("RGBA")
             if image.width != expected_width:
                 raise SystemExit(
                     f"Captured {image.width}px wide but the window is "
@@ -109,19 +115,29 @@ def capture(app: Path, screen: str, destination: Path) -> None:
             else:
                 image.crop((0, titlebar, image.width, image.height)).save(destination)
     finally:
-        process.terminate()
+        # Only the copy launched here: same binary, same arguments.
+        for pid in subprocess.run(
+            ["pgrep", "-f", f"^{re.escape(str(app))}/Contents/MacOS/TaskMenu .*--capture {screen}$"],
+            capture_output=True, text=True,
+        ).stdout.split():
+            os.kill(int(pid), signal.SIGTERM)
 
     size = Image.open(destination).size
     print(f"wrote {destination.relative_to(ROOT.parent)} ({size[0]}x{size[1]})")
 
 
 def main() -> None:
-    app = built_app()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("screens", nargs="*", metavar="screen")
+    parser.add_argument("--app", type=Path)
+    options = parser.parse_args()
+    app = (options.app or built_app()).resolve()
     if not (app / "Contents/MacOS/TaskMenu").exists():
-        raise SystemExit(f"No built app at {app}; build the Debug scheme first.")
+        raise SystemExit(f"No built app at {app}; build the App Store scheme first.")
     SOURCES.mkdir(exist_ok=True)
     for index, screen in enumerate(SCREENS, start=1):
-        capture(app, screen, SOURCES / f"{index:02d}-{screen}.png")
+        if not options.screens or screen in options.screens:
+            capture(app, screen, SOURCES / f"{index:02d}-{screen}.png")
 
 
 if __name__ == "__main__":
