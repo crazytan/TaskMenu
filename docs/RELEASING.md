@@ -212,10 +212,10 @@ Keep a copy of the private key in a password manager. If it is lost, installed c
 xcodegen generate --spec project-direct.yml
 xcodebuild -resolvePackageDependencies -project TaskMenuDirect.xcodeproj -scheme TaskMenu \
   -clonedSourcePackagesDirPath build/sparkle-tools
-build/sparkle-tools/artifacts/sparkle/Sparkle/bin/generate_keys --account TaskMenu -x ~/Desktop/taskmenu-sparkle-key.txt
+build/sparkle-tools/artifacts/sparkle/Sparkle/bin/generate_keys --account TaskMenu -x ~/taskmenu-sparkle-key.txt
 ```
 
-Save the contents of that file in the password manager, then delete the file. To restore the key on another Mac, run `generate_keys --account TaskMenu -f <file>`.
+Save the contents of that file in the password manager, then delete it. The Desktop and Documents folders may sync to iCloud, so export elsewhere. To restore the key on another Mac, run `generate_keys --account TaskMenu -f <file>`.
 
 ### Publishing an update
 
