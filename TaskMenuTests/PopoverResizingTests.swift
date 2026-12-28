@@ -316,6 +316,8 @@ final class PopoverResizingTests: XCTestCase {
         func makeState() -> AppState {
             let state = AppState(
                 authService: GoogleAuthService(keychain: InMemoryKeychainService()),
+                // Google's own API, without tokens, would sign out on a refresh.
+                api: DemoTasksAPI(),
                 userDefaults: defaults,
                 dueDateNotificationService: TestDueDateNotificationService()
             )
