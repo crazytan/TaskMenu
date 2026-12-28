@@ -163,6 +163,9 @@ final class GoogleAuthService: Sendable {
     /// defensively, cleared alongside `keychain` on sign-out so an old
     /// token can never resurrect a session.
     private let legacyKeychain: any KeychainServiceProtocol
+    /// Which account's items this session reads and writes.
+    private let slot: GoogleCredentialSlot
+    private let accountStore: GoogleAccountStore
     private let session: URLSession
     private let webAuthenticator: any WebAuthenticating
     // Credential-free launches (including --testing-window) never refresh
@@ -191,6 +194,8 @@ final class GoogleAuthService: Sendable {
     ///     uses the file-based login keychain when no group is resolved.
     ///   - legacyKeychain: The app's legacy (pre-widget) storage location,
     ///     used as the one-time migration source and cleared on sign-out.
+    ///   - slot: The account's place in the Keychain. Only the first slot has
+    ///     a legacy copy, so only it migrates.
     ///   - migration: Override for tests. Defaults to a real
     ///     `KeychainMigration`, gated to a safe no-op whenever
     ///     `SharedConstants.keychainAccessGroup` is unresolved.
@@ -204,14 +209,18 @@ final class GoogleAuthService: Sendable {
     ) {
         self.keychain = keychain
         self.legacyKeychain = legacyKeychain
+        self.slot = slot
+        self.accountStore = GoogleAccountStore(keychain: keychain)
         self.session = session
         self.webAuthenticator = webAuthenticator ?? ASWebAuthenticationSessionAuthenticator()
 
-        let migrationCoordinator = migration ?? KeychainMigration(
-            legacyKeychain: legacyKeychain,
-            sharedKeychain: SharedConstants.keychainAccessGroup != nil ? keychain : nil
-        )
-        migrationCoordinator.migrateIfNeeded()
+        if slot == .first {
+            let migrationCoordinator = migration ?? KeychainMigration(
+                legacyKeychain: legacyKeychain,
+                sharedKeychain: SharedConstants.keychainAccessGroup != nil ? keychain : nil
+            )
+            migrationCoordinator.migrateIfNeeded()
+        }
 
         loadTokens()
     }
@@ -262,15 +271,28 @@ final class GoogleAuthService: Sendable {
         )
     }
 
-    /// Always signs out locally. Returns `false` when a token was present but Google
-    /// revocation failed, so the OAuth grant may remain active on the user's account.
+    /// Revokes every account's access, then signs out of all of them as
+    /// `signOut()` does. Always signs out locally. Returns `false` when a
+    /// revocation failed or the stored accounts could not be read, so an OAuth
+    /// grant may remain active on a Google account.
     @discardableResult
     func disconnect() async -> Bool {
         var revocationSucceeded = true
-        let tokenToRevoke = refreshToken ?? accessToken
-        if let tokenToRevoke {
+        var tokensToRevoke = [refreshToken ?? accessToken].compactMap { $0 }
+        do {
+            let list = try accountStore.accountList()
+            for otherSlot in list.accounts.compactMap({ list.slot(of: $0.id) }) where otherSlot != slot {
+                if let token = try accountStore.refreshToken(in: otherSlot) {
+                    tokensToRevoke.append(token)
+                }
+            }
+        } catch {
+            revocationSucceeded = false
+            logger.error("Failed to read the accounts to revoke: \(error.localizedDescription)")
+        }
+        for token in tokensToRevoke {
             do {
-                try await revokeToken(tokenToRevoke)
+                try await revokeToken(token)
             } catch {
                 revocationSucceeded = false
                 logger.error("Failed to revoke Google OAuth token: \(error.localizedDescription)")
@@ -280,16 +302,42 @@ final class GoogleAuthService: Sendable {
         return revocationSucceeded
     }
 
+    /// Signs out of every account: deletes all of TaskMenu's Keychain items,
+    /// including any an interrupted change left behind.
     func signOut() {
+        forgetSession()
+        // Clear both locations so a legacy copy that migration has not yet
+        // reached (or a shared copy from a partially-signed-in state)
+        // cannot resurrect the session.
+        do {
+            try keychain.deleteAll()
+        } catch {
+            logger.error("Failed to delete the Keychain items: \(error.localizedDescription)")
+        }
+        try? legacyKeychain.deleteAll()
+    }
+
+    /// Ends this account's session after Google refused it. Other accounts,
+    /// and this one's entry in the account list, stay.
+    private func clearOwnCredentials() {
+        forgetSession()
+        do {
+            try accountStore.clearCredentials(in: slot)
+        } catch {
+            logger.error("Failed to delete the account's Keychain items: \(error.localizedDescription)")
+        }
+        // By name, not `deleteAll()`: in unsigned builds this is the location
+        // the other accounts are in too.
+        if slot == .first {
+            try? GoogleAccountStore(keychain: legacyKeychain).clearCredentials(in: .first)
+        }
+    }
+
+    private func forgetSession() {
         accessToken = nil
         refreshToken = nil
         tokenExpiration = nil
         accountProfile = nil
-        // Clear both locations so a legacy copy that migration has not yet
-        // reached (or a shared copy from a partially-signed-in state)
-        // cannot resurrect the session.
-        try? keychain.deleteAll()
-        try? legacyKeychain.deleteAll()
     }
 
     // MARK: - Token Management
@@ -322,7 +370,11 @@ final class GoogleAuthService: Sendable {
         return token
     }
 
-    var needsAccountIdentification: Bool { false }
+    /// Whether the account list doesn't name this sign-in's account yet, which
+    /// `refreshAccountProfile()` settles.
+    var needsAccountIdentification: Bool {
+        slot == .first && isSignedIn && (try? accountStore.firstSlotNeedsIdentification()) == true
+    }
 
     func refreshAccountProfile() async {
         do {
@@ -359,7 +411,7 @@ final class GoogleAuthService: Sendable {
         // omit scope; the Tasks API's scope-error handling covers that case.
         if let scope = tokenResponse.scope,
            !scope.split(whereSeparator: { $0.isWhitespace }).contains(Substring(Constants.googleTasksScope)) {
-            signOut()
+            clearOwnCredentials()
             throw GoogleAuthError.missingTasksPermission
         }
 
@@ -380,7 +432,7 @@ final class GoogleAuthService: Sendable {
             tokenExpiration = result.expiration
             saveTokens()
         } catch GoogleTokenRefresherError.definitiveRejection {
-            signOut()
+            clearOwnCredentials()
             throw APIError.unauthorized
         } catch GoogleTokenRefresherError.transient(let apiError) {
             // Transient failures (5xx, 429, undecodable bodies, network) must not destroy the stored refresh token.
@@ -468,32 +520,33 @@ final class GoogleAuthService: Sendable {
         return message
     }
 
+    private func key(_ item: String) -> String {
+        GoogleAccountStore.key(item, in: slot)
+    }
+
     private func saveTokens() {
         do {
             if let accessToken, !accessToken.isEmpty {
-                try keychain.save(key: Constants.Keychain.accessTokenKey, string: accessToken)
+                try keychain.save(key: key(Constants.Keychain.accessTokenKey), string: accessToken)
             } else {
-                try keychain.delete(key: Constants.Keychain.accessTokenKey)
+                try keychain.delete(key: key(Constants.Keychain.accessTokenKey))
             }
             if let refreshToken {
-                try keychain.save(key: Constants.Keychain.refreshTokenKey, string: refreshToken)
+                try keychain.save(key: key(Constants.Keychain.refreshTokenKey), string: refreshToken)
             }
             if let expiration = tokenExpiration {
-                try keychain.save(key: Constants.Keychain.expirationKey, string: String(expiration.timeIntervalSince1970))
+                try keychain.save(key: key(Constants.Keychain.expirationKey), string: String(expiration.timeIntervalSince1970))
             }
         } catch {
             logger.error("Failed to save tokens to keychain: \(error.localizedDescription)")
         }
     }
 
+    /// An added account's profile is written with the account itself.
     private func saveAccountProfile() {
+        guard slot == .first, let accountProfile else { return }
         do {
-            if let accountProfile {
-                let data = try JSONEncoder().encode(accountProfile)
-                try keychain.save(key: Constants.Keychain.accountProfileKey, data: data)
-            } else {
-                try keychain.delete(key: Constants.Keychain.accountProfileKey)
-            }
+            try accountStore.recordFirstSlotProfile(accountProfile)
         } catch {
             logger.error("Failed to save Google account profile to keychain: \(error.localizedDescription)")
         }
@@ -501,10 +554,10 @@ final class GoogleAuthService: Sendable {
 
     private func loadTokens() {
         do {
-            let storedAccessToken = try keychain.readString(key: Constants.Keychain.accessTokenKey)
+            let storedAccessToken = try keychain.readString(key: key(Constants.Keychain.accessTokenKey))
             accessToken = (storedAccessToken?.isEmpty == true) ? nil : storedAccessToken
-            refreshToken = try keychain.readString(key: Constants.Keychain.refreshTokenKey)
-            if let expStr = try keychain.readString(key: Constants.Keychain.expirationKey),
+            refreshToken = try keychain.readString(key: key(Constants.Keychain.refreshTokenKey))
+            if let expStr = try keychain.readString(key: key(Constants.Keychain.expirationKey)),
                let interval = Double(expStr) {
                 tokenExpiration = Date(timeIntervalSince1970: interval)
             }
@@ -519,11 +572,7 @@ final class GoogleAuthService: Sendable {
 
     private func loadAccountProfile() {
         do {
-            guard let data = try keychain.read(key: Constants.Keychain.accountProfileKey) else {
-                accountProfile = nil
-                return
-            }
-            accountProfile = try JSONDecoder().decode(GoogleAccountProfile.self, from: data)
+            accountProfile = try accountStore.profile(in: slot)
         } catch {
             logger.error("Failed to load Google account profile from keychain: \(error.localizedDescription)")
             accountProfile = nil

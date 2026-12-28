@@ -7,6 +7,9 @@
 
 ## Unreleased
 
+### Changed
+- Sign-ins are now stored per account, in preparation for several Google accounts. Nothing changes on screen, and you stay signed in.
+
 ## v1.9.0 (2026-12-28)
 
 ### Added

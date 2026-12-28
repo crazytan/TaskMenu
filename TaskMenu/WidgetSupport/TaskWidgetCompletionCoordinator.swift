@@ -51,8 +51,10 @@ enum TaskWidgetCompletionCoordinator {
     ///     treated as untrusted persisted input — see `taskNotInList`. Used
     ///     only for API path/query construction, never as a file path/URL.
     ///   - store/keychain/api: the shared App Group store, the shared-group
-    ///     Keychain (cleared only on `.authFailure`), and the Google Tasks
-    ///     client for every request this call makes.
+    ///     Keychain, and the Google Tasks client for every request this call
+    ///     makes.
+    ///   - slot: the account `api` signs in with. Its credentials, and no other
+    ///     account's, are cleared on `.authFailure`.
     static func complete(
         listID: String,
         taskID: String,
@@ -87,7 +89,7 @@ enum TaskWidgetCompletionCoordinator {
         do {
             _ = try await api.setTaskCompleted(listId: listID, taskId: taskID)
         } catch APIError.unauthorized {
-            try? keychain.deleteAll()
+            try? GoogleAccountStore(keychain: keychain).clearCredentials(in: slot)
             let cleared = (try? store.clear()) != nil
             return TaskWidgetCompletionOutcome(result: .authFailure, sharedStateChanged: cleared)
         } catch {
