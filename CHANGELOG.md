@@ -12,7 +12,7 @@
 - **Markdown in task notes** — notes written in Markdown show formatted (bold, italic, headings, lists, checklists, links, quotes, code). The task editor opens notes in a formatted View, with a View / Edit switch next to Back; Edit shows the plain text as before. The notes preview in the list drops the Markdown symbols and shows checklist progress. Notes are still saved to Google exactly as typed. Turn it off with "Format notes as Markdown" in Settings.
 
 ### Changed
-- **"Due date" is now called "Scheduled"**, to tell the day you plan to do a task from its deadline: in the task editor, the sort menu, the menu bar count, reminders, Settings and the widget. A reminder that named the list ("Due in Work") now says "Scheduled today in Work".
+- **"Due date" is now called "Scheduled"**, to tell the day you plan to do a task from its deadline: in the task editor, the sort menu, the menu bar count, reminders, Settings and the widget. A reminder that named the list ("Due in Work") now says "Scheduled today in Work", and the widget says "No open tasks" instead of "Nothing due" when a list has none.
 - **Rename List… and Delete List…** moved from the "…" menu to the list picker, under New List…. They act on the list shown and no longer repeat its name, so the menu keeps one width.
 - **Questions inside the popover** — deleting a list and opening an app link now ask on a card over the dimmed tasks. Nothing else can be clicked until you answer, and Return and Escape cancel. Closing the popover also cancels.
 
