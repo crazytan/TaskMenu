@@ -626,7 +626,7 @@ final class TaskListViewTests: XCTestCase {
         let outline = try XCTUnwrap(findOutlineView(in: content))
         XCTAssertEqual(
             Array(rowTitles(in: outline)[1...4]),
-            ["Review the pull request queue", "<add subtask>", "Sync the API client changes", "Leave notes on the test plan"]
+            ["Review pull requests", "<add subtask>", "Sync the API client changes", "Leave notes on the test plan"]
         )
 
         let created = await state.addSubtask(title: "Ping the reviewers", parentId: "today-review")
@@ -638,7 +638,7 @@ final class TaskListViewTests: XCTestCase {
             addingSubtaskParentID: "today-review"
         )
         let expectedRows = [
-            "Review the pull request queue",
+            "Review pull requests",
             "<add subtask>",
             "Ping the reviewers",
             "Sync the API client changes",

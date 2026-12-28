@@ -234,6 +234,11 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         if arguments.contains("--sort-reversed") {
             state.isTaskSortReversed = true
         }
+        // `--solid` drops the vibrancy, so a screenshot isn't tinted by
+        // whatever wallpaper is behind the window.
+        if arguments.contains("--solid") {
+            state.reduceTransparency = true
+        }
         // Not signed in yet, so this only records the preference; the signed-in
         // bootstrap (or demo entry) below picks the second pane's list.
         if arguments.contains("--side-by-side") {
@@ -455,6 +460,10 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             startObservingWidgetChangeSignal()
         case .testingWindow:
             _ = NSApp.setActivationPolicy(.regular)
+            // `--dark` shows the dark look without touching the Mac's setting.
+            if CommandLine.arguments.contains("--dark") {
+                NSApp.appearance = NSAppearance(named: .darkAqua)
+            }
             testingWindowController = TestingWindowController(
                 appState: appState,
                 networkToggle: Self.testingWindowNetworkToggle

@@ -26,6 +26,7 @@ actor DemoTasksAPI: TasksAPIProtocol {
             notes: String? = nil,
             status: TaskItem.TaskStatus = .needsAction,
             dueInDays: Int? = nil,
+            deadlineInDays: Int? = nil,
             parent: String? = nil,
             position: Int,
             updatedHoursAgo: Double
@@ -39,7 +40,10 @@ actor DemoTasksAPI: TasksAPIProtocol {
                 selfLink: nil,
                 parent: parent,
                 position: String(format: "%020d", position),
-                updated: DateFormatting.formatRFC3339Timestamp(now.addingTimeInterval(-updatedHoursAgo * 3600))
+                updated: DateFormatting.formatRFC3339Timestamp(now.addingTimeInterval(-updatedHoursAgo * 3600)),
+                deadline: deadlineInDays
+                    .flatMap { Calendar.current.date(byAdding: .day, value: $0, to: now) }
+                    .map { TaskDeadline(date: $0) }
             )
         }
 
@@ -55,15 +59,22 @@ actor DemoTasksAPI: TasksAPIProtocol {
                 ),
                 task(
                     "today-review",
-                    "Review the pull request queue",
-                    notes: "Start with anything blocking the release branch.",
+                    "Review pull requests",
+                    notes: """
+                    Start with **release blockers**.
+
+                    - [x] Agree on the review order
+                    - [ ] Check the open comments
+                    - [ ] Merge what is ready
+                    """,
                     dueInDays: 0,
+                    deadlineInDays: 1,
                     position: 1,
                     updatedHoursAgo: 26
                 ),
                 task("today-review-api", "Sync the API client changes", parent: "today-review", position: 0, updatedHoursAgo: 5),
                 task("today-review-tests", "Leave notes on the test plan", parent: "today-review", position: 1, updatedHoursAgo: 30),
-                task("today-invoice", "Send the March invoice", dueInDays: -1, position: 2, updatedHoursAgo: 50),
+                task("today-invoice", "Send the client invoice", dueInDays: -1, position: 2, updatedHoursAgo: 50),
                 task("today-walk", "Afternoon walk", dueInDays: 0, position: 3, updatedHoursAgo: 1),
                 task("today-inbox", "Clear the inbox", status: .completed, dueInDays: 0, position: 4, updatedHoursAgo: 8)
             ],
@@ -73,6 +84,7 @@ actor DemoTasksAPI: TasksAPIProtocol {
                     "Ship the 2.0 launch checklist",
                     notes: "Everything below has to land before the announcement goes out.",
                     dueInDays: 3,
+                    deadlineInDays: 5,
                     position: 0,
                     updatedHoursAgo: 20
                 ),
