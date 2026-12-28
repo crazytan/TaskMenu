@@ -115,6 +115,9 @@ final class TaskListAppKitViewController: NSViewController {
         // The push/pop slide animates layer-backed frames; without an explicit
         // layer here the transition snaps instead of sliding.
         containerView.wantsLayer = true
+        // Pages slide in from one width to the right and aside to the left.
+        // With two panes, those overhangs would cover the other pane.
+        containerView.clipsToBounds = true
         view = containerView
     }
 

@@ -859,4 +859,116 @@ final class TaskDetailViewTests: XCTestCase {
         )
         XCTAssertEqual(TaskDetailEditing.deleteAlert(title: "", subtaskCount: 0).title, "Delete this task?")
     }
+
+    // MARK: - Slides stay inside their pane
+
+    /// The editor slides in from one pane width to the right and the list
+    /// slides aside to the left, so with two lists shown either pane's slide
+    /// reaches over its neighbour. Opening and closing a task and one of its
+    /// subtasks must never change a pixel of the other pane.
+    @MainActor
+    func testSlidesInOnePaneNeverDrawOverTheOtherPane() throws {
+        for slidingIndex in 0...1 {
+            let (window, _, panes) = try makeHostedPopover(sideBySide: true)
+            XCTAssertEqual(panes.count, 2)
+            let sliding = panes[slidingIndex]
+            let neighbour = panes[1 - slidingIndex]
+            let paneName = slidingIndex == 0 ? "left" : "right"
+            window.makeFirstResponder(nil)
+            let untouched = try settledPixels(of: neighbour.view, in: window)
+
+            var step = ""
+            var checkedSlides = 0
+            sliding.prefersReducedMotion = { false }
+            // Looks at both ends of each slide, where the pages reach
+            // furthest, instead of waiting on Core Animation.
+            sliding.runDetailSlide = { _, changes, completion in
+                let check = { (end: String) in
+                    window.layoutIfNeeded()
+                    let shown = try? self.renderedPixels(of: neighbour.view, in: window)
+                    guard shown != untouched else { return }
+                    XCTFail("\(step) in the \(paneName) pane draws over the other pane at the slide's \(end)")
+                    for (name, pixels) in [("before", untouched), ("during", shown ?? Data())] {
+                        let picture = XCTAttachment(data: pixels, uniformTypeIdentifier: "public.tiff")
+                        picture.name = "\(step) \(paneName) \(end) \(name)"
+                        self.add(picture)
+                    }
+                }
+                check("start")
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0
+                    changes()
+                }
+                // `animator()` applies even a zero-length change on a later
+                // run loop pass.
+                let constants = { self.constraintConstants(in: sliding.view) }
+                let before = constants()
+                let deadline = Date().addingTimeInterval(2)
+                while constants() == before, Date() < deadline {
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+                }
+                XCTAssertNotEqual(constants(), before, "\(step): the slide moved")
+                check("end")
+                checkedSlides += 1
+                completion()
+            }
+
+            step = "opening a task"
+            sliding.presentTaskDetail(for: makeTask(id: "p1", title: "Parent"))
+            let editor = try XCTUnwrap(sliding.detailController)
+            step = "opening a subtask"
+            editor.openSubtask(makeTask(id: "c1", title: "Subtask 1", parent: "p1"))
+            let subtaskEditor = try XCTUnwrap(sliding.subtaskDetailController)
+            step = "closing a subtask"
+            subtaskEditor.cancelOperation(nil)
+            XCTAssertNil(sliding.subtaskDetailController)
+            step = "closing a task"
+            editor.cancelOperation(nil)
+            XCTAssertNil(sliding.detailController)
+            XCTAssertEqual(checkedSlides, 4, "every slide ran and was checked")
+        }
+    }
+
+    @MainActor
+    private func constraintConstants(in view: NSView) -> [CGFloat] {
+        view.constraints.map(\.constant) + view.subviews.flatMap { constraintConstants(in: $0) }
+    }
+
+    @MainActor
+    private func showsSpinner(in view: NSView) -> Bool {
+        if view.isHidden { return false }
+        return view is NSProgressIndicator || view.subviews.contains { showsSpinner(in: $0) }
+    }
+
+    /// `renderedPixels(of:in:)` once pending updates have been drawn: no
+    /// refresh spinner (it outlasts the pane's first load) and the same for
+    /// ten run loop passes in a row.
+    @MainActor
+    private func settledPixels(of view: NSView, in window: NSWindow) throws -> Data {
+        var pixels = try renderedPixels(of: view, in: window)
+        var unchanged = 0
+        let deadline = Date().addingTimeInterval(3)
+        while unchanged < 10 {
+            guard Date() < deadline else {
+                XCTFail("the pane never stopped changing")
+                break
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            window.layoutIfNeeded()
+            let next = try renderedPixels(of: view, in: window)
+            unchanged = next == pixels && !showsSpinner(in: view) ? unchanged + 1 : 0
+            pixels = next
+        }
+        return pixels
+    }
+
+    /// What the window shows where `view` is, whatever view drew it.
+    @MainActor
+    private func renderedPixels(of view: NSView, in window: NSWindow) throws -> Data {
+        let content = try XCTUnwrap(window.contentView)
+        let area = view.convert(view.bounds, to: content)
+        let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: area))
+        content.cacheDisplay(in: area, to: bitmap)
+        return try XCTUnwrap(bitmap.tiffRepresentation)
+    }
 }
