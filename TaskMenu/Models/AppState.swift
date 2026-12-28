@@ -437,8 +437,12 @@ final class AppState {
         }
     }
 
+    /// Whether the popover was dragged to another size than its usual one,
+    /// with one list or with two; `resetPopoverSizes()` undoes both.
+    private(set) var hasCustomPopoverSize: Bool
+
     /// The size the popover was last dragged to, with one list or with two
-    /// side by side; nil while it never was. The popover fits it to the screen.
+    /// side by side; nil at its usual size. The popover fits it to the screen.
     func popoverSize(sideBySide: Bool) -> CGSize? {
         guard let sides = userDefaults.array(forKey: Self.popoverSizeKey(sideBySide: sideBySide)) as? [Double],
               sides.count == 2, sides.allSatisfy({ $0.isFinite && $0 > 0 })
@@ -446,8 +450,20 @@ final class AppState {
         return CGSize(width: sides[0], height: sides[1])
     }
 
-    func setPopoverSize(_ size: CGSize, sideBySide: Bool) {
-        userDefaults.set([Double(size.width), Double(size.height)], forKey: Self.popoverSizeKey(sideBySide: sideBySide))
+    /// nil goes back to the usual size.
+    func setPopoverSize(_ size: CGSize?, sideBySide: Bool) {
+        let key = Self.popoverSizeKey(sideBySide: sideBySide)
+        if let size {
+            userDefaults.set([Double(size.width), Double(size.height)], forKey: key)
+        } else {
+            userDefaults.removeObject(forKey: key)
+        }
+        hasCustomPopoverSize = popoverSize(sideBySide: false) != nil || popoverSize(sideBySide: true) != nil
+    }
+
+    func resetPopoverSizes() {
+        setPopoverSize(nil, sideBySide: false)
+        setPopoverSize(nil, sideBySide: true)
     }
 
     private static func popoverSizeKey(sideBySide: Bool) -> String {
@@ -865,6 +881,9 @@ final class AppState {
         self.sideBySideListsEnabled = userDefaults.object(
             forKey: Constants.UserDefaults.sideBySideListsEnabledKey
         ) as? Bool ?? false
+        self.hasCustomPopoverSize = [false, true].contains {
+            userDefaults.object(forKey: Self.popoverSizeKey(sideBySide: $0)) != nil
+        }
         self.reduceTransparency = userDefaults.bool(forKey: Constants.UserDefaults.reduceTransparencyKey)
         self.notesPreviewEnabled = userDefaults.object(
             forKey: Constants.UserDefaults.notesPreviewEnabledKey

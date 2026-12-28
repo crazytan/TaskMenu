@@ -107,8 +107,13 @@ final class TaskPopoverViewController: NSViewController {
     }
 
     private func beginResizing(at pointer: NSPoint) {
-        guard case .signedIn = currentMode, let window = view.window else { return }
-        let frame = window.convertToScreen(view.convert(view.bounds, to: nil))
+        guard case let .signedIn(_, isSideBySide) = currentMode, let window = view.window else { return }
+        var frame = window.convertToScreen(view.convert(view.bounds, to: nil))
+        // The demo banner's hairline makes the view a little taller than the
+        // size it was given. Starting from that, it would grow with every drag.
+        let height = signedInSize(sideBySide: isSideBySide).height
+        frame.origin.y = frame.maxY - height
+        frame.size.height = height
         let surroundings = resizeSurroundings()
         resizeStart = PopoverResizing.Start(
             frame: frame,
@@ -127,14 +132,14 @@ final class TaskPopoverViewController: NSViewController {
             to: pointer,
             minimum: TaskMenuMetrics.minimumPopoverSize(sideBySide: isSideBySide)
         )
-        signedInContentHeightConstraint?.constant = signedInContentHeight()
         applyContentSize()
     }
 
     private func endResizing() {
         guard resizeStart != nil else { return }
         if let resizedSize, case let .signedIn(_, isSideBySide) = currentMode {
-            appState.setPopoverSize(resizedSize, sideBySide: isSideBySide)
+            let isUsual = resizedSize == TaskMenuMetrics.minimumPopoverSize(sideBySide: isSideBySide)
+            appState.setPopoverSize(isUsual ? nil : resizedSize, sideBySide: isSideBySide)
         }
         resizeStart = nil
         resizedSize = nil
@@ -144,7 +149,6 @@ final class TaskPopoverViewController: NSViewController {
     /// Before the popover opens, which may be on another screen than last time.
     func fitToScreen() {
         guard isViewLoaded else { return }
-        signedInContentHeightConstraint?.constant = signedInContentHeight()
         applyContentSize()
     }
 
@@ -244,6 +248,7 @@ final class TaskPopoverViewController: NSViewController {
     private func applyContentSize() {
         guard let currentMode else { return }
         let contentSize = contentSize(for: currentMode)
+        signedInContentHeightConstraint?.constant = signedInContentHeight()
         // The popover animates to the new preferred size; the testing window
         // follows through `onContentSizeChanged`.
         widthConstraint?.constant = contentSize.width
@@ -765,6 +770,7 @@ final class TaskPopoverViewController: NSViewController {
             _ = appState.isDemoMode
             _ = appState.sideBySideListsEnabled
             _ = appState.reduceTransparency
+            _ = appState.hasCustomPopoverSize
             _ = appState.isLoading
             _ = appState.errorMessage
             _ = appState.pendingEditStatusMessage
