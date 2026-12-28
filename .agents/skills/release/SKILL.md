@@ -189,6 +189,44 @@ The App Store build is signed, because the preview captures below launch it. If
 only its signing fails, repeat it with the four signing overrides used above to
 check that it compiles, and sort out signing before Step 8.
 
+### Upgrade from earlier releases
+
+`UpgradeTests`, part of the test run above, opens the data saved by past releases
+with this version. If it fails, an update could lose or misread a user's data:
+stop and fix the app, never the recorded file.
+
+Then record what this version saves, for later releases to test against. The
+version comes from the build, so do this after the version bump:
+
+```bash
+rm -rf build/upgrade-fixture build/upgrade-fixture.xcresult
+TEST_RUNNER_RECORD_UPGRADE_FIXTURE=1 xcodebuild test \
+  -project TaskMenu.xcodeproj \
+  -scheme TaskMenu \
+  -destination "platform=macOS" \
+  -only-testing:TaskMenuTests/UpgradeFixtureRecorder \
+  -resultBundlePath build/upgrade-fixture.xcresult \
+  CODE_SIGN_IDENTITY="" \
+  CODE_SIGNING_REQUIRED=NO \
+  CODE_SIGN_STYLE=Manual \
+  DEVELOPMENT_TEAM=""
+xcrun xcresulttool export attachments \
+  --path build/upgrade-fixture.xcresult --output-path build/upgrade-fixture
+rm build/upgrade-fixture/manifest.json
+cp build/upgrade-fixture/*.json "TaskMenuTests/Fixtures/UpgradeFixture-{version}.json"
+xcodegen generate
+```
+
+Run `UpgradeTests` once more with the new file in place.
+
+These tests use an in-memory Keychain and a stand-in for Google. They don't cover
+the real Keychain, replacing the installed app, or reminders macOS has already
+scheduled. If `project.yml`, an entitlements file, `SharedConstants.swift` or
+`KeychainService.swift` changed since the last release, tell the user which of
+those needs a manual check.
+
+### Release notes and local config
+
 Confirm the release notes section is extractable:
 
 ```bash
@@ -290,7 +328,7 @@ Only reach this step after build and tests pass.
 
 ```bash
 git add project.yml CHANGELOG.md TaskMenu.xcodeproj AppStorePreviews/generate_previews.py \
-  README.md docs screenshots
+  README.md docs screenshots TaskMenuTests/Fixtures
 ```
 
 2. Commit:
