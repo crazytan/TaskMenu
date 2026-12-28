@@ -161,7 +161,6 @@ final class TaskListManagementViewTests: XCTestCase {
         let state = AppState(
             userDefaults: defaults,
             dueDateNotificationService: TestDueDateNotificationService(),
-            updateChecker: DisabledUpdateChecker(),
             widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher()
         )
         state.enterDemoMode()

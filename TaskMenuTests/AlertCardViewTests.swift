@@ -35,7 +35,6 @@ final class AlertCardViewTests: XCTestCase {
             api: DemoTasksAPI(),
             userDefaults: defaults,
             dueDateNotificationService: TestDueDateNotificationService(),
-            updateChecker: DisabledUpdateChecker(),
             widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher()
         )
         state.isSignedIn = true

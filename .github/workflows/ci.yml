@@ -36,3 +36,30 @@ jobs:
 
       - name: Test
         run: xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenu -destination "platform=macOS" CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
+
+  # The build that ships in the DMG, with Sparkle linked.
+  direct-download:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test the update scripts
+        run: |
+          python3 scripts/test_generate_appcast.py
+          ./scripts/verify_update_signature.swift --self-test
+
+      - name: Create Config.xcconfig with dummy values
+        run: |
+          cat > Config.xcconfig <<'EOF'
+          GOOGLE_CLIENT_ID = dummy-client-id.apps.googleusercontent.com
+          GOOGLE_REDIRECT_SCHEME = com.googleusercontent.apps.dummy-client-id
+          EOF
+
+      - name: Generate Xcode project
+        run: |
+          ./scripts/stamp_build_metadata.sh .
+          brew install xcodegen
+          xcodegen generate --spec project-direct.yml
+
+      - name: Test
+        run: xcodebuild test -project TaskMenuDirect.xcodeproj -scheme TaskMenu -destination "platform=macOS" -only-testing:TaskMenuTests/SoftwareUpdateServiceTests -only-testing:TaskMenuTests/DistributionChannelTests CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""

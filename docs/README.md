@@ -11,6 +11,9 @@ homepage dependency-free and preserve the existing public routes.
   the reported titlebar, and never use a real account's tasks. `assets/fonts/`
   contains self-hosted Geist and Bricolage Grotesque with their OFL licenses.
 - `privacy.html`, `terms.html`, `support.html` — existing policy/support pages.
+- `appcast.xml` — the update feed that direct-download copies read, once the first
+  release with in-app updates is out. Written by `scripts/stage_appcast.sh`; never
+  edit it by hand. Pushing it to `main` offers the update to users.
 - `RELEASING.md` — app distribution and signing guide.
 - `.hallmark/` — homepage design findings and history.
 

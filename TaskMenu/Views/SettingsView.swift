@@ -124,12 +124,9 @@ private final class SettingsViewController: NSViewController {
             _ = appState.notesPreviewEnabled
             _ = appState.markdownNotesEnabled
             _ = appState.reduceTransparency
-            #if !APP_STORE_BUILD
-            _ = appState.automaticUpdateChecksEnabled
-            _ = appState.isCheckingForUpdates
-            _ = appState.updateCheckErrorMessage
-            _ = appState.latestAvailableUpdate
-            _ = appState.lastUpdateCheckDate
+            #if DIRECT_DOWNLOAD_BUILD
+            _ = SoftwareUpdateService.shared.canCheckForUpdates
+            _ = SoftwareUpdateService.shared.automaticallyChecksForUpdates
             #endif
             _ = appState.currentAppVersionDisplay
         } onChange: { [weak self] in
@@ -289,14 +286,14 @@ private final class SettingsViewController: NSViewController {
             )
         ]
 
-        // No update loop to toggle in Mac App Store builds.
-        #if !APP_STORE_BUILD
+        // Only the direct-download build updates itself.
+        #if DIRECT_DOWNLOAD_BUILD
         rows.append(
             switchRow(
                 title: "Automatically check for updates",
-                isOn: appState.automaticUpdateChecksEnabled,
-                onChange: { [appState] isOn in
-                    appState.automaticUpdateChecksEnabled = isOn
+                isOn: SoftwareUpdateService.shared.automaticallyChecksForUpdates,
+                onChange: { isOn in
+                    SoftwareUpdateService.shared.automaticallyChecksForUpdates = isOn
                 }
             )
         )
@@ -305,7 +302,29 @@ private final class SettingsViewController: NSViewController {
         return section("General", views: [groupBox(rows: rows)])
     }
 
-    #if APP_STORE_BUILD
+    #if DIRECT_DOWNLOAD_BUILD
+    /// Sparkle shows the result of a check, and the update itself, in its own
+    /// window.
+    private func updatesSection() -> NSView {
+        let checkButton = actionButton(
+            title: "Check Now",
+            onPress: { _ in
+                SoftwareUpdateService.shared.checkForUpdates()
+            }
+        )
+        checkButton.controlSize = .small
+        checkButton.isEnabled = SoftwareUpdateService.shared.canCheckForUpdates
+
+        return section("Updates", views: [
+            groupBox(rows: [
+                settingRow(
+                    title: "Version \(appState.currentAppVersionDisplay)",
+                    control: checkButton
+                )
+            ])
+        ])
+    }
+    #else
     /// Version only; the Mac App Store handles updates.
     private func updatesSection() -> NSView {
         section("Version", views: [
@@ -317,46 +336,6 @@ private final class SettingsViewController: NSViewController {
                 )
             ])
         ])
-    }
-    #else
-    private func updatesSection() -> NSView {
-        let checkButton = actionButton(
-            title: appState.isCheckingForUpdates ? "Checking…" : "Check Now",
-            onPress: { [appState] _ in
-                Task {
-                    await appState.checkForUpdatesManually()
-                }
-            }
-        )
-        checkButton.controlSize = .small
-        checkButton.isEnabled = !appState.isCheckingForUpdates
-
-        var rows = [
-            settingRow(
-                title: "Version \(appState.currentAppVersionDisplay)",
-                subtitle: updateStatusText,
-                subtitleColor: appState.updateCheckErrorMessage == nil ? .secondaryLabelColor : .systemRed,
-                control: checkButton
-            )
-        ]
-
-        if let update = appState.latestAvailableUpdate {
-            let downloadButton = actionButton(
-                title: "Download",
-                symbolName: "arrow.down.circle",
-                role: .prominent,
-                onPress: { [weak self] _ in
-                    self?.openUpdateRelease(update)
-                }
-            )
-            downloadButton.controlSize = .small
-            rows.append(settingRow(
-                title: "\(update.displayVersion) is available",
-                control: downloadButton
-            ))
-        }
-
-        return section("Updates", views: [groupBox(rows: rows)])
     }
     #endif
 
@@ -428,28 +407,6 @@ private final class SettingsViewController: NSViewController {
         return appState.googleAccountProfile?.displayEmail ?? "Google Account"
     }
 
-    #if !APP_STORE_BUILD
-    private var updateStatusText: String {
-        if appState.isCheckingForUpdates {
-            return "Checking for updates…"
-        }
-
-        if let errorMessage = appState.updateCheckErrorMessage {
-            return "Update check failed: \(errorMessage)"
-        }
-
-        if let update = appState.latestAvailableUpdate {
-            return "\(update.displayVersion) is available."
-        }
-
-        if let lastUpdateCheckDate = appState.lastUpdateCheckDate {
-            return "Up to date · checked \(relativeDateString(for: lastUpdateCheckDate))"
-        }
-
-        return "Not checked yet"
-    }
-    #endif
-
     private func confirmDisconnect() {
         if appState.requiresSignOutConfirmation {
             // Unsynced edits would be lost: offer to sync them first.
@@ -479,13 +436,6 @@ private final class SettingsViewController: NSViewController {
             disconnect()
         }
     }
-
-    #if !APP_STORE_BUILD
-    private func openUpdateRelease(_ release: AppUpdateRelease) {
-        appState.markUpdateAlertShown(for: release)
-        NSWorkspace.shared.open(release.releaseURL)
-    }
-    #endif
 
     private func setLaunchAtLogin(_ enabled: Bool) {
         do {
@@ -552,13 +502,6 @@ private final class SettingsViewController: NSViewController {
         } else if alert.runModal() == .alertSecondButtonReturn {
             openLoginItems()
         }
-    }
-
-    private func relativeDateString(for date: Date) -> String {
-        guard abs(date.timeIntervalSinceNow) >= 60 else { return "just now" }
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .full
-        return formatter.localizedString(for: date, relativeTo: Date())
     }
 
     private func section(_ title: String, views: [NSView]) -> NSView {

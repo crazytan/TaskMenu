@@ -88,7 +88,6 @@ final class AppStateTaskCacheTests: XCTestCase {
             api: api,
             userDefaults: userDefaults,
             dueDateNotificationService: TestDueDateNotificationService(),
-            updateChecker: DisabledUpdateChecker(),
             widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher(),
             taskCacheStore: cacheStore ?? self.cacheStore,
             taskCacheSaveDelay: saveDelay,

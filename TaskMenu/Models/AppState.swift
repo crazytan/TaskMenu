@@ -594,34 +594,13 @@ final class AppState {
             }
         }
     }
-    var automaticUpdateChecksEnabled: Bool {
-        didSet {
-            userDefaults.set(
-                automaticUpdateChecksEnabled,
-                forKey: Constants.UserDefaults.automaticUpdateChecksEnabledKey
-            )
-        }
-    }
-    var lastUpdateCheckDate: Date? {
-        didSet {
-            if let lastUpdateCheckDate {
-                userDefaults.set(lastUpdateCheckDate, forKey: Constants.UserDefaults.lastUpdateCheckDateKey)
-            } else {
-                userDefaults.removeObject(forKey: Constants.UserDefaults.lastUpdateCheckDateKey)
-            }
-        }
-    }
-    var latestAvailableUpdate: AppUpdateRelease?
-    var isCheckingForUpdates = false
-    var updateCheckErrorMessage: String?
     let currentAppVersion: String
     /// Short git commit the running build was stamped with, or nil for builds
     /// made outside a git checkout.
     let currentBuildCommit: String?
 
     /// Version plus build commit, e.g. `1.3.0 (a1b2c3d)`. Unstamped builds
-    /// show `dev` in place of the commit. Update checks compare
-    /// `currentAppVersion`, not this string.
+    /// show `dev` in place of the commit.
     var currentAppVersionDisplay: String {
         "\(currentAppVersion) (\(currentBuildCommit ?? "dev"))"
     }
@@ -759,7 +738,6 @@ final class AppState {
     private var api: any TasksAPIProtocol
     private let userDefaults: UserDefaults
     private let dueDateNotificationService: any DueDateNotificationServicing
-    private let updateChecker: any UpdateChecking
     /// Keeps the shared widget snapshot current. Every call site that
     /// touches it goes through `publishCatalogToWidget()`,
     /// `publishListToWidget(_:tasks:requestStartedAt:)`, or
@@ -790,8 +768,6 @@ final class AppState {
     @ObservationIgnored private var takenWidgetCompletions: [UUID: String] = [:]
     /// Reports network path changes; nil means "always online".
     private let networkMonitor: (any NetworkPathMonitoring)?
-    /// Read by the app delegate's automatic-check loop to pace re-checks.
-    let updateCheckInterval: TimeInterval = 24 * 60 * 60
 
     /// In-memory cache of visible tasks keyed by task list.
     private var taskCacheByListID: [String: [TaskItem]] = [:]
@@ -820,22 +796,11 @@ final class AppState {
     /// sweep that unwinds after its replacement started must not clear the slot.
     private var menuBarCountSweepID = 0
 
-    /// Mac App Store builds do not compile `GitHubUpdateChecker`, so they fall
-    /// back to a checker that always reports "no update".
-    private static func defaultUpdateChecker() -> any UpdateChecking {
-        #if APP_STORE_BUILD
-        DisabledUpdateChecker()
-        #else
-        GitHubUpdateChecker()
-        #endif
-    }
-
     init(
         authService: GoogleAuthService = GoogleAuthService(),
         api: (any TasksAPIProtocol)? = nil,
         userDefaults: UserDefaults = .standard,
         dueDateNotificationService: any DueDateNotificationServicing = DueDateNotificationService(),
-        updateChecker: any UpdateChecking = defaultUpdateChecker(),
         widgetSnapshotPublisher: any TaskWidgetSnapshotPublishing = TaskWidgetSnapshotPublisher(),
         taskCacheStore: any TaskCacheStoring = NoOpTaskCacheStore(),
         taskCacheSaveDelay: Duration = .seconds(1),
@@ -853,7 +818,6 @@ final class AppState {
         self.api = liveAPI
         self.userDefaults = userDefaults
         self.dueDateNotificationService = dueDateNotificationService
-        self.updateChecker = updateChecker
         self.widgetSnapshotPublisher = widgetSnapshotPublisher
         self.taskCacheStore = taskCacheStore
         self.taskCacheSaveDelay = taskCacheSaveDelay
@@ -868,12 +832,6 @@ final class AppState {
         self.dueDateNotificationsEnabled = userDefaults.object(
             forKey: Constants.UserDefaults.dueDateNotificationsEnabledKey
         ) as? Bool ?? true
-        self.automaticUpdateChecksEnabled = userDefaults.object(
-            forKey: Constants.UserDefaults.automaticUpdateChecksEnabledKey
-        ) as? Bool ?? true
-        self.lastUpdateCheckDate = userDefaults.object(
-            forKey: Constants.UserDefaults.lastUpdateCheckDateKey
-        ) as? Date
         // An unknown stored value falls back to the default rather than crashing.
         // Assigned to the panes directly: `setSortOrder` would write straight
         // back to defaults while restoring them.
@@ -1050,21 +1008,6 @@ final class AppState {
         widgetSnapshotPublisher.setAccountKey(TaskWidgetAccountKey.make(email: googleAccountProfile?.email))
         let hasClaimedEdits = claimKeptEdits()
         if importWidgetCompletions() || hasClaimedEdits { startPendingEditSync() }
-    }
-
-    func checkForUpdatesManually() async {
-        _ = await performUpdateCheck()
-    }
-
-    func checkForUpdatesIfNeeded() async -> AppUpdateRelease? {
-        guard automaticUpdateChecksEnabled, isAutomaticUpdateCheckDue else { return nil }
-        let release = await performUpdateCheck()
-        guard let release, release.version != lastAlertedUpdateVersion else { return nil }
-        return release
-    }
-
-    func markUpdateAlertShown(for release: AppUpdateRelease) {
-        userDefaults.set(release.version, forKey: Constants.UserDefaults.lastAlertedUpdateVersionKey)
     }
 
     /// What a sign-out does with the edits Google has not received.
@@ -2705,43 +2648,6 @@ final class AppState {
         setSelectedList(listId, in: pane)
         showCachedTasks(of: listId, in: pane)
         await refreshTasks(in: pane)
-    }
-
-    private var isAutomaticUpdateCheckDue: Bool {
-        guard let lastUpdateCheckDate else { return true }
-        return Date().timeIntervalSince(lastUpdateCheckDate) >= updateCheckInterval
-    }
-
-    private var lastAlertedUpdateVersion: String? {
-        userDefaults.string(forKey: Constants.UserDefaults.lastAlertedUpdateVersionKey)
-    }
-
-    private func performUpdateCheck() async -> AppUpdateRelease? {
-        guard !isCheckingForUpdates else { return latestAvailableUpdate }
-
-        isCheckingForUpdates = true
-        defer { isCheckingForUpdates = false }
-
-        do {
-            let release = try await updateChecker.latestUpdate(currentVersion: currentAppVersion)
-            lastUpdateCheckDate = Date()
-            latestAvailableUpdate = release
-            updateCheckErrorMessage = nil
-            return release
-        } catch {
-            lastUpdateCheckDate = Date()
-            updateCheckErrorMessage = messageForUpdateCheckError(error)
-            return nil
-        }
-    }
-
-    private func messageForUpdateCheckError(_ error: Error) -> String {
-        if let localizedError = error as? LocalizedError,
-           let description = localizedError.errorDescription {
-            return description
-        }
-
-        return error.localizedDescription
     }
 
     private func handleError(_ error: Error) {

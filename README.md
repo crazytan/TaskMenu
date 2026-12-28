@@ -118,7 +118,7 @@ Requires **Xcode 26.4 or later**, **XcodeGen**, and a Google Cloud project with 
 - Swift 6
 - AppKit
 - XcodeGen-generated Xcode project
-- Apple frameworks only, with zero third-party dependencies
+- Apple frameworks only, except [Sparkle](https://sparkle-project.org) for updates in the direct download (`project-direct.yml`)
 - Strict concurrency enabled
 - Builds are stamped with the current git commit by `scripts/stamp_build_metadata.sh` (a scheme build pre-action), and Settings shows it next to the version
 

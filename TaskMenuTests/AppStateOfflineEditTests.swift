@@ -174,7 +174,6 @@ final class AppStateOfflineEditTests: OfflineEditTestCase {
             api: api,
             userDefaults: userDefaults,
             dueDateNotificationService: TestDueDateNotificationService(),
-            updateChecker: DisabledUpdateChecker(),
             widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher(),
             pendingEditStore: editStore,
             networkMonitor: monitor
@@ -270,7 +269,6 @@ final class AppStateOfflineEditTests: OfflineEditTestCase {
             api: api,
             userDefaults: userDefaults,
             dueDateNotificationService: TestDueDateNotificationService(),
-            updateChecker: DisabledUpdateChecker(),
             widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher(),
             taskCacheStore: cacheStore,
             pendingEditStore: editStore,

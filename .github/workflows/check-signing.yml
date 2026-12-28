@@ -79,14 +79,14 @@ jobs:
           printf 'GOOGLE_CLIENT_ID = %s\nGOOGLE_REDIRECT_SCHEME = %s\nDEVELOPMENT_TEAM = %s\n' "$GOOGLE_CLIENT_ID" "$GOOGLE_REDIRECT_SCHEME" "$APPLE_TEAM_ID" > Config.xcconfig
           ./scripts/stamp_build_metadata.sh .
           brew install xcodegen
-          xcodegen generate
+          xcodegen generate --spec project-direct.yml
 
       - name: Archive app and widget without publishing
         env:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID || secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
-          xcodebuild archive -project TaskMenu.xcodeproj -scheme TaskMenu \
+          xcodebuild archive -project TaskMenuDirect.xcodeproj -scheme TaskMenu \
             -configuration Release -destination 'generic/platform=macOS' \
             -archivePath "$RUNNER_TEMP/TaskMenu.xcarchive" \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$DEVELOPER_ID_CERTIFICATE_SHA1" \
@@ -94,10 +94,15 @@ jobs:
             TASKMENU_DEVELOPER_ID_PROFILE="$TASKMENU_DEVELOPER_ID_PROFILE" \
             TASKMENU_WIDGET_DEVELOPER_ID_PROFILE="$TASKMENU_WIDGET_DEVELOPER_ID_PROFILE" \
             OTHER_CODE_SIGN_FLAGS="--timestamp"
-          app="$RUNNER_TEMP/TaskMenu.xcarchive/Products/Applications/TaskMenu.app"
+          ./scripts/export_direct_app.sh "$RUNNER_TEMP/TaskMenu.xcarchive" "$RUNNER_TEMP/export"
+          app="$RUNNER_TEMP/export/TaskMenu.app"
           widget="$app/Contents/PlugIns/TaskMenuWidget.appex"
           test -d "$widget"
           codesign --verify --deep --strict --verbose=2 "$app"
+          sparkle="$app/Contents/Frameworks/Sparkle.framework/Versions/B"
+          for bundle in "$sparkle/Autoupdate" "$sparkle/Updater.app" "$sparkle/XPCServices/Installer.xpc"; do
+            codesign -dvv "$bundle" 2>&1 | grep "^TeamIdentifier=$APPLE_TEAM_ID$"
+          done
           for bundle in "$app" "$widget"; do
             codesign -d --extract-certificates="$RUNNER_TEMP/verified-" "$bundle"
             actual_sha1="$(openssl x509 -inform DER -in "$RUNNER_TEMP/verified-0" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d ':')"

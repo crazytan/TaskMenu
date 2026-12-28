@@ -23,6 +23,8 @@ env:
   SCHEME: TaskMenu
   CONFIGURATION: Release
   ARCHIVE_PATH: ${{ github.workspace }}/build/TaskMenu.xcarchive
+  # The exported app, not the archived one, is what ships.
+  EXPORT_PATH: ${{ github.workspace }}/build/export
   ARTIFACTS_PATH: ${{ github.workspace }}/build/artifacts
 
 jobs:
@@ -202,7 +204,7 @@ jobs:
         run: brew install xcodegen
 
       - name: Generate Xcode project
-        run: xcodegen generate
+        run: xcodegen generate --spec project-direct.yml
 
       - name: Validate project version
         shell: bash
@@ -211,7 +213,7 @@ jobs:
 
           expected_version="${{ steps.release.outputs.version }}"
           actual_version="$(
-            xcodebuild -project TaskMenu.xcodeproj \
+            xcodebuild -project TaskMenuDirect.xcodeproj \
               -scheme "$SCHEME" \
               -configuration "$CONFIGURATION" \
               -showBuildSettings |
@@ -243,7 +245,7 @@ jobs:
           set -euo pipefail
 
           xcodebuild archive \
-            -project TaskMenu.xcodeproj \
+            -project TaskMenuDirect.xcodeproj \
             -scheme "$SCHEME" \
             -configuration "$CONFIGURATION" \
             -destination "generic/platform=macOS" \
@@ -255,44 +257,11 @@ jobs:
             TASKMENU_WIDGET_DEVELOPER_ID_PROFILE="$TASKMENU_WIDGET_DEVELOPER_ID_PROFILE" \
             OTHER_CODE_SIGN_FLAGS="--timestamp"
 
-      - name: Verify embedded widget extension
-        shell: bash
-        run: |
-          set -euo pipefail
+          ./scripts/export_direct_app.sh "$ARCHIVE_PATH" "$EXPORT_PATH"
 
-          # project.yml embeds TaskMenuWidget into TaskMenu via a build-time
-          # dependency; nothing here fails the archive step itself if that
-          # embed silently breaks (e.g. a project.yml regression), so check
-          # for it explicitly rather than relying only on the signature
-          # verification below, which validates whatever IS present but does
-          # not assert that the extension exists at all.
-          app_path="$ARCHIVE_PATH/Products/Applications/TaskMenu.app"
-          appex_path="$app_path/Contents/PlugIns/TaskMenuWidget.appex"
-
-          if [[ ! -d "$appex_path" ]]; then
-            echo "TaskMenuWidget.appex is missing from the archived app at $appex_path." >&2
-            echo "Check project.yml's TaskMenu target 'dependencies: [target: TaskMenuWidget, embed: true]' and the TaskMenuWidget target definition." >&2
-            exit 65
-          fi
-          echo "TaskMenuWidget.appex present in archive."
-
-          echo "--- TaskMenu.app entitlements ---"
-          codesign -d --entitlements :- "$app_path"
-          echo "--- TaskMenuWidget.appex entitlements ---"
-          codesign -d --entitlements :- "$appex_path"
-
-          # Both binaries must carry the shared App Group and Keychain
-          # Sharing entitlements the widget relies on; a missing one here
-          # means the Apple Developer portal registration described in
-          # docs/RELEASING.md is incomplete or project.yml regressed.
-          for entitlement in "com.apple.security.application-groups" "keychain-access-groups"; do
-            for target in "$app_path" "$appex_path"; do
-              if ! codesign -d --entitlements :- "$target" 2>/dev/null | grep -q "$entitlement"; then
-                echo "Missing expected entitlement '$entitlement' on $target." >&2
-                exit 65
-              fi
-            done
-          done
+      # The widget, entitlements and everything an in-app update needs.
+      - name: Verify exported app
+        run: ./scripts/verify_app.sh --channel direct --app "$EXPORT_PATH/TaskMenu.app"
 
       - name: Build, sign, and notarize DMG
         shell: bash
@@ -308,7 +277,7 @@ jobs:
             fi
           done
 
-          app_path="$ARCHIVE_PATH/Products/Applications/TaskMenu.app"
+          app_path="$EXPORT_PATH/TaskMenu.app"
           ./scripts/make_dmg.sh \
             --app "$app_path" \
             --version "${{ steps.release.outputs.version }}" \

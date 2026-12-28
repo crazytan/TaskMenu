@@ -92,7 +92,7 @@ around it:
   already declared in `project.yml`'s `TaskMenuWidget` target sources.
 - Never import `AppState`, anything in `TaskMenu/Views/`,
   `GoogleAuthService`, `DemoTasksAPI`, `DueDateNotificationService`,
-  `MetricKitService`, `GitHubUpdateChecker`, `StatusBarController`,
+  `MetricKitService`, `SoftwareUpdateService`, `StatusBarController`,
   `TaskMenuApp`, `TaskMenuMainMenu`, `Constants`, `MenuBarCounter`, or
   `TaskListPane` into this target.
 - The widget UI (`TaskListWidgetView`) never reads Keychain, the App Group

@@ -8,9 +8,10 @@ Entry point for coding agents working on TaskMenu. Keep this file short and repo
 - Swift 6, AppKit UI, macOS 14.4+, `@Observable`, strict concurrency.
 - XcodeGen build graph targeting Xcode 26.4 project settings: edit `project.yml`, then regenerate `TaskMenu.xcodeproj`.
 - Targets: `TaskMenu` and `TaskMenuTests`.
-- Configurations: `Debug`, `Release` (direct-download DMG), and `AppStore`. Only `AppStore` defines `APP_STORE_BUILD`, which compiles out the GitHub update checker and the donation link for App Review guidelines 2.4.5(vii) and 3.1.1. Changes near either feature must keep both variants building; see `docs/RELEASING.md`.
+- Two XcodeGen specs: `project.yml` makes the checked-in `TaskMenu.xcodeproj` (development and the Mac App Store, no updater), and `project-direct.yml` adds Sparkle and `DIRECT_DOWNLOAD_BUILD` and makes the gitignored `TaskMenuDirect.xcodeproj` (the DMG). App Review guideline 2.4.5(vii) forbids an updater in the App Store build, so update code stays behind `#if DIRECT_DOWNLOAD_BUILD`.
+- Configurations: `Debug`, `Release` (direct-download DMG), and `AppStore`. Only `AppStore` defines `APP_STORE_BUILD`, which compiles out the donation link for guideline 3.1.1. Changes near either feature must keep both variants building; see `docs/RELEASING.md`.
 - App shape: no Dock icon and no main app window; UI is presented from an AppKit status item popover.
-- External surface area: Google OAuth 2.0 with PKCE, Google Tasks REST API, Keychain token storage, UserNotifications for due-date reminders, GitHub release update checks, MetricKit payload persistence.
+- External surface area: Google OAuth 2.0 with PKCE, Google Tasks REST API, Keychain token storage, UserNotifications for due-date reminders, Sparkle updates in the direct download, MetricKit payload persistence.
 
 ## Open The Local Doc First
 
@@ -31,7 +32,7 @@ Entry point for coding agents working on TaskMenu. Keep this file short and repo
 - Keep `AppState` on the main actor and make view-facing mutations flow through it unless a folder README names a narrower owner.
 - Keep network and token operations in services; views should call `AppState` methods, not Google APIs directly.
 - Keep models `Codable` and `Sendable`.
-- Prefer Apple frameworks and SF Symbols. Do not add package dependencies without a strong reason.
+- Prefer Apple frameworks and SF Symbols. Do not add package dependencies without a strong reason. Sparkle, in the direct download only, is the one exception.
 - Avoid force unwraps on network, OAuth, keychain, notification, or plist-derived data.
 
 ### Workflows
@@ -66,8 +67,15 @@ xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenu \
 xcodebuild build -project TaskMenu.xcodeproj -scheme "TaskMenu (App Store)" \
   -configuration AppStore \
   -destination "platform=macOS"
+
+# The direct download, with Sparkle. Needed when a change touches updates.
+xcodegen generate --spec project-direct.yml
+xcodebuild build -project TaskMenuDirect.xcodeproj -scheme TaskMenu \
+  -configuration Debug \
+  -destination "platform=macOS"
 ```
 
+- Don't point both projects at one `-derivedDataPath`: a Sparkle.framework left over from the direct build ends up in the other app.
 - When verifying a fix or new feature, run only the minimal relevant `-only-testing:` slice.
 - OAuth-enabled app launches require a local `Config.xcconfig` copied from `Config.xcconfig.example` with `GOOGLE_CLIENT_ID` and `GOOGLE_REDIRECT_SCHEME`.
 
@@ -97,5 +105,5 @@ To try offline mode on a real Google account without turning off Wi-Fi, use a De
 
 - OAuth refresh/access tokens belong in Keychain only.
 - Keep sandbox and hardened-runtime settings intact.
-- Network access should stay limited to explicit product features: Google OAuth, Google Tasks, token revocation, and GitHub release update checks.
+- Network access should stay limited to explicit product features: Google OAuth, Google Tasks, token revocation, and, in the direct download only, Sparkle's daily update check and downloads. That check sends no account or task data.
 - MetricKit payloads are currently persisted locally; do not add upload behavior without explicit opt-in and a reviewed privacy path.

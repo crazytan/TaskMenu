@@ -7,34 +7,6 @@ enum TaskMenuUIMode: Equatable {
     case testingWindow
 }
 
-/// User response to the update-available alert. "Later" only defers until the
-/// next due automatic check (nothing is persisted); "Download" and
-/// "Skip This Version" persist the version so it is not alerted again.
-enum UpdateAlertChoice: Equatable, Sendable {
-    case download
-    case later
-    case skipThisVersion
-
-    init(modalResponse: NSApplication.ModalResponse) {
-        switch modalResponse {
-        case .alertFirstButtonReturn:
-            self = .download
-        case .alertThirdButtonReturn:
-            self = .skipThisVersion
-        default:
-            self = .later
-        }
-    }
-
-    var persistsAlertedVersion: Bool {
-        self != .later
-    }
-
-    var opensReleasePage: Bool {
-        self == .download
-    }
-}
-
 @MainActor
 enum TaskMenuApp {
     static let isUnitTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -210,7 +182,6 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
                 : (queueAPI ?? (isOffline ? OfflineTestingWindowTasksAPI() as any TasksAPIProtocol : TestingWindowTasksAPI())),
             userDefaults: userDefaults,
             dueDateNotificationService: NoOpDueDateNotificationService(),
-            updateChecker: DisabledUpdateChecker(),
             widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(
                 store: TaskWidgetSnapshotStore(directoryURL: widgetSnapshotDirectory)
             ),
@@ -328,9 +299,6 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
     private var statusBarController: StatusBarController?
     private var testingWindowController: TestingWindowController?
     private var settingsWindowController: SettingsWindowController?
-    #if !APP_STORE_BUILD
-    private var automaticUpdateCheckTask: Task<Void, Never>?
-    #endif
     private let metricKitService = MetricKitService()
 
     /// Buffers a widget deep link that arrives before `statusBarController`
@@ -453,8 +421,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         case .menuBar:
             metricKitService.start()
             statusBarController = StatusBarController(appState: appState)
-            #if !APP_STORE_BUILD
-            startAutomaticUpdateCheck()
+            #if DIRECT_DOWNLOAD_BUILD
+            // Creating the service starts Sparkle's daily check.
+            _ = SoftwareUpdateService.shared
             #endif
             flushBufferedDeepLink()
             startObservingWidgetChangeSignal()
@@ -484,73 +453,6 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             }
         }
     }
-
-    // Guideline 2.4.5(vii): no update loop in Mac App Store builds.
-    #if !APP_STORE_BUILD
-    private func startAutomaticUpdateCheck() {
-        let interval = appState.updateCheckInterval
-        automaticUpdateCheckTask = Task { [weak self] in
-            await TaskMenuAppDelegate.runAutomaticUpdateChecks(
-                checkForUpdates: { [weak self] in
-                    guard let self else { return nil }
-                    return await self.appState.checkForUpdatesIfNeeded()
-                },
-                presentAlert: { [weak self] release in
-                    self?.presentUpdateAlert(for: release)
-                },
-                sleepBetweenChecks: {
-                    try await Task.sleep(for: .seconds(interval))
-                }
-            )
-        }
-    }
-
-    /// Long-lived automatic check loop for the resident menu-bar app: check at
-    /// launch, then re-check each time the sleep interval elapses.
-    /// `checkForUpdatesIfNeeded` already gates on the user preference and the
-    /// 24-hour due window, so the loop can unconditionally call it. The loop
-    /// ends when its `Task` is cancelled or the sleep throws.
-    static func runAutomaticUpdateChecks(
-        checkForUpdates: @MainActor () async -> AppUpdateRelease?,
-        presentAlert: @MainActor (AppUpdateRelease) -> Void,
-        sleepBetweenChecks: @MainActor () async throws -> Void
-    ) async {
-        while !Task.isCancelled {
-            if let release = await checkForUpdates() {
-                presentAlert(release)
-            }
-
-            do {
-                try await sleepBetweenChecks()
-            } catch {
-                return
-            }
-        }
-    }
-
-    private func presentUpdateAlert(for release: AppUpdateRelease) {
-        let alert = NSAlert()
-        alert.alertStyle = .informational
-        alert.messageText = "TaskMenu \(release.version) is available"
-        alert.informativeText = "You are using TaskMenu \(appState.currentAppVersion). Download the latest release from GitHub?"
-        alert.addButton(withTitle: "Download")
-        alert.addButton(withTitle: "Later")
-        alert.addButton(withTitle: "Skip This Version")
-
-        NSApplication.shared.activate(ignoringOtherApps: true)
-        let choice = UpdateAlertChoice(modalResponse: alert.runModal())
-
-        // "Later" leaves the version eligible so the next due automatic check
-        // re-alerts; the other choices persist it as seen.
-        if choice.persistsAlertedVersion {
-            appState.markUpdateAlertShown(for: release)
-        }
-
-        if choice.opensReleasePage {
-            NSWorkspace.shared.open(release.releaseURL)
-        }
-    }
-    #endif
 
     @objc func showSettingsWindow(_ sender: Any?) {
         if settingsWindowController == nil {

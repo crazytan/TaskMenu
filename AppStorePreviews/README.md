@@ -14,7 +14,7 @@ python3 AppStorePreviews/capture_sources.py
 ```
 
 The captures come from the **App Store** configuration on purpose: `APP_STORE_BUILD`
-compiles the update checker and the donation section out of Settings, so a Debug
+compiles the donation section out of Settings, and `TaskMenu.xcodeproj` has no updater, so a Debug
 capture would show controls the shipping Mac App Store build does not have. App
 Review rejects screenshots that don't match the current build (guideline 2.3.3).
 

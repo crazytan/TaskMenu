@@ -1,0 +1,54 @@
+# Spec overlay for the notarized direct-download build (DMG and Homebrew).
+#
+#   xcodegen generate --spec project-direct.yml   ->  TaskMenuDirect.xcodeproj
+#
+# It is project.yml with one difference: the app links Sparkle and compiles with
+# DIRECT_DOWNLOAD_BUILD, which turns on in-app updates.
+#
+# XcodeGen links a package for every configuration of a target, so one project
+# cannot link Sparkle for Release and leave it out of AppStore. Two specs keep
+# the channels apart: TaskMenu.xcodeproj never contains Sparkle, and building
+# the AppStore configuration from this one is a compile error. The project gets
+# its own name so that both can sit side by side; it is gitignored.
+name: TaskMenuDirect
+include:
+  - project.yml
+
+packages:
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle.git
+    exactVersion: 2.11.1
+
+targets:
+  TaskMenu:
+    settings:
+      base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DIRECT_DOWNLOAD_BUILD"
+        SPARKLE_FEED_URL: "https://taskmenu.crazytan.dev/appcast.xml"
+        # Public half of the update signing key. The private half stays in the
+        # release Mac's login keychain. While this is empty the app does not
+        # start Sparkle and the release workflow refuses to publish. See
+        # "In-app updates" in docs/RELEASING.md.
+        SPARKLE_PUBLIC_ED_KEY: ""
+        # A sandboxed app cannot submit Sparkle's installer job itself. This
+        # sends it through the Installer XPC service inside Sparkle.framework,
+        # which also needs the two mach-lookup names below.
+        SPARKLE_INSTALLER_LAUNCHER_SERVICE: "YES"
+        # Check daily from the first launch instead of asking on the second.
+        SPARKLE_AUTOMATIC_CHECKS: "YES"
+        CODE_SIGN_ENTITLEMENTS: TaskMenu/Resources/TaskMenuDirect.entitlements
+    # Merged with the entitlements in project.yml. Without these names an update
+    # downloads and verifies, then hangs at the install step.
+    entitlements:
+      path: TaskMenu/Resources/TaskMenuDirect.entitlements
+      properties:
+        com.apple.security.temporary-exception.mach-lookup.global-name:
+          - "$(PRODUCT_BUNDLE_IDENTIFIER)-spks"
+          - "$(PRODUCT_BUNDLE_IDENTIFIER)-spki"
+    # Added to the widget dependency from project.yml.
+    dependencies:
+      - package: Sparkle
+  TaskMenuTests:
+    settings:
+      base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DIRECT_DOWNLOAD_BUILD"

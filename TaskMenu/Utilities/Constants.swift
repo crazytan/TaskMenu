@@ -23,10 +23,6 @@ enum Constants {
     static let googleRevocationURL = "https://oauth2.googleapis.com/revoke"
     static let googleUserInfoURL = "https://openidconnect.googleapis.com/v1/userinfo"
     static let googleTasksBaseURL = SharedConstants.googleTasksBaseURL
-    // Guideline 2.4.5(vii): not compiled into Mac App Store builds.
-    #if !APP_STORE_BUILD
-    static let githubLatestReleaseURL = "https://api.github.com/repos/crazytan/TaskMenu/releases/latest"
-    #endif
     static let googleTasksScope = SharedConstants.googleTasksScope
     static let googleAuthScopes = [
         "openid",
@@ -46,9 +42,6 @@ enum Constants {
 
     enum UserDefaults {
         static let dueDateNotificationsEnabledKey = "dueDateNotificationsEnabled"
-        static let automaticUpdateChecksEnabledKey = "automaticUpdateChecksEnabled"
-        static let lastUpdateCheckDateKey = "lastUpdateCheckDate"
-        static let lastAlertedUpdateVersionKey = "lastAlertedUpdateVersion"
         /// Primary pane's sort order. Named without a pane prefix because it
         /// predates panes, so an existing preference keeps working.
         static let taskSortOrderKey = "taskSortOrder"

@@ -6,7 +6,8 @@ description: >
   verification, checks the README, website and screenshots against the changes,
   commits, tags, and pushes to trigger the GitHub Actions release
   workflow that signs, notarizes, packages, and publishes the DMG, then updates
-  the Homebrew cask in crazytan/homebrew-tap and brings the Mac App Store up to
+  the Homebrew cask in crazytan/homebrew-tap, publishes the in-app update feed and
+  brings the Mac App Store up to
   the same version (preview images, What's New text, upload, review submission).
   Use whenever the user wants to cut a release, create a release candidate, bump
   the version, ship a new version, prepare a build, push a new TaskMenu release,
@@ -183,7 +184,23 @@ xcodebuild build \
   -scheme "TaskMenu (App Store)" \
   -configuration AppStore \
   -destination "platform=macOS"
+
+# The DMG is built from this project, which adds Sparkle.
+xcodegen generate --spec project-direct.yml
+xcodebuild build \
+  -project TaskMenuDirect.xcodeproj \
+  -scheme TaskMenu \
+  -configuration Release \
+  -destination "platform=macOS" \
+  CODE_SIGN_IDENTITY="" \
+  CODE_SIGNING_REQUIRED=NO \
+  CODE_SIGN_STYLE=Manual \
+  DEVELOPMENT_TEAM=""
 ```
+
+`SPARKLE_PUBLIC_ED_KEY` in `project-direct.yml` must not be empty, or the release
+workflow stops before publishing. If it is, see "One-time key setup" in
+`docs/RELEASING.md`. Creating a key is the user's decision.
 
 The App Store build is signed, because the preview captures below launch it. If
 only its signing fails, repeat it with the four signing overrides used above to
@@ -357,7 +374,7 @@ After pushing, tell the user that GitHub Actions will build the signed archive,
 notarize the DMG, upload the checksum, and publish or update the GitHub release.
 The workflow validates that the tag version matches `MARKETING_VERSION` and that
 `CHANGELOG.md` contains a non-empty matching section. Do not call the release
-complete until the website is live, Step 7 updates the Homebrew cask and Step 8
+complete until the website is live, Step 7 updates the Homebrew cask and publishes the in-app update, and Step 8
 submits the App Store version, or until you have clearly told the user which of them is still pending.
 
 ### Check the published release and website
@@ -429,6 +446,37 @@ Report the Homebrew install command in the final release summary:
 brew install --cask crazytan/tap/taskmenu
 ```
 
+If this is the first release with Sparkle or the one after it, follow "The first
+release with Sparkle" in `docs/RELEASING.md` for the cask changes.
+
+### Publish the in-app update
+
+Installed direct-download copies only see the release once it is in the update
+feed. Run this on the user's Mac, which holds the update signing key, from
+`main` with the release commit. macOS may ask the user to allow access to the key.
+
+```bash
+scripts/stage_appcast.sh "{version}"
+git diff docs/appcast.xml
+```
+
+The script signs the published DMG and changes only `docs/appcast.xml`. If it
+fails, don't edit the feed by hand. Show the user the new item and ask for a yes:
+pushing it offers the update to everyone at once. An earlier yes to the release
+covers this only if it mentioned the in-app update.
+
+```bash
+git add docs/appcast.xml
+git commit -m "Offer {version} as an in-app update"
+git push origin main
+```
+
+Once Cloudflare Pages has deployed, this must report a match:
+
+```bash
+scripts/stage_appcast.sh --check-live
+```
+
 ## Step 8: Update the Mac App Store
 
 This runs on the user's Mac, which has Xcode signed in to their developer account
@@ -474,9 +522,8 @@ for key in CFBundleShortVersionString CFBundleVersion GITCommitHash GOOGLE_CLIEN
   plutil -extract "$key" raw "$APP/Contents/Info.plist"
 done
 
-# Must print nothing: the update checker and donation link are compiled out.
-strings -a "$APP/Contents/MacOS/TaskMenu" |
-  grep -E "api\.github\.com|buymeacoffee|Automatically check for updates"
+# Must report pass: no Sparkle, no update settings, no donation link.
+scripts/verify_app.sh --channel appstore --app "$APP"
 ```
 
    Then run "Verifying the embedded widget extension in a signed build" from

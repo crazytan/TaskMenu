@@ -507,7 +507,6 @@ class OfflineEditTestCase: XCTestCase {
             api: api,
             userDefaults: userDefaults,
             dueDateNotificationService: notifications,
-            updateChecker: DisabledUpdateChecker(),
             widgetSnapshotPublisher: widgetPublisher ?? NoOpTaskWidgetSnapshotPublisher(),
             taskCacheStore: cacheStore,
             taskCacheSaveDelay: .zero,

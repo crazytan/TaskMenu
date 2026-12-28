@@ -59,8 +59,7 @@ final class GoogleTasksAPILiveTests: XCTestCase {
             authService: authService,
             api: client.api,
             userDefaults: UserDefaults(suiteName: "TaskMenu.LiveTests.\(UUID().uuidString)") ?? .standard,
-            dueDateNotificationService: TestDueDateNotificationService(),
-            updateChecker: DisabledUpdateChecker()
+            dueDateNotificationService: TestDueDateNotificationService()
         )
         state.isSignedIn = true
         state.selectedListId = scratchListID

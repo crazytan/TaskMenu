@@ -37,7 +37,6 @@ final class OfflineSavedTasksViewTests: XCTestCase {
             api: api,
             userDefaults: defaults,
             dueDateNotificationService: TestDueDateNotificationService(),
-            updateChecker: DisabledUpdateChecker(),
             widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher(),
             taskCacheStore: store,
             taskCacheSaveDelay: .zero

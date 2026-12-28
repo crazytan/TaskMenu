@@ -30,8 +30,9 @@ settings:
   configs:
     Release:
       SWIFT_OPTIMIZATION_LEVEL: "-Osize"
-    # Compiles out the update checker (guideline 2.4.5(vii)) and the donation
-    # link (guideline 3.1.1); both stay in Debug and Release for the DMG.
+    # Compiles out the donation link (guideline 3.1.1). In-app updates are not
+    # in this spec at all (guideline 2.4.5(vii)): project-direct.yml adds them
+    # for the DMG.
     AppStore:
       SWIFT_OPTIMIZATION_LEVEL: "-Osize"
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) APP_STORE_BUILD"
@@ -63,6 +64,12 @@ targets:
         # SharedConstants.appGroupIdentifier / .keychainAccessGroup.
         APP_GROUP_IDENTIFIER: "$(DEVELOPMENT_TEAM).group.dev.crazytan.TaskMenu.shared"
         KEYCHAIN_ACCESS_GROUP: "$(DEVELOPMENT_TEAM).dev.crazytan.TaskMenu.shared"
+        # Fill the SU* keys in Info.plist. Blank here, so a Mac App Store build
+        # names no update feed; project-direct.yml sets them.
+        SPARKLE_FEED_URL: ""
+        SPARKLE_PUBLIC_ED_KEY: ""
+        SPARKLE_INSTALLER_LAUNCHER_SERVICE: ""
+        SPARKLE_AUTOMATIC_CHECKS: ""
       configs:
         Release:
           PROVISIONING_PROFILE_SPECIFIER: "$(TASKMENU_DEVELOPER_ID_PROFILE)"

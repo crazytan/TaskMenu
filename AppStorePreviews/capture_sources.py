@@ -34,8 +34,8 @@ DESCRIPTOR = re.compile(
 
 def built_app() -> Path:
     # Capture from the App Store configuration so the shots match the shipping
-    # Mac App Store build: APP_STORE_BUILD compiles the update checker and the
-    # donation section out of Settings, so a Debug capture would show controls
+    # Mac App Store build: APP_STORE_BUILD compiles the donation section out of
+    # Settings, so a Debug capture would show controls
     # the listing's build does not have (App Review rejects that under 2.3.3).
     settings = subprocess.run(
         [
