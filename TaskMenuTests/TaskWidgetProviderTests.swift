@@ -190,6 +190,23 @@ final class TaskWidgetProviderTests: XCTestCase {
         XCTAssertTrue(store.read().lists.isEmpty, "no cached task titles must remain after a definitive auth rejection")
     }
 
+    func testAuthFailureOfOneAccountKeepsTheOthers() async throws {
+        let store = makeStore()
+        try? store.setAuthentication(.signedIn)
+        let keychain = try twoAccountKeychain()
+        let api = FakeTasksAPI()
+        api.listTasksResult = .failure(APIError.unauthorized)
+
+        _ = await TaskWidgetTimelineLoader.loadLive(
+            listID: "list-1", listTitle: "Errands", sortOrder: .myOrder, rowBudget: 6,
+            store: store, keychain: keychain, slot: .first, api: api
+        )
+
+        XCTAssertNil(try keychain.readString(key: "refresh_token"))
+        XCTAssertEqual(try keychain.readString(key: "refresh_token.222"), "second-refresh")
+        XCTAssertEqual(try GoogleAccountStore(keychain: keychain).accountList().accounts.map(\.id), ["111", "222"])
+    }
+
     func testDeletedConfiguredListStaysUnavailable() async {
         let store = makeStore()
         try? store.setAuthentication(.signedIn)

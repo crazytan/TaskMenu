@@ -57,6 +57,25 @@ private final class TestKeychainStore: @unchecked Sendable {
     }
 }
 
+/// The Security framework calls `KeychainService` makes, replaceable in tests.
+struct KeychainItemClient: Sendable {
+    var add: @Sendable (_ item: [String: Any]) -> OSStatus
+    var update: @Sendable (_ query: [String: Any], _ changes: [String: Any]) -> OSStatus
+    var copyMatching: @Sendable (_ query: [String: Any]) -> (status: OSStatus, result: Any?)
+    var delete: @Sendable (_ query: [String: Any]) -> OSStatus
+
+    static let system = KeychainItemClient(
+        add: { SecItemAdd($0 as CFDictionary, nil) },
+        update: { SecItemUpdate($0 as CFDictionary, $1 as CFDictionary) },
+        copyMatching: { query in
+            var result: AnyObject?
+            let status = SecItemCopyMatching(query as CFDictionary, &result)
+            return (status, result)
+        },
+        delete: { SecItemDelete($0 as CFDictionary) }
+    )
+}
+
 struct KeychainService: KeychainServiceProtocol, Sendable {
     let service: String
     /// An explicit group uses only that group's data-protection keychain.
@@ -65,14 +84,17 @@ struct KeychainService: KeychainServiceProtocol, Sendable {
     /// credentials and let migration cleanup delete the current sign-in.
     let accessGroup: String?
     private let testStore: TestKeychainStore?
+    private let items: KeychainItemClient
 
     init(
         service: String = SharedConstants.Keychain.service,
         accessGroup: String? = nil,
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        items: KeychainItemClient = .system
     ) {
         self.service = service
         self.accessGroup = accessGroup
+        self.items = items
         // Hosted unit tests launch the app target, so avoid touching the login keychain entirely.
         self.testStore = environment["XCTestConfigurationFilePath"] == nil ? nil : .shared
     }
@@ -174,7 +196,7 @@ struct KeychainService: KeychainServiceProtocol, Sendable {
             ? kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
             : kSecAttrAccessibleAfterFirstUnlock
 
-        let status = SecItemAdd(query as CFDictionary, nil)
+        let status = items.add(query)
         guard status == errSecSuccess else {
             throw KeychainError.saveFailed(status)
         }
@@ -185,8 +207,7 @@ struct KeychainService: KeychainServiceProtocol, Sendable {
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
 
-        var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let (status, result) = items.copyMatching(query)
 
         if status == errSecItemNotFound {
             return nil
@@ -200,6 +221,6 @@ struct KeychainService: KeychainServiceProtocol, Sendable {
     }
 
     private func deleteItem(key: String, useDataProtection: Bool) -> OSStatus {
-        SecItemDelete(baseQuery(key: key, useDataProtection: useDataProtection) as CFDictionary)
+        items.delete(baseQuery(key: key, useDataProtection: useDataProtection))
     }
 }

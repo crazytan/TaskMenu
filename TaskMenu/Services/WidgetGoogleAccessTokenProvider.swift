@@ -21,6 +21,7 @@ actor WidgetGoogleAccessTokenProvider: AccessTokenProviding {
     ///   - refresher: The shared refresh-token request/response policy.
     init(
         keychain: any KeychainServiceProtocol = KeychainService(accessGroup: SharedConstants.keychainAccessGroup),
+        slot: GoogleCredentialSlot = .first,
         refresher: GoogleTokenRefresher = GoogleTokenRefresher()
     ) {
         self.keychain = keychain

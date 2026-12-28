@@ -38,19 +38,6 @@ enum GoogleAuthError: LocalizedError, Sendable {
     }
 }
 
-struct GoogleAccountProfile: Codable, Equatable, Sendable {
-    var email: String?
-
-    var displayEmail: String? {
-        return trimmedNonEmpty(email)
-    }
-
-    private func trimmedNonEmpty(_ value: String?) -> String? {
-        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed?.isEmpty == false ? trimmed : nil
-    }
-}
-
 enum OAuthCallbackParser {
     static func authorizationCode(
         from callbackURL: URL,
@@ -210,6 +197,7 @@ final class GoogleAuthService: Sendable {
     init(
         keychain: any KeychainServiceProtocol = KeychainService(accessGroup: SharedConstants.keychainAccessGroup),
         legacyKeychain: any KeychainServiceProtocol = KeychainService(),
+        slot: GoogleCredentialSlot = .first,
         migration: (any KeychainMigrationCoordinating)? = nil,
         session: URLSession = .googleAPI,
         webAuthenticator: (any WebAuthenticating)? = nil
@@ -333,6 +321,8 @@ final class GoogleAuthService: Sendable {
         }
         return token
     }
+
+    var needsAccountIdentification: Bool { false }
 
     func refreshAccountProfile() async {
         do {

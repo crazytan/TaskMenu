@@ -94,12 +94,14 @@ targets:
         excludes: ["README.md"]
       - path: TaskMenu/WidgetSupport
         excludes: ["README.md"]
+      - path: TaskMenu/Models/GoogleAccountList.swift
       - path: TaskMenu/Models/TaskItem.swift
       - path: TaskMenu/Models/TaskList.swift
       - path: TaskMenu/Models/TaskSortOrder.swift
       - path: TaskMenu/Models/TaskOrdering.swift
       - path: TaskMenu/Utilities/DateFormatting.swift
       - path: TaskMenu/Utilities/SharedConstants.swift
+      - path: TaskMenu/Services/GoogleAccountStore.swift
       - path: TaskMenu/Services/KeychainService.swift
       - path: TaskMenu/Services/TasksAPIProtocol.swift
       - path: TaskMenu/Services/GoogleTasksAPI.swift

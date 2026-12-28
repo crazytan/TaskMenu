@@ -58,6 +58,7 @@ enum TaskWidgetCompletionCoordinator {
         taskID: String,
         store: TaskWidgetSnapshotStore,
         keychain: any KeychainServiceProtocol,
+        slot: GoogleCredentialSlot = .first,
         api: any TasksAPIProtocol
     ) async -> TaskWidgetCompletionOutcome {
         let snapshot = store.read()

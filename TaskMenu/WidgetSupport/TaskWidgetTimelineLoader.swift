@@ -62,6 +62,7 @@ enum TaskWidgetTimelineLoader {
         rowBudget: Int,
         store: TaskWidgetSnapshotStore,
         keychain: any KeychainServiceProtocol,
+        slot: GoogleCredentialSlot = .first,
         api: any TasksAPIProtocol,
         now: Date = Date(),
         calendar: Calendar = .current
