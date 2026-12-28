@@ -102,7 +102,12 @@ def capture(app: Path, screen: str, destination: Path) -> None:
                     f"Captured {image.width}px wide but the window is "
                     f"{expected_width}px at {scale}x; refusing to ship a rescaled shot."
                 )
-            image.crop((0, titlebar, image.width, image.height)).save(destination)
+            if screen == "settings":
+                # Its tabs live in the title bar, so keep the whole window,
+                # with the transparent corners macOS gave it.
+                Image.open(raw).convert("RGBA").save(destination)
+            else:
+                image.crop((0, titlebar, image.width, image.height)).save(destination)
     finally:
         process.terminate()
 

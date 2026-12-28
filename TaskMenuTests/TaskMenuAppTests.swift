@@ -60,4 +60,10 @@ final class TaskMenuAppTests: XCTestCase {
 
         XCTAssertTrue(firstState === secondState)
     }
+
+    func testSettingsFlagNamesAPane() {
+        XCTAssertEqual(TaskMenuApp.settingsPane(arguments: ["TaskMenu", "--settings", "about"]), .about)
+        XCTAssertNil(TaskMenuApp.settingsPane(arguments: ["TaskMenu", "--settings", "nope"]))
+        XCTAssertNil(TaskMenuApp.settingsPane(arguments: ["TaskMenu", "--settings"]))
+    }
 }

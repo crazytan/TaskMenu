@@ -73,6 +73,13 @@ enum TaskMenuMainMenu {
             action: #selector(TaskListAppKitViewController.focusQuickAdd(_:)),
             keyEquivalent: "n"
         ))
+        // A custom selector rather than `performClose:`, so ⌘W closes Settings
+        // and never dismisses the popover over a half-typed task.
+        menu.addItem(firstResponderItem(
+            title: "Close",
+            action: #selector(SettingsWindowController.closeSettingsWindow(_:)),
+            keyEquivalent: "w"
+        ))
 
         return menu
     }

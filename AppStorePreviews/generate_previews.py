@@ -182,22 +182,25 @@ def wrap_lines(draw: ImageDraw.ImageDraw, text: str, typeface: ImageFont.FreeTyp
 
 def compose(source: Path, headline: str, subhead: str, filename: str, tethered: bool) -> None:
     canvas = background()
-    capture = Image.open(source).convert("RGB")
-
-    # Scale each capture to a consistent on-canvas height so the three
-    # previews read as a set, whatever the window's own size is.
+    # Scale the popover captures to a consistent on-canvas height so the
+    # previews read as a set. Settings is wider than it is tall, so its width
+    # decides instead, and it keeps its own title bar and rounded corners.
     target_height = 1180
-    scale = target_height / capture.height
-    panel = rounded(
-        capture.resize(
-            (round(capture.width * scale), target_height),
-            Image.Resampling.LANCZOS,
-        ),
-        radius=round(20 * scale),
+    if tethered:
+        capture = Image.open(source).convert("RGB")
+        scale = target_height / capture.height
+    else:
+        capture = Image.open(source).convert("RGBA")
+        scale = min(target_height / capture.height, 1260 / capture.width)
+    panel = capture.resize(
+        (round(capture.width * scale), round(capture.height * scale)),
+        Image.Resampling.LANCZOS,
     )
+    if tethered:
+        panel = rounded(panel, radius=round(20 * scale))
 
     panel_x = SIZE[0] - panel.width - 300
-    panel_y = 300
+    panel_y = 300 if tethered else (SIZE[1] - panel.height) // 2
     icon_x = panel_x + panel.width // 2
 
     menu_bar(canvas, icon_x, active=tethered)

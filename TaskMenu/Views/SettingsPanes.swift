@@ -1,0 +1,422 @@
+import AppKit
+import ServiceManagement
+
+/// The tabs of the Settings window, in toolbar order. Add a case here and a
+/// controller in `makeViewController` to add a pane.
+enum SettingsPane: String, CaseIterable, Sendable {
+    case general
+    case tasks
+    case account
+    case about
+
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .tasks: "Tasks"
+        case .account: "Account"
+        case .about: "About"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .general: "gearshape"
+        case .tasks: "checklist"
+        case .account: "person.crop.circle"
+        case .about: "info.circle"
+        }
+    }
+
+    @MainActor
+    func makeViewController(
+        appState: AppState,
+        launchAtLoginService: any LaunchAtLoginServicing
+    ) -> SettingsPaneViewController {
+        switch self {
+        case .general:
+            GeneralSettingsViewController(appState: appState, launchAtLoginService: launchAtLoginService)
+        case .tasks:
+            TasksSettingsViewController(appState: appState)
+        case .account:
+            AccountSettingsViewController(appState: appState)
+        case .about:
+            AboutSettingsViewController(appState: appState)
+        }
+    }
+}
+
+/// Base for the panes: builds its rows once, then keeps them current. Every
+/// row registers a refresh closure that copies state into its control; those
+/// closures run inside observation tracking, so whatever state they read is
+/// what the pane follows, with no separate list to keep in sync.
+@MainActor
+class SettingsPaneViewController: NSViewController {
+    let appState: AppState
+    /// Called when the pane's rows may have changed height.
+    var onContentSizeChange: (() -> Void)?
+    private let observer = TaskMenuAppStateObserver()
+    private var refreshers: [() -> Void] = []
+    private var formView: SettingsFormView?
+
+    init(appState: AppState) {
+        self.appState = appState
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// The pane's sections, top to bottom. Called once.
+    func makeSections() -> [NSView] { [] }
+
+    override func loadView() {
+        let form = SettingsFormView(sections: makeSections())
+        formView = form
+        view = form
+        observer.observe({ [weak self] in self?.refresh() }, onChange: {})
+        view.setFrameSize(form.contentSize)
+    }
+
+    var contentSize: NSSize {
+        loadViewIfNeeded()
+        return formView?.contentSize ?? view.fittingSize
+    }
+
+    /// Copies the current state into every row.
+    func refresh() {
+        refreshers.forEach { $0() }
+        onContentSizeChange?()
+    }
+
+    func onRefresh(_ refresher: @escaping () -> Void) {
+        refreshers.append(refresher)
+    }
+
+    // MARK: - Rows
+
+    func switchRow(
+        _ title: String,
+        detail: String = "",
+        isOn: @escaping () -> Bool,
+        onChange: @escaping (Bool) -> Void
+    ) -> SettingsRowView {
+        let toggle = SettingsSwitch(title: title, help: detail, onChange: onChange)
+        onRefresh { toggle.state = isOn() ? .on : .off }
+        return SettingsRowView(title: title, detail: detail, control: toggle)
+    }
+
+    func popUpRow(
+        _ title: String,
+        detail: String = "",
+        options: [String],
+        selectedIndex: @escaping () -> Int?,
+        onChange: @escaping (Int) -> Void
+    ) -> SettingsRowView {
+        let popUp = SettingsPopUpButton(title: title, help: detail, options: options, onChange: onChange)
+        onRefresh { popUp.selectItem(at: selectedIndex() ?? 0) }
+        return SettingsRowView(title: title, detail: detail, control: popUp)
+    }
+
+    /// Shows `alert` as a sheet on the Settings window.
+    func present(_ alert: NSAlert, completion: @escaping (NSApplication.ModalResponse) -> Void) {
+        if let window = view.window {
+            alert.beginSheetModal(for: window, completionHandler: completion)
+        } else {
+            completion(alert.runModal())
+        }
+    }
+}
+
+// MARK: - General
+
+@MainActor
+private final class GeneralSettingsViewController: SettingsPaneViewController {
+    private let launchAtLoginService: any LaunchAtLoginServicing
+
+    init(appState: AppState, launchAtLoginService: any LaunchAtLoginServicing) {
+        self.launchAtLoginService = launchAtLoginService
+        super.init(appState: appState)
+    }
+
+    override func makeSections() -> [NSView] {
+        var sections: [NSView] = [
+            SettingsSectionView(rows: [
+                switchRow(
+                    "Launch at login",
+                    isOn: { [launchAtLoginService] in launchAtLoginService.status == .enabled },
+                    onChange: { [weak self] in self?.setLaunchAtLogin($0) }
+                ),
+                popUpRow(
+                    "Show in menu bar",
+                    detail: "The number of tasks next to the menu bar icon.",
+                    options: MenuBarCounterMode.allCases.map(\.title),
+                    selectedIndex: { [appState] in
+                        MenuBarCounterMode.allCases.firstIndex(of: appState.menuBarCounterMode)
+                    },
+                    onChange: { [appState] index in
+                        guard MenuBarCounterMode.allCases.indices.contains(index) else { return }
+                        appState.menuBarCounterMode = MenuBarCounterMode.allCases[index]
+                    }
+                ),
+                switchRow(
+                    "Scheduled task notifications",
+                    detail: "A reminder at 9 AM on the day a task is scheduled.",
+                    isOn: { [appState] in appState.dueDateNotificationsEnabled },
+                    onChange: { [appState] in appState.dueDateNotificationsEnabled = $0 }
+                )
+            ])
+        ]
+        // Only the direct download updates itself (guideline 2.4.5(vii)).
+        #if DIRECT_DOWNLOAD_BUILD
+        sections.append(updatesSection())
+        #endif
+        return sections
+    }
+
+    private func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            if enabled {
+                try launchAtLoginService.register()
+            } else {
+                try launchAtLoginService.unregister()
+            }
+
+            // register() can return without throwing while the login item is
+            // held at .requiresApproval; without a nudge the toggle silently
+            // snaps back on the refresh below.
+            if SettingsLaunchAtLogin.needsApprovalNotice(
+                enabling: enabled,
+                status: launchAtLoginService.status
+            ) {
+                presentLaunchAtLoginNotice(
+                    style: .informational,
+                    title: "Approval Needed for Launch at Login",
+                    message: "macOS needs your approval before TaskMenu can launch at login. "
+                        + "Approve TaskMenu under Login Items in System Settings."
+                )
+            }
+        } catch {
+            // macOS can reject the request (e.g. the login item was disabled
+            // in System Settings); retrying from here fails identically, so
+            // point the user at Login Items settings.
+            presentLaunchAtLoginNotice(
+                style: .warning,
+                title: enabled
+                    ? "Couldn't Enable Launch at Login"
+                    : "Couldn't Disable Launch at Login",
+                message: "\(error.localizedDescription)\n\n"
+                    + "You can manage TaskMenu under Login Items in System Settings."
+            )
+        }
+
+        // The switch follows the service's actual status.
+        refresh()
+    }
+
+    private func presentLaunchAtLoginNotice(style: NSAlert.Style, title: String, message: String) {
+        let alert = NSAlert()
+        alert.alertStyle = style
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Open Login Items Settings")
+        present(alert) { [launchAtLoginService] response in
+            if response == .alertSecondButtonReturn {
+                launchAtLoginService.openSystemSettingsLoginItems()
+            }
+        }
+    }
+
+    #if DIRECT_DOWNLOAD_BUILD
+    /// Sparkle shows the result of a check, and the update itself, in its own
+    /// window.
+    private func updatesSection() -> NSView {
+        let updates = SoftwareUpdateService.shared
+        let checkButton = SettingsButton(title: "Check Now") { updates.checkForUpdates() }
+        onRefresh { checkButton.isEnabled = updates.canCheckForUpdates }
+        return SettingsSectionView(title: "Updates", rows: [
+            switchRow(
+                "Automatically check for updates",
+                isOn: { updates.automaticallyChecksForUpdates },
+                onChange: { updates.automaticallyChecksForUpdates = $0 }
+            ),
+            SettingsRowView(title: "Version \(appState.currentAppVersionDisplay)", control: checkButton)
+        ])
+    }
+    #endif
+}
+
+/// Pure decision logic for the "Launch at login" toggle, kept off the view
+/// controller so unit tests can pin it without presenting alerts.
+enum SettingsLaunchAtLogin {
+    /// `SMAppService.register()` can return without throwing while the login
+    /// item stays at `.requiresApproval` ("registered, but the user needs to
+    /// take action in System Settings"). Surface a notice in that case so the
+    /// toggle snapping back is explained.
+    static func needsApprovalNotice(enabling: Bool, status: SMAppService.Status) -> Bool {
+        enabling && status == .requiresApproval
+    }
+}
+
+// MARK: - Tasks
+
+@MainActor
+private final class TasksSettingsViewController: SettingsPaneViewController {
+    override func makeSections() -> [NSView] {
+        [
+            SettingsSectionView(title: "Appearance", rows: [
+                switchRow(
+                    "Reduce transparency",
+                    detail: "Uses a solid background behind your tasks.",
+                    isOn: { [appState] in appState.reduceTransparency },
+                    onChange: { [appState] in appState.reduceTransparency = $0 }
+                )
+            ]),
+            SettingsSectionView(title: "Notes", rows: [
+                switchRow(
+                    "Show notes in the task list",
+                    detail: "One line of a task's notes under its title.",
+                    isOn: { [appState] in appState.notesPreviewEnabled },
+                    onChange: { [appState] in appState.notesPreviewEnabled = $0 }
+                ),
+                switchRow(
+                    "Format notes as Markdown",
+                    detail: "Shows headings, lists, links and code with formatting.",
+                    isOn: { [appState] in appState.markdownNotesEnabled },
+                    onChange: { [appState] in appState.markdownNotesEnabled = $0 }
+                )
+            ])
+        ]
+    }
+}
+
+// MARK: - Account
+
+@MainActor
+private final class AccountSettingsViewController: SettingsPaneViewController {
+    override func makeSections() -> [NSView] {
+        let button = SettingsButton(title: "") { [weak self] in
+            guard let self else { return }
+            // Demo mode holds no credentials, so there is nothing to revoke.
+            if appState.isDemoMode {
+                appState.exitDemoMode()
+            } else {
+                confirmDisconnect()
+            }
+        }
+        let row = SettingsRowView(
+            title: "",
+            image: TaskMenuAppKit.symbol("person.crop.circle.fill", pointSize: 28),
+            control: button
+        )
+        onRefresh { [appState] in
+            if appState.isDemoMode {
+                row.title = "Demo mode"
+                row.detailText = "Sample data. Nothing is saved or sent to Google."
+            } else if appState.isSignedIn {
+                row.title = appState.googleAccountProfile?.displayEmail ?? "Google Account"
+                row.detailText = "Connected to Google Tasks"
+            } else {
+                row.title = "Not signed in"
+                row.detailText = "Click the menu bar icon to sign in with Google."
+            }
+            button.title = appState.isDemoMode
+                ? "Exit Demo"
+                : appState.isDisconnecting ? "Disconnecting…" : "Disconnect…"
+            button.hasDestructiveAction = !appState.isDemoMode
+            button.isHidden = !appState.isSignedIn
+            button.isEnabled = !appState.isDisconnecting
+        }
+        return [SettingsSectionView(title: "Google Account", rows: [row])]
+    }
+
+    private func confirmDisconnect() {
+        if appState.requiresSignOutConfirmation {
+            // Unsynced edits would be lost: offer to sync them first.
+            UnsyncedSignOutPrompt.run(appState: appState, disconnecting: true)
+            return
+        }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Disconnect Google Account?"
+        alert.informativeText = "TaskMenu will clear its stored Google credentials and remove local task data from this Mac."
+        alert.addButton(withTitle: "Disconnect")
+        alert.addButton(withTitle: "Cancel")
+        present(alert) { [appState] response in
+            guard response == .alertFirstButtonReturn else { return }
+            Task { await appState.disconnectGoogleAccount() }
+        }
+    }
+}
+
+// MARK: - About
+
+@MainActor
+private final class AboutSettingsViewController: SettingsPaneViewController {
+    #if !APP_STORE_BUILD
+    private let coffeeURL = URL(string: "https://buymeacoffee.com/crazytan")!
+    #endif
+    private let discordURL = URL(string: "https://discord.gg/2QaR8xVJJm")!
+    private let githubURL = URL(string: "https://github.com/crazytan/TaskMenu")!
+    private let supportURL = URL(string: "https://taskmenu.crazytan.dev/support")!
+    private let privacyURL = URL(string: "https://taskmenu.crazytan.dev/privacy")!
+
+    override func makeSections() -> [NSView] {
+        var sections: [NSView] = [identityView()]
+        // Guideline 3.1.1: donations must use In-App Purchase, so Mac App
+        // Store builds drop this section.
+        #if !APP_STORE_BUILD
+        sections.append(SettingsSectionView(rows: [
+            SettingsRowView(
+                title: "Support TaskMenu",
+                detail: "TaskMenu is free and open source, built with help from its contributors. Tips help keep it going.",
+                control: SettingsButton(title: "Buy Me a Coffee") { [coffeeURL] in
+                    NSWorkspace.shared.open(coffeeURL)
+                }
+            )
+        ]))
+        #endif
+        return sections
+    }
+
+    private func identityView() -> NSView {
+        let icon = NSImageView(image: NSApplication.shared.applicationIconImage)
+        icon.setAccessibilityElement(false)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            icon.widthAnchor.constraint(equalToConstant: 72),
+            icon.heightAnchor.constraint(equalToConstant: 72)
+        ])
+        let name = TaskMenuAppKit.label("TaskMenu", font: .systemFont(ofSize: 20, weight: .semibold))
+        // Selectable, so the version can be pasted into a bug report.
+        let version = TaskMenuAppKit.label(
+            "Version \(appState.currentAppVersionDisplay)",
+            color: .secondaryLabelColor
+        )
+        version.isSelectable = true
+
+        let stack = NSStackView(views: [icon, name, version])
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 4
+        stack.setCustomSpacing(8, after: icon)
+        #if APP_STORE_BUILD
+        let updates = SettingsRowView.detailLabel("Updates are delivered through the Mac App Store.")
+        stack.addArrangedSubview(updates)
+        #endif
+
+        let links = NSStackView(views: [
+            SettingsButton(link: "Support", symbolName: "questionmark.circle", url: supportURL),
+            SettingsButton(link: "Discord", symbolName: "bubble.left.and.bubble.right", url: discordURL),
+            SettingsButton(link: "GitHub", symbolName: "chevron.left.forwardslash.chevron.right", url: githubURL),
+            SettingsButton(link: "Privacy", symbolName: "hand.raised", url: privacyURL)
+        ])
+        links.spacing = 20
+        if let last = stack.arrangedSubviews.last { stack.setCustomSpacing(16, after: last) }
+        stack.addArrangedSubview(links)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        return stack
+    }
+}

@@ -97,6 +97,28 @@ final class SideBySidePanesTests: XCTestCase {
         XCTAssertTrue(state.visiblePanes[1] === state.secondaryPane)
     }
 
+    /// The header button is the only control for the layout, so it has to
+    /// switch it both ways and be remembered at the next launch.
+    func testHeaderButtonSwitchesTheLayoutAndIsRemembered() async throws {
+        await signInAndLoad()
+        let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
+        popover.loadViewIfNeeded()
+
+        try XCTUnwrap(layoutButton(in: popover.view)).performClick(nil)
+        XCTAssertTrue(state.sideBySideListsEnabled)
+        XCTAssertTrue(makeState().sideBySideListsEnabled)
+
+        await waitUntil { self.layoutButton(in: popover.view)?.state == .on }
+        try XCTUnwrap(layoutButton(in: popover.view)).performClick(nil)
+        XCTAssertFalse(state.sideBySideListsEnabled)
+        XCTAssertFalse(makeState().sideBySideListsEnabled)
+    }
+
+    private func layoutButton(in view: NSView) -> NSButton? {
+        if let button = view as? NSButton, button.accessibilityLabel() == "Two lists side by side" { return button }
+        return view.subviews.lazy.compactMap { self.layoutButton(in: $0) }.first
+    }
+
     func testInitialStateReadsStoredSideBySidePreference() {
         userDefaults.set(true, forKey: Constants.UserDefaults.sideBySideListsEnabledKey)
         let restored = makeState()

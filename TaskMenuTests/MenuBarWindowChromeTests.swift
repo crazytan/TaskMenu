@@ -24,6 +24,7 @@ final class MenuBarWindowChromeTests: XCTestCase {
 
         let settings = SettingsWindowController(appState: state)
         defer { settings.window?.close() }
+        settings.select(.tasks)
         let settingsView = try XCTUnwrap(settings.window?.contentViewController?.view)
         let toggle = try XCTUnwrap(transparencySwitch(in: settingsView))
         XCTAssertEqual(toggle.state, .off)

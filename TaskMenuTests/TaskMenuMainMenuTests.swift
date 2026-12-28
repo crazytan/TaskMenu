@@ -37,10 +37,10 @@ final class TaskMenuMainMenuTests: XCTestCase {
         )
     }
 
-    func testFileMenuContainsOnlyNewTask() throws {
+    func testFileMenuContainsNewTaskAndClose() throws {
         let file = try submenu("File", in: makeMenu())
 
-        XCTAssertEqual(file.items.map(\.title), ["New Task"])
+        XCTAssertEqual(file.items.map(\.title), ["New Task", "Close"])
     }
 
     // MARK: - Dispatch
@@ -140,6 +140,7 @@ final class TaskMenuMainMenuTests: XCTestCase {
             ("a", .command, "Select All"),
             ("f", .command, "Filter Tasks"),
             ("n", .command, "New Task"),
+            ("w", .command, "Close"),
             (",", .command, "Settings…"),
             ("q", .command, "Quit \(Self.fixtureName)")
         ]

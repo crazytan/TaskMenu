@@ -72,6 +72,18 @@ enum TaskMenuApp {
         return CaptureScreen(rawValue: arguments[flagIndex + 1])
     }
 
+    /// `--testing-window --settings <pane>` also opens Settings on that pane
+    /// ("general", "tasks", "account" or "about").
+    static func settingsPane(arguments: [String]) -> SettingsPane? {
+        guard let flagIndex = arguments.firstIndex(of: "--settings"),
+              arguments.indices.contains(flagIndex + 1)
+        else {
+            return nil
+        }
+
+        return SettingsPane(rawValue: arguments[flagIndex + 1])
+    }
+
     static func uiMode(arguments: [String]) -> TaskMenuUIMode {
         if arguments.contains("--testing-window") {
             return .testingWindow
@@ -439,8 +451,10 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             )
             testingWindowController?.showWindow(nil)
             NSApp.activate(ignoringOtherApps: true)
-            if TaskMenuApp.captureScreen == .settings {
+            let settingsPane = TaskMenuApp.settingsPane(arguments: CommandLine.arguments)
+            if settingsPane != nil || TaskMenuApp.captureScreen == .settings {
                 showSettingsWindow(nil)
+                settingsWindowController?.select(settingsPane ?? .general)
             }
             if TaskMenuApp.captureScreen != nil {
                 let captureWindow = TaskMenuApp.captureScreen == .settings

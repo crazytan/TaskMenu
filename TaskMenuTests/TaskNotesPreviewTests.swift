@@ -108,6 +108,7 @@ final class TaskNotesPreviewTests: XCTestCase {
         defer { controller.window?.close() }
         let contentViewController = try XCTUnwrap(controller.window?.contentViewController)
         contentViewController.loadViewIfNeeded()
+        controller.select(.tasks)
 
         let toggle = try XCTUnwrap(notesSwitch(in: contentViewController.view))
         XCTAssertEqual(toggle.state, .on)

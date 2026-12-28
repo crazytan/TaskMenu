@@ -4,13 +4,13 @@ import XCTest
 
 @MainActor
 final class SettingsVersionRowTests: XCTestCase {
-    func testUpdatesSectionShowsVersionWithBuildCommit() {
+    func testAboutPaneShowsVersionWithBuildCommit() {
         let title = renderedVersionRowTitle(version: "1.3.0", buildCommit: "a1b2c3d")
 
         XCTAssertEqual(title, "Version 1.3.0 (a1b2c3d)")
     }
 
-    func testUpdatesSectionShowsDevWhenBuildIsNotStamped() {
+    func testAboutPaneShowsDevWhenBuildIsNotStamped() {
         let title = renderedVersionRowTitle(version: "1.3.0", buildCommit: nil)
 
         XCTAssertEqual(title, "Version 1.3.0 (dev)")
@@ -39,6 +39,7 @@ final class SettingsVersionRowTests: XCTestCase {
             return nil
         }
         contentViewController.loadViewIfNeeded()
+        controller.select(.about)
 
         return labelStrings(in: contentViewController.view).first { $0.hasPrefix("Version ") }
     }

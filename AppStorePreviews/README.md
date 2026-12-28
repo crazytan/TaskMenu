@@ -19,7 +19,8 @@ capture would show controls the shipping Mac App Store build does not have. App
 Review rejects screenshots that don't match the current build (guideline 2.3.3).
 
 This launches the app once per screen with `--testing-window --capture <screen>`
-and writes cropped, content-only PNGs to `sources/`:
+and writes PNGs to `sources/`, cropped to the content except for Settings, whose
+tabs are in its title bar:
 
 - `01-list.png` - the task list
 - `02-task.png` - the task edit screen
