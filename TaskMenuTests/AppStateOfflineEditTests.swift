@@ -211,7 +211,7 @@ final class AppStateOfflineEditTests: OfflineEditTestCase {
         XCTAssertEqual(state.unsyncedChangeCount, 0)
     }
 
-    func testAQueueSavedForAnotherAccountIsDiscardedAtLaunch() {
+    func testAQueueSavedForAnotherAccountIsNotSentOrDeletedAtLaunchUnasked() {
         var queue = PendingEditQueue()
         let original = Self.task("t2", "Call Sam")
         var completed = original
@@ -227,7 +227,12 @@ final class AppStateOfflineEditTests: OfflineEditTestCase {
         let state = makeState()
 
         XCTAssertEqual(state.pendingEditCount, 0)
+        XCTAssertEqual(state.otherAccountEdits?.count, 1)
+        XCTAssertEqual(editStore.snapshot?.kept?.first?.queue, queue)
+
+        state.resolveOtherAccountEdits(deleting: true)
         XCTAssertNil(editStore.snapshot)
+        XCTAssertTrue(state.isSignedIn)
     }
 
     private func keychainSaveProfile(email: String) {
