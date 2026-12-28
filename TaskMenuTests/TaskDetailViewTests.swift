@@ -514,24 +514,6 @@ final class TaskDetailViewTests: XCTestCase {
         XCTAssertNotEqual(group.layer?.backgroundColor, lightBackground)
     }
 
-    @MainActor
-    func testDetailFooterReappliesLayerColorOnAppearanceChange() {
-        let footer = TaskDetailFooterView()
-        footer.appearance = NSAppearance(named: .aqua)
-        footer.viewDidChangeEffectiveAppearance()
-        let lightBackground = footer.layer?.backgroundColor
-
-        footer.appearance = NSAppearance(named: .darkAqua)
-        footer.viewDidChangeEffectiveAppearance()
-
-        var expectedBackground: CGColor?
-        footer.effectiveAppearance.performAsCurrentDrawingAppearance {
-            expectedBackground = NSColor.windowBackgroundColor.withAlphaComponent(0.28).cgColor
-        }
-        XCTAssertEqual(footer.layer?.backgroundColor, expectedBackground)
-        XCTAssertNotEqual(footer.layer?.backgroundColor, lightBackground)
-    }
-
     // MARK: - A wrapped title in the popover (#33 follow-up)
 
     private static let threeLineTitle = String(
@@ -547,7 +529,9 @@ final class TaskDetailViewTests: XCTestCase {
         subtaskCount: Int = 7,
         title: String = threeLineTitle,
         errorMessage: String? = nil,
-        sideBySide: Bool = false
+        sideBySide: Bool = false,
+        listTitle: String = "One",
+        markdown: Bool = true
     ) throws -> (window: NSWindow, popover: TaskPopoverViewController, panes: [TaskListAppKitViewController]) {
         let suiteName = "dev.crazytan.TaskMenu.tests.taskdetailfit.\(UUID().uuidString)"
         let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -560,7 +544,7 @@ final class TaskDetailViewTests: XCTestCase {
         state.isSignedIn = true
         state.hasCompletedInitialTaskLoad = true
         state.taskLists = [
-            TaskList(id: "one", title: "One", selfLink: nil, updated: nil),
+            TaskList(id: "one", title: listTitle, selfLink: nil, updated: nil),
             TaskList(id: "two", title: "Two", selfLink: nil, updated: nil)
         ]
         state.selectedListId = "one"
@@ -571,6 +555,7 @@ final class TaskDetailViewTests: XCTestCase {
         state.tasks = [parent] + children
         state.errorMessage = errorMessage
         state.sideBySideListsEnabled = sideBySide
+        state.markdownNotesEnabled = markdown
 
         let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
         _ = popover.view
@@ -611,8 +596,8 @@ final class TaskDetailViewTests: XCTestCase {
         return field.intrinsicContentSize.height
     }
 
-    /// Delete Task sits wholly inside the window at its full height, and the
-    /// title shows all three of its lines.
+    /// The header's controls keep their size and order without touching, and
+    /// the editor ends inside the window with all three title lines showing.
     @MainActor
     private func assertEditorFits(
         _ editor: TaskDetailAppKitViewController,
@@ -621,28 +606,62 @@ final class TaskDetailViewTests: XCTestCase {
         line: UInt = #line
     ) throws {
         window.layoutIfNeeded()
+        try assertHeaderFits(editor, in: window, file: file, line: line)
         let contentBounds = try XCTUnwrap(window.contentView?.bounds, file: file, line: line)
-        let delete = try XCTUnwrap(findButton(titled: "Delete Task", in: editor.view), file: file, line: line)
-        let deleteFrame = delete.convert(delete.bounds, to: nil)
-        XCTAssertGreaterThanOrEqual(
-            delete.frame.height, delete.intrinsicContentSize.height - 0.5,
-            "Delete Task is squashed", file: file, line: line
-        )
+        let editorFrame = editor.view.convert(editor.view.bounds, to: nil)
         XCTAssertTrue(
-            contentBounds.insetBy(dx: -0.5, dy: -0.5).contains(deleteFrame),
-            "Delete Task at \(deleteFrame) is clipped by the window \(contentBounds)", file: file, line: line
+            contentBounds.insetBy(dx: -0.5, dy: -0.5).contains(editorFrame),
+            "the editor at \(editorFrame) is clipped by the window \(contentBounds)", file: file, line: line
         )
+        if let subtaskScroll = editor.subtaskListStack.enclosingScrollView {
+            let subtaskFrame = subtaskScroll.convert(subtaskScroll.bounds, to: nil)
+            XCTAssertGreaterThanOrEqual(subtaskFrame.minY, editorFrame.minY, "the subtasks end inside the editor", file: file, line: line)
+        }
         let title = editor.titleField
         let oneLine = titleHeight("Walk", width: title.frame.width)
         let threeLines = titleHeight(Self.threeLineTitle, width: title.frame.width)
         XCTAssertGreaterThan(threeLines, oneLine + 20, "the reference title wraps onto three lines", file: file, line: line)
         XCTAssertEqual(title.frame.height, threeLines, accuracy: 0.5, "the title shows three lines", file: file, line: line)
-        let titleFrame = title.convert(title.bounds, to: nil)
-        XCTAssertLessThan(deleteFrame.maxY, titleFrame.minY, "Delete Task sits below the title", file: file, line: line)
+    }
+
+    /// Back, the View / Edit switch (when there is one), the trash button and
+    /// Done, left to right, inside the editor and never overlapping.
+    @MainActor
+    private func assertHeaderFits(
+        _ editor: TaskDetailAppKitViewController,
+        in window: NSWindow,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        window.layoutIfNeeded()
+        let back = try XCTUnwrap(editor.backButton, file: file, line: line)
+        let delete = try XCTUnwrap(editor.deleteButton, file: file, line: line)
+        let done = try XCTUnwrap(editor.doneButton, file: file, line: line)
+        let middle: NSView = try XCTUnwrap(
+            editor.notesModeControl ?? findLabel("Edit Task", in: editor.view), file: file, line: line
+        )
+        let frames = [back, middle, delete, done].map { $0.convert($0.bounds, to: editor.view) }
+        for (left, right) in zip(frames, frames.dropFirst()) {
+            XCTAssertLessThanOrEqual(left.maxX, right.minX, "header controls overlap: \(frames)", file: file, line: line)
+        }
+        XCTAssertGreaterThanOrEqual(frames[0].minX, 0, file: file, line: line)
+        XCTAssertLessThanOrEqual(frames[3].maxX, editor.view.bounds.maxX, file: file, line: line)
+        XCTAssertEqual(frames[2].midY, frames[3].midY, accuracy: 1.5, "the trash lines up with Done", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(done.frame.width, done.intrinsicContentSize.width - 0.5, "Done is squashed", file: file, line: line)
+        XCTAssertEqual(delete.frame.width, 24, accuracy: 0.5, "the trash is squashed", file: file, line: line)
     }
 
     @MainActor
-    func testAThreeLineTitleLeavesDeleteTaskVisibleInThePopover() throws {
+    private func findLabel(_ text: String, in view: NSView) -> NSTextField? {
+        if let label = view as? NSTextField, label.stringValue == text { return label }
+        for subview in view.subviews {
+            if let found = findLabel(text, in: subview) { return found }
+        }
+        return nil
+    }
+
+    @MainActor
+    func testAThreeLineTitleFitsInThePopover() throws {
         for errorMessage in [nil, "Couldn't reach Google."] {
             let (window, _, panes) = try makeHostedPopover(errorMessage: errorMessage)
             let pane = try XCTUnwrap(panes.first)
@@ -692,20 +711,19 @@ final class TaskDetailViewTests: XCTestCase {
     }
 
     @MainActor
-    func testAShortTitleKeepsFiveSubtaskRowsInThePopover() throws {
+    func testAShortTitleKeepsSixSubtaskRowsInThePopover() throws {
         let (window, _, panes) = try makeHostedPopover(title: "Walk")
         let pane = try XCTUnwrap(panes.first)
         pane.presentTaskDetail(for: makeTask(id: "p1", title: "Walk"))
         let editor = try XCTUnwrap(pane.detailController)
         window.layoutIfNeeded()
         let subtaskScroll = try XCTUnwrap(editor.subtaskListStack.enclosingScrollView)
-        XCTAssertEqual(subtaskScroll.frame.height, 5 * 32, accuracy: 0.5)
-        let delete = try XCTUnwrap(findButton(titled: "Delete Task", in: editor.view))
-        XCTAssertGreaterThanOrEqual(delete.frame.height, delete.intrinsicContentSize.height - 0.5)
+        XCTAssertEqual(subtaskScroll.frame.height, 6 * 32, accuracy: 0.5)
+        try assertHeaderFits(editor, in: window)
     }
 
     @MainActor
-    func testAThreeLineTitleLeavesDeleteTaskVisibleInBothSideBySidePanes() throws {
+    func testAThreeLineTitleFitsInBothSideBySidePanes() throws {
         let (window, _, panes) = try makeHostedPopover(errorMessage: "Couldn't reach Google.", sideBySide: true)
         XCTAssertEqual(panes.count, 2)
         for pane in panes {
@@ -715,12 +733,130 @@ final class TaskDetailViewTests: XCTestCase {
     }
 
     @MainActor
-    func testAThreeLineSubtaskTitleLeavesDeleteTaskVisibleInThePopover() throws {
+    func testAThreeLineSubtaskTitleFitsInThePopover() throws {
         let (window, _, panes) = try makeHostedPopover(errorMessage: "Couldn't reach Google.")
         let pane = try XCTUnwrap(panes.first)
         pane.presentTaskDetail(for: makeTask(id: "p1", title: Self.threeLineTitle))
         let parentEditor = try XCTUnwrap(pane.detailController)
         parentEditor.openSubtask(makeTask(id: "c1", title: Self.threeLineTitle, parent: "p1"))
         try assertEditorFits(try XCTUnwrap(pane.subtaskDetailController), in: window)
+    }
+
+    // MARK: - Delete in the header
+
+    /// A long list name, with and without the View / Edit switch, in one and
+    /// two panes, for a task and for a subtask named after a long parent.
+    @MainActor
+    func testTheHeaderFitsTheTrashButtonWithLongNames() throws {
+        let longName = "Errands and appointments for the whole family"
+        for markdown in [true, false] {
+            for sideBySide in [true, false] {
+                let (window, _, panes) = try makeHostedPopover(
+                    title: longName, sideBySide: sideBySide, listTitle: longName, markdown: markdown
+                )
+                for pane in panes {
+                    pane.presentTaskDetail(for: makeTask(id: "p1", title: longName))
+                    let editor = try XCTUnwrap(pane.detailController)
+                    XCTAssertEqual(editor.notesModeControl != nil, markdown)
+                    try assertHeaderFits(editor, in: window)
+                    editor.openSubtask(makeTask(id: "c1", title: "Subtask 1", parent: "p1"))
+                    try assertHeaderFits(try XCTUnwrap(pane.subtaskDetailController), in: window)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testTheTrashButtonIsNamedForTooltipAndVoiceOver() throws {
+        let task = makeTask(id: "t1")
+        let (_, controller) = makeDetailController(task: task, tasks: [task])
+        let delete = try XCTUnwrap(controller.deleteButton)
+        XCTAssertEqual(delete.toolTip, "Delete Task")
+        XCTAssertEqual(delete.accessibilityLabel(), "Delete Task")
+        XCTAssertNil(findButton(titled: "Delete Task", in: controller.view), "the bottom row is gone")
+    }
+
+    @MainActor
+    func testTheTrashButtonAsksAndCancelKeepsTheTaskAndTheEdits() async throws {
+        let state = await makeDemoAppState()
+        let review = try XCTUnwrap(state.tasks.first { $0.id == "today-review" })
+        var dismissCount = 0
+        let controller = TaskDetailAppKitViewController(appState: state, task: review, onDismiss: { dismissCount += 1 })
+        _ = controller.view
+        controller.titleField.stringValue = "Unsaved title"
+
+        controller.deleteButton?.performClick(nil)
+        let question = try XCTUnwrap(state.alerts.current)
+        XCTAssertEqual(question, TaskDetailEditing.deleteAlert(
+            title: "Unsaved title", subtaskCount: state.subtasks(of: "today-review").count
+        ))
+        XCTAssertFalse(controller.isClosing, "nothing is deleted before the answer")
+
+        state.alerts.cancel()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertNil(state.alerts.current)
+        XCTAssertTrue(state.tasks.contains { $0.id == "today-review" })
+        XCTAssertEqual(dismissCount, 0)
+        XCTAssertFalse(controller.isClosing)
+        XCTAssertEqual(controller.titleField.stringValue, "Unsaved title")
+    }
+
+    @MainActor
+    func testDeleteOnTheCardDeletesTheTaskAndClosesTheEditor() async throws {
+        let state = await makeDemoAppState()
+        let walk = try XCTUnwrap(state.tasks.first { $0.id == "today-walk" })
+        var dismissCount = 0
+        let controller = TaskDetailAppKitViewController(appState: state, task: walk, onDismiss: { dismissCount += 1 })
+        _ = controller.view
+
+        controller.deleteButton?.performClick(nil)
+        let question = try XCTUnwrap(state.alerts.current)
+        state.alerts.answer(try XCTUnwrap(question.buttons.first { $0.role == .destructive }))
+
+        await waitUntil { dismissCount == 1 }
+        XCTAssertEqual(dismissCount, 1)
+        XCTAssertFalse(state.tasks.contains { $0.id == "today-walk" })
+        XCTAssertNil(state.errorMessage)
+    }
+
+    /// Done is saving: the trash beside it does nothing.
+    @MainActor
+    func testTheTrashButtonDoesNothingOnceTheEditorIsClosing() async throws {
+        let state = await makeDemoAppState()
+        let walk = try XCTUnwrap(state.tasks.first { $0.id == "today-walk" })
+        let controller = TaskDetailAppKitViewController(appState: state, task: walk, onDismiss: {})
+        _ = controller.view
+        controller.saveTask()
+        controller.deleteButton?.performClick(nil)
+        XCTAssertNil(state.alerts.current)
+    }
+
+    @MainActor
+    func testDeleteDoesNothingWhenThePaneLeftTheListMeanwhile() async throws {
+        let state = await makeDemoAppState()
+        let walk = try XCTUnwrap(state.tasks.first { $0.id == "today-walk" })
+        let controller = TaskDetailAppKitViewController(appState: state, task: walk, onDismiss: {})
+        _ = controller.view
+        controller.deleteButton?.performClick(nil)
+        let question = try XCTUnwrap(state.alerts.current)
+        state.selectedListId = "demo-work"
+        state.alerts.answer(try XCTUnwrap(question.buttons.first { $0.role == .destructive }))
+        XCTAssertFalse(controller.isClosing)
+    }
+
+    func testTheDeleteQuestionCountsSubtasks() {
+        let none = TaskDetailEditing.deleteAlert(title: "Milk", subtaskCount: 0)
+        XCTAssertEqual(none.title, "Delete “Milk”?")
+        XCTAssertEqual(none.message, "This can't be undone.")
+        XCTAssertEqual(none.buttons.map(\.role), [.cancel, .destructive])
+        XCTAssertEqual(
+            TaskDetailEditing.deleteAlert(title: "Milk", subtaskCount: 1).message,
+            "Its subtask will be deleted too. This can't be undone."
+        )
+        XCTAssertEqual(
+            TaskDetailEditing.deleteAlert(title: "Milk", subtaskCount: 3).message,
+            "Its 3 subtasks will be deleted too. This can't be undone."
+        )
+        XCTAssertEqual(TaskDetailEditing.deleteAlert(title: "", subtaskCount: 0).title, "Delete this task?")
     }
 }

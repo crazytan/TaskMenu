@@ -14,6 +14,10 @@ homepage dependency-free and preserve the existing public routes.
 - `RELEASING.md` — app distribution and signing guide.
 - `.hallmark/` — homepage design findings and history.
 
+Cloudflare Pages publishes this directory as soon as it is pushed to `main`,
+before any release. Keep text and images about unreleased features on a branch
+until the release commit; the `release` skill checks every page and image then.
+
 Preview from the repository root with `python3 -m http.server 8765 --directory docs`
 and open `http://localhost:8765/`. Check 320, 375, 414, 768, and desktop widths,
 keyboard focus, installation disclosure, and asset loading after changes.

@@ -156,8 +156,9 @@ xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenu \
   -destination "platform=macOS"
 ```
 
-5. Commit and push to `main`.
-6. Create and push the release tag:
+5. Check `README.md`, the website and the screenshots against everything that changed since the last release, and against the app itself. The `release` skill has the steps. The website publishes as soon as `docs/` reaches `main`, so keep text and images about unreleased features on a branch until now.
+6. Check that CI passed on the commit you are releasing, then commit and push to `main`.
+7. Create and push the release tag. Never move or reuse a pushed tag; fix a bad release with a new patch version:
 
 ```bash
 git tag -a vX.Y.Z -m "TaskMenu vX.Y.Z"
@@ -166,7 +167,7 @@ git push origin main vX.Y.Z
 
 The release workflow validates that the tag version matches `MARKETING_VERSION` and that `CHANGELOG.md` has a matching section before it publishes anything.
 
-7. After the GitHub release publishes, update the Homebrew cask in `crazytan/homebrew-tap`:
+8. After the GitHub release publishes, check its checksum and that the live website matches the tag, then update the Homebrew cask in `crazytan/homebrew-tap`:
 
 ```bash
 brew tap crazytan/tap
@@ -186,7 +187,7 @@ git commit -m "Update TaskMenu to ${version}"
 git push
 ```
 
-8. Bring the Mac App Store up to the same version. See "Mac App Store builds" below; the `release` skill has the full steps, including the preview images and What's New text.
+9. Bring the Mac App Store up to the same version. See "Mac App Store builds" below; the `release` skill has the full steps, including the preview images and What's New text.
 
 ## Manual workflow dispatch
 

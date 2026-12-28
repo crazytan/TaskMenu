@@ -3,7 +3,8 @@ name: release
 description: >
   Prepare and publish a TaskMenu macOS release. Bumps the XcodeGen project version,
   updates CHANGELOG.md, regenerates TaskMenu.xcodeproj, runs macOS build/test
-  verification, commits, tags, and pushes to trigger the GitHub Actions release
+  verification, checks the README, website and screenshots against the changes,
+  commits, tags, and pushes to trigger the GitHub Actions release
   workflow that signs, notarizes, packages, and publishes the DMG, then updates
   the Homebrew cask in crazytan/homebrew-tap and brings the Mac App Store up to
   the same version (preview images, What's New text, upload, review submission).
@@ -56,6 +57,18 @@ curl -fsS "https://itunes.apple.com/lookup?id=6763780237&country=us" |
    version shown in App Store Connect. Never guess it: Step 2 depends on it. Also
    ask whether a version is already waiting for review there.
 
+6. Check that CI passed on the commit being released, `origin/main`:
+
+```bash
+git fetch origin main
+gh run list --workflow ci.yml --commit "$(git rev-parse origin/main)"
+```
+
+   Wait for a queued run. Read a failed one (`gh run view {id}`) before going on:
+   a test failure blocks the release, while "The job was not acquired by Runner"
+   means GitHub had no free Mac and needs `gh run rerun {id}`. Never go on with a
+   failure you can't explain.
+
 If validation fails, explain the specific problem and ask for a corrected
 version. Do not proceed until validation passes.
 
@@ -66,6 +79,13 @@ version. Do not proceed until validation passes.
 3. Find `## Unreleased` and collect entries until the next `## v...` heading.
 4. If `Unreleased` is empty, warn the user and ask before creating an empty
    release section. The GitHub release workflow rejects empty notes.
+   Then look for changes the changelog missed, where `v{previous}` is the last
+   release tag. Add an entry for each user-visible change that has none:
+
+```bash
+git log --no-merges --format='%h %s' "v{previous}..HEAD" -- TaskMenu TaskMenuWidget
+```
+
 5. Organize the collected entries into a small set of high-level, public
    release-note categories. Prefer familiar headings such as `Added`, `Changed`,
    `Fixed`, `Removed`, `Security`, or `Known Issues`; merge sparse categories
@@ -181,6 +201,62 @@ overwrite an existing config file and do not commit this file. If verification
 fails, stop, report the failure, and help fix it if asked. A build made with dummy
 values must never be uploaded to the App Store.
 
+### README, website and screenshots
+
+Do this on every release, even when the docs look current. Cloudflare Pages
+publishes `docs/` as soon as `main` is pushed, so text and images about
+unreleased features wait on a branch. If there is such a branch, merge it now.
+
+1. List what changed since the last release: the new `CHANGELOG.md` section, plus
+   what already changed in the docs.
+
+```bash
+git diff "v{previous}" -- README.md docs/index.html docs/support.html docs/privacy.html docs/terms.html
+```
+
+2. Go through that section entry by entry. For each one, find what `README.md`,
+   the website pages and `AppStorePreviews/generate_previews.py` say about it, and
+   fix text that is now wrong, uses an old name, or misses a major feature. Not
+   every entry needs a mention.
+3. Go through the docs the other way. Check each feature, shortcut, requirement,
+   install command, FAQ answer and image `alt` text in the README and website
+   against the code, not only against this release's changes. For privacy claims,
+   check what the app stores, where, and which servers it contacts, for both the
+   DMG and the App Store build. If `privacy.html` changes, update its "Last
+   updated" date.
+4. Look for labels that this release makes untrue:
+
+```bash
+grep -niE "unreleased|source builds?|coming soon|not yet|upcoming" README.md docs/*.html
+```
+
+5. Look at every image in `docs/assets/` and `screenshots/` next to the current
+   app, launched with `--testing-window` (see `AGENTS.md`). List the UI changes
+   since each image was made:
+
+```bash
+for image in docs/assets/task-*.png screenshots/*.png; do
+  commit="$(git log -1 --format=%h -- "$image")"
+  echo "== $image ($commit)"
+  git log --no-merges --format='%h %s' "$commit..HEAD" -- TaskMenu/Views
+done
+```
+
+   Retake an image if anything visible in it changed, as `docs/README.md`
+   describes and never with a real account's tasks. Retake the whole set if they
+   would no longer match each other.
+6. Check that the links still work. Every line must start with 200:
+
+```bash
+grep -ohE 'https?://[^]"<>) ]+' README.md docs/*.html | sort -u | grep -v 'img.shields.io' |
+  xargs -P 8 -I{} curl -sL -o /dev/null -m 20 -w '%{http_code} {}\n' '{}'
+```
+
+   Some sites refuse scripts; open those in a browser before calling them broken.
+7. Show the user a short table: each changelog entry, where the docs mention it,
+   and what you changed or why nothing was needed. Add any new screenshots. Wait
+   for approval.
+
 ### App Store preview images
 
 Compare the UI with the version live on the App Store:
@@ -213,7 +289,8 @@ Only reach this step after build and tests pass.
 1. Stage only release files:
 
 ```bash
-git add project.yml CHANGELOG.md TaskMenu.xcodeproj AppStorePreviews/generate_previews.py
+git add project.yml CHANGELOG.md TaskMenu.xcodeproj AppStorePreviews/generate_previews.py \
+  README.md docs screenshots
 ```
 
 2. Commit:
@@ -234,12 +311,37 @@ git tag -a "v{version}" -m "TaskMenu v{version}"
 git push origin main "v{version}"
 ```
 
+Never move, delete or reuse a tag that has been pushed. If a published release is
+bad, fix it in a new patch version. If the workflow failed before publishing
+anything, rerun it, or ask the user before touching the tag.
+
 After pushing, tell the user that GitHub Actions will build the signed archive,
 notarize the DMG, upload the checksum, and publish or update the GitHub release.
 The workflow validates that the tag version matches `MARKETING_VERSION` and that
 `CHANGELOG.md` contains a non-empty matching section. Do not call the release
-complete until Step 7 updates the Homebrew cask and Step 8 submits the App Store
-version, or until you have clearly told the user which of them is still pending.
+complete until the website is live, Step 7 updates the Homebrew cask and Step 8
+submits the App Store version, or until you have clearly told the user which of them is still pending.
+
+### Check the published release and website
+
+Once the release workflow finishes, check what users get. `cmp` must print
+nothing. Cloudflare adds a script before `</body>`, which `sed` removes:
+
+```bash
+tmp="$(mktemp -d)"
+gh release download "v{version}" --repo crazytan/TaskMenu --dir "$tmp"
+(cd "$tmp" && shasum -a 256 -c ./*.sha256)
+gh api repos/crazytan/TaskMenu/releases/latest --jq .tag_name   # v{version}
+
+for page in index privacy support terms; do
+  path="${page/index/}"
+  curl -fsS "https://taskmenu.crazytan.dev/$path" | sed 's|<script>(function(){function c().*</script></body>|</body>|' > "$tmp/$page.html"
+  git show "v{version}:docs/$page.html" | cmp - "$tmp/$page.html"
+done
+```
+
+If a page differs, look at the Cloudflare Pages check on the release commit. Look
+at the live homepage once as well, including its images.
 
 ## Step 7: Update Homebrew Cask
 

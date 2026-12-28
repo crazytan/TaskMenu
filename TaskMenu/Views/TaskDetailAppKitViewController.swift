@@ -10,7 +10,7 @@ private enum TaskDetailViewMetrics {
     /// Just taller than its controls, so three rows fit beside a tall title.
     static let metaRowHeight: CGFloat = 28
     static let subtaskRowHeight: CGFloat = 32
-    static let maxVisibleSubtaskRows: CGFloat = 5
+    static let maxVisibleSubtaskRows: CGFloat = 6
     /// Rows the subtask list keeps when the editor runs short of height (a
     /// wrapped title, the demo banner or error strip): it scrolls instead.
     static let minVisibleSubtaskRows: CGFloat = 2
@@ -18,8 +18,8 @@ private enum TaskDetailViewMetrics {
         subtaskRowHeight * maxVisibleSubtaskRows
     }
     /// The subtask list's wanted height gives way below this, under the
-    /// buttons' compression resistance (750), so a tall title takes its
-    /// rows rather than squashing Delete Task out of the popover.
+    /// controls' compression resistance (750), so a tall title takes its
+    /// rows rather than pushing the editor out of the popover.
     static let subtaskPreferredHeightPriority = NSLayoutConstraint.Priority(rawValue: 740)
     static var contentWidth: CGFloat {
         TaskMenuMetrics.popoverWidth - horizontalInset * 2
@@ -82,7 +82,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private let subtaskScrollView = NSScrollView()
     private let subtaskDocumentView = TaskDetailFlippedDocumentView()
     let subtaskListStack = NSStackView()
-    /// The subtask list's wanted height (up to five rows), its floor (up to
+    /// The subtask list's wanted height (up to six rows), its floor (up to
     /// two rows) and its cap (all of its rows); see `updateSubtaskScrollMetrics`.
     private var subtaskScrollHeightConstraint: NSLayoutConstraint?
     private var subtaskScrollMinHeightConstraint: NSLayoutConstraint?
@@ -97,6 +97,9 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private var calendarOverlay: NSView?
     private weak var calendarField: TaskDetailDateField?
     private(set) weak var backButton: NSButton?
+    /// Internal so tests can press it and check where it sits.
+    private(set) weak var deleteButton: NSButton?
+    private(set) weak var doneButton: NSButton?
     /// The notes box's wanted height; View mode fits it to the notes.
     private(set) var notesHeightConstraint: NSLayoutConstraint?
     private let appStateObserver = TaskMenuAppStateObserver()
@@ -141,7 +144,6 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         rootStack.addArrangedSubview(header())
         rootStack.addArrangedSubview(TaskMenuAppKit.separator())
         rootStack.addArrangedSubview(content())
-        rootStack.addArrangedSubview(footer())
     }
 
     override func viewDidLoad() {
@@ -212,10 +214,29 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
 
+        // An icon, because the 320 pt header also holds Back, the View / Edit
+        // switch and Done. It sits right beside Done, so it asks first.
+        let deleteButton = TaskMenuActionButton(
+            symbolName: "trash",
+            pointSize: 13,
+            accessibilityDescription: "Delete Task"
+        ) { [weak self] in
+            self?.askToDeleteTask()
+        }
+        deleteButton.setAccessibilityLabel("Delete Task")
+        deleteButton.contentTintColor = .systemRed
+        NSLayoutConstraint.activate([
+            deleteButton.widthAnchor.constraint(equalToConstant: 24),
+            deleteButton.heightAnchor.constraint(equalToConstant: 22)
+        ])
+        stack.addArrangedSubview(deleteButton)
+        self.deleteButton = deleteButton
+
         let doneButton = NSButton(title: "Done", target: self, action: #selector(saveTask))
         doneButton.bezelStyle = .rounded
         doneButton.controlSize = .small
         stack.addArrangedSubview(doneButton)
+        self.doneButton = doneButton
 
         guard formatsMarkdown else {
             let title = TaskMenuAppKit.label(
@@ -385,7 +406,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
         // Fills the editor when nothing else sets its height. In the popover
         // the pane's height wins, so a wrapped title or a strip above the
-        // list never pushes the footer out of view.
+        // list never pushes the last rows out of view.
         let minimumHeight = container.heightAnchor.constraint(greaterThanOrEqualToConstant: 386)
         minimumHeight.priority = .defaultLow
         minimumHeight.isActive = true
@@ -434,8 +455,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         ])
 
         // View mode grows the box to fit the formatted notes, up to
-        // `notesMaxHeight`; it gives way before Delete Task does but after
-        // the subtask list's preferred height (740).
+        // `notesMaxHeight`; it gives way to the title but only after the
+        // subtask list's preferred height (740).
         let height = scrollView.heightAnchor.constraint(equalToConstant: TaskDetailViewMetrics.notesMinHeight)
         height.priority = NSLayoutConstraint.Priority(rawValue: 745)
         NSLayoutConstraint.activate([
@@ -577,9 +598,9 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         TaskMenuAppKit.pin(subtaskListStack, to: subtaskDocumentView)
         subtaskScrollView.documentView = subtaskDocumentView
 
-        // Up to five rows when there is room. The title grows to three lines
+        // Up to six rows when there is room. The title grows to three lines
         // and the panes can lose a strip's height, so the list may shrink to
-        // two rows and scroll, keeping the footer's Delete Task in view.
+        // two rows and scroll, keeping the editor inside the popover.
         let rowHeight = TaskDetailViewMetrics.subtaskRowHeight
         let heightConstraint = subtaskScrollView.heightAnchor.constraint(equalToConstant: rowHeight)
         heightConstraint.priority = TaskDetailViewMetrics.subtaskPreferredHeightPriority
@@ -790,34 +811,6 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         return container
     }
 
-    private func footer() -> NSView {
-        let container = TaskDetailFooterView()
-
-        let stack = NSStackView()
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 8
-        container.addSubview(stack)
-        TaskMenuAppKit.pin(
-            stack,
-            to: container,
-            insets: NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
-        )
-
-        let deleteButton = NSButton(title: "Delete Task", target: self, action: #selector(deleteTask))
-        deleteButton.bezelStyle = .rounded
-        deleteButton.controlSize = .small
-        deleteButton.hasDestructiveAction = true
-        // Bordered buttons ignore contentTintColor for titles; color it directly.
-        deleteButton.attributedTitle = NSAttributedString(
-            string: "Delete Task",
-            attributes: [.foregroundColor: NSColor.systemRed]
-        )
-        stack.addArrangedSubview(deleteButton)
-        stack.addArrangedSubview(TaskMenuAppKit.spacer())
-        return container
-    }
-
     private func observeAppState() {
         appStateObserver.observe { [appState, pane, task] in
             _ = pane.tasks
@@ -1021,8 +1014,28 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
     }
 
-    /// Internal so tests can delete without clicking Delete.
-    @objc func deleteTask() {
+    /// The trash button: asks on the popover's question card, because a
+    /// deleted task can't be brought back.
+    private func askToDeleteTask() {
+        guard !isClosing else { return }
+        closeCalendar()
+        let listID = pane.selectedListId
+        let alert = TaskDetailEditing.deleteAlert(
+            title: TaskDetailEditing.effectiveTitle(fieldText: titleField.stringValue, existingTitle: task.title),
+            subtaskCount: appState.subtasks(of: task.id, in: pane).count
+        )
+        appState.alerts.present(alert) { [weak self] button in
+            // A refresh can move the pane to another list meanwhile, where
+            // this task isn't.
+            guard let self, button.role == .destructive, pane.selectedListId == listID else { return }
+            deleteTask()
+        }
+    }
+
+    /// Deletes without asking: Delete was pressed on the card. Internal so
+    /// tests can start a delete directly.
+    func deleteTask() {
+        guard !isClosing else { return }
         let task = task
         isClosing = true
         Task { [appState, pane, onDismiss] in
@@ -1349,37 +1362,24 @@ final class TaskDetailGroupBoxView: NSStackView {
     }
 }
 
-/// Footer strip behind the delete action; reapplies its layer color on
-/// appearance changes so light/dark switches stay correct.
-@MainActor
-final class TaskDetailFooterView: NSView {
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        translatesAutoresizingMaskIntoConstraints = false
-        wantsLayer = true
-        applyBackgroundColors()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyBackgroundColors()
-    }
-
-    /// Layer colors are resolved CGColors; reapply them when the effective
-    /// appearance changes so light/dark switches don't leave stale colors.
-    private func applyBackgroundColors() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.28).cgColor
-        }
-    }
-}
-
 enum TaskDetailEditing {
+    /// The question asked before deleting a task. Google deletes its subtasks
+    /// with it, so it says how many there are, completed ones included.
+    static func deleteAlert(title: String, subtaskCount: Int) -> InAppAlert {
+        let noUndo = "This can't be undone."
+        let subtasks = switch subtaskCount {
+        case 0: ""
+        case 1: "Its subtask will be deleted too. "
+        default: "Its \(subtaskCount) subtasks will be deleted too. "
+        }
+        return InAppAlert(
+            icon: .warning,
+            title: title.isEmpty ? "Delete this task?" : "Delete “\(title)”?",
+            message: subtasks + noUndo,
+            buttons: [.cancel, InAppAlert.Button(title: "Delete", role: .destructive)]
+        )
+    }
+
     /// Returns the title to save: the trimmed field text, or the existing title
     /// when the field trims to empty (matching the quick-add field's no-empty rule).
     static func effectiveTitle(fieldText: String, existingTitle: String) -> String {

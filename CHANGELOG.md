@@ -16,6 +16,7 @@
 - **"Due date" is now called "Scheduled"**, to tell the day you plan to do a task from its deadline: in the task editor, the sort menu, the menu bar count, reminders, Settings and the widget. A reminder that named the list ("Due in Work") now says "Scheduled today in Work", and the widget says "No open tasks" instead of "Nothing due" when a list has none.
 - **Rename List… and Delete List…** moved from the "…" menu to the list picker, under New List…. They act on the list shown and no longer repeat its name, so the menu keeps one width.
 - **Questions inside the popover** — deleting a list and opening an app link now ask on a card over the dimmed tasks. Nothing else can be clicked until you answer, and Return and Escape cancel. Closing the popover also cancels.
+- **Delete Task moved to the top of the task editor**, as a trash button left of Done. It now asks before deleting. The row it had at the bottom is gone, which leaves room for one more subtask.
 
 ### Fixed
 - Return and Escape keep cancelling a question when a subtask's edit screen closes behind it.
