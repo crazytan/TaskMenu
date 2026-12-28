@@ -40,16 +40,23 @@ struct PendingEdit: Codable, Sendable, Equatable, Identifiable {
     /// edits are never merged into this one. Optional so a queue saved
     /// before this existed still loads.
     var sendAttempted: Bool?
+    /// For a create, what Google already had when it was first sent: the ids
+    /// of the list's tasks (or of the lists), plus those this device created
+    /// since. The retry after a lost reply takes only another one for its
+    /// own. Nil when that was not known, or in a queue saved before this
+    /// existed.
+    var knownIDs: [String]?
     /// How often Google answered this edit with a temporary error, and since
     /// when: past a limit it is set aside for review, so it cannot hold up
     /// the edits behind it for good (`PendingEditQueue.noteServerError`).
     var failedTries: Int?
     var failingSince: Date?
 
-    init(id: UUID = UUID(), kind: Kind, sendAttempted: Bool = false) {
+    init(id: UUID = UUID(), kind: Kind, sendAttempted: Bool = false, knownIDs: [String]? = nil) {
         self.id = id
         self.kind = kind
         self.sendAttempted = sendAttempted ? true : nil
+        self.knownIDs = knownIDs
     }
 }
 
@@ -80,7 +87,8 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
     ///   `before` (Google's copy); one that ends where it started is dropped.
     ///   Updates on either side of a move of the task stay apart.
     /// - Deleting a task created offline drops its create, every later edit
-    ///   of it, and its offline-created subtasks. Deleting a task Google
+    ///   of it, and its offline-created subtasks: those under it now, not
+    ///   one moved out since. Deleting a task Google
     ///   knows replaces its queued updates and moves, and keeps Google's copy
     ///   as the base for the conflict check, and the list Google has it in.
     ///
@@ -226,15 +234,29 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
             if case let .move(_, _, parentID?, _, _) = edit.kind { return taskIDs.contains(parentID) }
             return false
         }
+        // Created under a dropped task and moved out since: created at the
+        // top level instead, and its own moves take it from there.
+        for index in edits.indices {
+            guard case let .createTask(listID, task) = edits[index].kind,
+                  let parentID = task.parent, taskIDs.contains(parentID)
+            else { continue }
+            edits[index].kind = .createTask(listID: listID, task: task.with(parent: .some(nil)))
+        }
     }
 
     /// `taskID` (when it was created offline) plus every task created offline
-    /// beneath it, at any depth.
+    /// that is beneath it now, at any depth: a queued move may have taken one
+    /// out from under it, or put one there.
     private func offlineCreatedSubtree(of taskID: String) -> Set<String> {
         var created: [String: String?] = [:]
         for edit in edits {
-            if case let .createTask(_, task) = edit.kind {
-                created[task.id] = task.parent
+            switch edit.kind {
+            case let .createTask(_, task):
+                created[task.id] = .some(task.parent)
+            case let .move(_, task, parentID, _, _) where created[task.id] != nil:
+                created[task.id] = .some(parentID)
+            default:
+                break
             }
         }
         var result: Set<String> = created[taskID] != nil ? [taskID] : []
@@ -288,10 +310,27 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
         return after
     }
 
-    /// Notes that the edit with `id` is about to be sent (`sendAttempted`).
-    mutating func markSendAttempted(id: UUID) {
+    /// Notes that the edit with `id` is about to be sent (`sendAttempted`),
+    /// and for a create what Google has before it (`PendingEdit.knownIDs`).
+    mutating func markSendAttempted(id: UUID, knownIDs: [String]? = nil) {
         guard let index = edits.firstIndex(where: { $0.id == id }) else { return }
         edits[index].sendAttempted = true
+        edits[index].knownIDs = knownIDs
+    }
+
+    /// Takes that back: Google refused the request, so it does not have it.
+    mutating func unmarkSendAttempted(id: UUID) {
+        guard let index = edits.firstIndex(where: { $0.id == id }) else { return }
+        edits[index].sendAttempted = nil
+        edits[index].knownIDs = nil
+    }
+
+    /// Notes that this device created `id` on Google, so no create still
+    /// waiting for its retry takes it for its own.
+    mutating func addKnownID(_ id: String) {
+        for index in edits.indices where edits[index].knownIDs?.contains(id) == false {
+            edits[index].knownIDs?.append(id)
+        }
     }
 
     /// Tries, and time since the first of them, after which an edit Google
@@ -324,6 +363,7 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
         edits[index].kind = kind
         // What is left of it has not been sent.
         edits[index].sendAttempted = nil
+        edits[index].knownIDs = nil
         edits[index].failedTries = nil
         edits[index].failingSince = nil
     }

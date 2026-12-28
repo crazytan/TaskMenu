@@ -249,6 +249,70 @@ final class PendingEditQueueTests: XCTestCase {
             .move(listID: "list1", task: known, parentID: nil, previousID: "t3", destinationListID: nil),
         ])
     }
+
+    // MARK: - Deleting a parent goes by where its subtasks are now
+
+    func testANewSubtaskMovedOutBeforeItsParentIsDeletedStays() {
+        var queue = PendingEditQueue()
+        let parent = task("t1", "Buy milk")
+        let child = task("local-X", "X", parent: "t1", updated: nil)
+        queue.enqueue(.createTask(listID: "list1", task: child))
+        queue.enqueue(.move(listID: "list1", task: child, parentID: nil, previousID: nil, destinationListID: nil))
+        queue.enqueue(.delete(listID: "list1", task: parent))
+
+        XCTAssertEqual(queue.edits.map(\.kind), [
+            .createTask(listID: "list1", task: child),
+            .move(listID: "list1", task: child, parentID: nil, previousID: nil, destinationListID: nil),
+            .delete(listID: "list1", task: parent),
+        ])
+    }
+
+    func testANewSubtaskMovedOutOfANewParentNoLongerNamesIt() {
+        var queue = PendingEditQueue()
+        let parent = task("local-P", "Trip", updated: nil)
+        let child = task("local-X", "X", parent: "local-P", updated: nil)
+        queue.enqueue(.createTask(listID: "list1", task: parent))
+        queue.enqueue(.createTask(listID: "list1", task: child))
+        queue.enqueue(.move(listID: "list1", task: child, parentID: nil, previousID: "local-P", destinationListID: nil))
+        queue.enqueue(.delete(listID: "list1", task: parent))
+
+        XCTAssertEqual(queue.edits.map(\.kind), [
+            .createTask(listID: "list1", task: task("local-X", "X", updated: nil)),
+            .move(listID: "list1", task: child, parentID: nil, previousID: nil, destinationListID: nil),
+        ])
+    }
+
+    func testANewTaskMovedUnderTheDeletedParentGoesWithIt() {
+        var queue = PendingEditQueue()
+        let parent = task("t1", "Buy milk")
+        let created = task("local-X", "X", updated: nil)
+        queue.enqueue(.createTask(listID: "list1", task: created))
+        queue.enqueue(.move(listID: "list1", task: created, parentID: "t1", previousID: nil, destinationListID: nil))
+        queue.enqueue(.delete(listID: "list1", task: parent))
+
+        XCTAssertEqual(queue.edits.map(\.kind), [.delete(listID: "list1", task: parent)])
+    }
+
+    // MARK: - What Google had before a create
+
+    func testKnownIDsAreKeptUntilTheEditIsReplacedAndGrow() throws {
+        var queue = PendingEditQueue()
+        queue.enqueue(.createTask(listID: "list1", task: task("local-1", "Eggs", updated: nil)))
+        queue.enqueue(.createTask(listID: "list1", task: task("local-2", "Eggs", updated: nil)))
+        let first = queue.edits[0].id
+        queue.markSendAttempted(id: first, knownIDs: ["t1"])
+        queue.addKnownID("srv-1")
+
+        XCTAssertEqual(queue.edits[0].knownIDs, ["t1", "srv-1"])
+        XCTAssertNil(queue.edits[1].knownIDs, "not sent yet: read when it is")
+
+        let restored = try JSONDecoder().decode(PendingEditQueue.self, from: JSONEncoder().encode(queue))
+        XCTAssertEqual(restored, queue)
+
+        queue.unmarkSendAttempted(id: first)
+        XCTAssertNil(queue.edits[0].sendAttempted)
+        XCTAssertNil(queue.edits[0].knownIDs)
+    }
 }
 
 /// The status-only completion a widget tap queues for a task the app had not

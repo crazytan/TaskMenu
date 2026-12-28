@@ -274,4 +274,70 @@ final class AppStateMovesToAnotherListTests: OfflineEditTestCase {
         XCTAssertEqual(latest?.list.id, "list2")
         XCTAssertEqual(latest?.tasks.contains { $0.id == "t1" }, true)
     }
+
+    // MARK: - Moving a subtask after its parent's move
+
+    /// t1 with two subtasks moves to list2, then t1a goes behind t1b there.
+    private func reorderSubtasksAfterTheirParentsMove() async throws -> AppState {
+        api = ServerTasksAPI(
+            taskLists: [Self.list("list1", "Inbox"), Self.list("list2", "Work")],
+            tasksByListID: [
+                "list1": [
+                    Self.task("t1", "Buy milk", position: 0),
+                    Self.task("t1a", "Whole milk", parent: "t1", position: 0),
+                    Self.task("t1b", "Oat milk", parent: "t1", position: 1),
+                ],
+                "list2": [Self.task("w1", "Write report", position: 0)],
+            ]
+        )
+        let state = makeState()
+        await state.loadTaskLists()
+        await state.selectList("list2")
+        await state.selectList("list1")
+        await api.setOffline(true)
+        monitor.send(false)
+        await state.moveTask(try XCTUnwrap(liveTask("t1", in: state)), toList: "list2")
+        await state.selectList("list2")
+        await state.waitForPendingEditSync()
+        await state.moveTask(try XCTUnwrap(liveTask("t1a", in: state)), toParent: "t1", after: "t1b")
+        XCTAssertEqual(state.pendingEditCount, 2)
+        return state
+    }
+
+    func testReorderingASubtaskAfterItsParentMovedToAnotherListIsSent() async throws {
+        let state = try await reorderSubtasksAfterTheirParentsMove()
+
+        await goOnline(state)
+
+        XCTAssertEqual(state.pendingEditConflicts, [])
+        let server = await api.serverTasks(in: "list2")
+        XCTAssertEqual(
+            tasksSortedByGooglePosition(server.filter { $0.parent == "t1" }).map(\.id),
+            ["t1b", "t1a"]
+        )
+    }
+
+    /// The queue holds the subtask under the parent Google has it in, not
+    /// the one it is moved to.
+    func testMovingASubtaskOutAfterItsParentMovedToAnotherListIsSent() async throws {
+        let state = try await reorderSubtasksAfterTheirParentsMove()
+        await state.moveTask(try XCTUnwrap(liveTask("t1b", in: state)), toParent: nil, after: nil)
+
+        await goOnline(state)
+
+        XCTAssertEqual(state.pendingEditConflicts, [])
+        let server = await api.serverTasks(in: "list2")
+        XCTAssertEqual(server.filter { $0.id == "t1b" }.map(\.parent), [nil])
+    }
+
+    func testReorderingASubtaskChangedElsewhereAfterItsParentMovedIsStillAConflict() async throws {
+        let state = try await reorderSubtasksAfterTheirParentsMove()
+        await api.editElsewhere("t1a", in: "list1", title: "Skimmed milk")
+
+        await goOnline(state)
+
+        XCTAssertEqual(state.pendingEditConflicts.map(\.reason), [.changedElsewhere])
+        let writes = await api.writes
+        XCTAssertEqual(writes, ["move t1 to list2"])
+    }
 }

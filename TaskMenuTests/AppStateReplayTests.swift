@@ -471,6 +471,33 @@ final class AppStateReplayTests: OfflineEditTestCase {
         XCTAssertEqual(writes, ["create list1 Trip", "create list1 Pack under srv-1"])
         XCTAssertEqual(state.pendingEditConflicts, [])
     }
+
+    // MARK: - A subtask moved out of a parent that is then deleted
+
+    /// The parent is one Google has, then one created offline as well.
+    func testANewSubtaskMovedOutOfItsParentSurvivesTheParentsDelete() async throws {
+        for isNewParent in [false, true] {
+            try await tearDown()
+            try await setUp()
+            let state = await makeOfflineState()
+            var parentID = "t1"
+            if isNewParent {
+                let made = await state.addTask(title: "Trip")
+                parentID = try XCTUnwrap(made).id
+            }
+            let made = await state.addSubtask(title: "Pack", parentId: parentID)
+            await state.moveTask(try XCTUnwrap(made), toParent: nil, after: nil)
+            await state.deleteTask(try XCTUnwrap(liveTask(parentID, in: state)))
+
+            await goOnline(state)
+
+            let server = await api.serverTasks(in: "list1")
+            XCTAssertEqual(server.filter { $0.title == "Pack" }.map(\.parent), [nil], "new parent: \(isNewParent)")
+            XCTAssertFalse(server.contains { $0.id == "t1" && !isNewParent || $0.title == "Trip" })
+            XCTAssertEqual(state.tasks.filter { $0.title == "Pack" }.count, 1)
+            XCTAssertEqual(state.pendingEditConflicts, [])
+        }
+    }
 }
 
 /// A clock the test moves by hand.

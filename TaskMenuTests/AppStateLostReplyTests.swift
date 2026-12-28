@@ -258,4 +258,128 @@ final class AppStateLostReplyTests: OfflineEditTestCase {
         XCTAssertFalse(left.contains { $0.id == "t2" })
         assertNoConflicts(state)
     }
+
+    // MARK: - Telling the new task from others with its title
+
+    /// A refresh while the reply hangs already shows the new task.
+    func testATaskAFetchShowedBeforeItsReplyWasLostIsNotCreatedTwice() async throws {
+        let state = await makeOnlineState()
+        await api.loseReply(startingWith: "create list1 Water plants", hanging: true)
+        let adding = Task { await state.addTask(title: "Water plants") }
+        await waitUntil { [api] in await api!.isPaused }
+        await state.refreshTasks()
+        XCTAssertNotNil(liveTask("srv-1", in: state))
+
+        await api.resume()
+        let added = await adding.value
+        XCTAssertEqual(added?.id, "srv-1")
+        XCTAssertEqual(state.pendingEditCount, 0, "Google has it: nothing left to send")
+        XCTAssertEqual(state.tasks.filter { $0.title == "Water plants" }.count, 1)
+        await goOnline(state)
+
+        let server = await api.serverTasks(in: "list1")
+        XCTAssertEqual(server.filter { $0.title == "Water plants" }.map(\.id), ["srv-1"])
+    }
+
+    func testAListAFetchShowedBeforeItsReplyWasLostIsNotCreatedTwice() async throws {
+        let state = await makeOnlineState()
+        await api.loseReply(startingWith: "createList Groceries", hanging: true)
+        let adding = Task { await state.createTaskList(title: "Groceries") }
+        await waitUntil { [api] in await api!.isPaused }
+        await state.loadTaskLists()
+
+        await api.resume()
+        let added = await adding.value
+        XCTAssertEqual(added?.id, "srv-list-1")
+        await goOnline(state)
+
+        let lists = await api.serverLists()
+        XCTAssertEqual(lists.filter { $0.title == "Groceries" }.count, 1)
+        XCTAssertEqual(state.taskLists.filter { $0.title == "Groceries" }.count, 1)
+        XCTAssertEqual(state.selectedListId, "srv-list-1")
+    }
+
+    /// The session ends on the retry, so the tasks known here are forgotten.
+    /// The old task with the same title is not the new one.
+    func testAnOldTaskWithTheSameTitleIsNotTakenForTheNewOne() async throws {
+        var old = Self.task("old", "Buy milk", position: 3)
+        old.isCompleted = true
+        for (firstError, secondError) in [
+            (APIError.unauthorized, nil),
+            (APIError.networkError(URLError(.networkConnectionLost)), APIError.unauthorized),
+        ] as [(APIError, APIError?)] {
+            try await tearDown()
+            try await setUp()
+            api = ServerTasksAPI(
+                taskLists: [Self.list("list1", "Inbox")],
+                tasksByListID: ["list1": [Self.task("t2", "Call Sam", position: 1), old]]
+            )
+            let me = GoogleAccountProfile(email: "me@example.com")
+            try keychain.save(key: Constants.Keychain.accountProfileKey, data: JSONEncoder().encode(me))
+            let state = await makeOfflineState()
+            _ = try await createOffline("Buy milk", in: state)
+            await api.failWrite(startingWith: "create list1 Buy milk", with: firstError)
+            await goOnline(state)
+            if let secondError {
+                await api.failWrite(startingWith: "create list1 Buy milk", with: secondError)
+                await goOnline(state)
+            }
+            XCTAssertFalse(state.isSignedIn)
+
+            signIn()
+            await state.completeSignIn(profile: me)
+            await state.waitForPendingEditSync()
+
+            let server = await api.serverTasks(in: "list1").filter { $0.title == "Buy milk" }
+            XCTAssertEqual(server.count, 2, "\(firstError)")
+            XCTAssertEqual(server.first { $0.id == "old" }?.isCompleted, true, "\(firstError)")
+            XCTAssertEqual(state.pendingEditCount, 0)
+        }
+    }
+
+    /// The first of two new tasks with one title got its reply, the second
+    /// never reached Google; the app quits in between.
+    func testTheFirstOfTwoTasksWithOneTitleIsNotTakenForTheSecond() async throws {
+        let state = await makeOfflineState()
+        _ = try await createOffline("Eggs", in: state)
+        _ = try await createOffline("Eggs", in: state)
+        await api.pause(beforeWrite: 2)
+        await api.setOffline(false)
+        monitor.send(true)
+        await waitUntil { [api] in await api!.isPaused }
+        await api.setOffline(true)
+        await api.resume()
+        await state.waitForPendingEditSync()
+        XCTAssertEqual(state.pendingEditCount, 1)
+
+        await api.setOffline(false)
+        let relaunched = makeState()
+        await relaunched.syncPendingEdits()
+
+        let server = await api.serverTasks(in: "list1")
+        XCTAssertEqual(server.filter { $0.title == "Eggs" }.count, 2)
+    }
+
+    /// Google's list was not read yet, so an older task with that title may
+    /// be there: it is read before the new one is sent.
+    func testATaskAddedBeforeItsListWasFetchedIsNotTakenForAnOlderOne() async throws {
+        let state = makeState()
+        await state.loadTaskLists()
+        await api.pauseFetch(ofList: "list2")
+        let selecting = Task { await state.selectList("list2") }
+        await waitUntil { [api] in await api!.isPaused }
+        await api.failWrite(
+            startingWith: "create list2 Write report",
+            with: APIError.networkError(URLError(.networkConnectionLost))
+        )
+        _ = await state.addTask(title: "Write report")
+        await state.waitForPendingEditSync()
+        await api.resume()
+        await selecting.value
+        await goOnline(state)
+
+        let server = await api.serverTasks(in: "list2")
+        XCTAssertEqual(server.filter { $0.title == "Write report" }.count, 2)
+        XCTAssertEqual(state.tasks.filter { $0.title == "Write report" }.count, 2)
+    }
 }
