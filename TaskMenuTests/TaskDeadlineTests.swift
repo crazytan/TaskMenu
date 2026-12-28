@@ -131,17 +131,56 @@ final class TaskDeadlineTests: XCTestCase {
         XCTAssertEqual(TaskDetailDeadline.defaultDate(dueDate: day(4), now: now), day(4))
     }
 
+    // MARK: - Google's error text
+
+    private static let repeatingRejection = """
+    {
+      "error": {
+        "code": 400,
+        "message": "Deadlines are not permitted on recurring tasks",
+        "status": "INVALID_ARGUMENT"
+      }
+    }
+    """
+    private static let titleRejection = """
+    {
+      "error": {
+        "code": 400,
+        "message": "Title is too long",
+        "status": "INVALID_ARGUMENT"
+      }
+    }
+    """
+
+    func testRepeatingTaskErrorsAreRecognizedLoosely() {
+        for text in [Self.repeatingRejection, "RECURRING_TASK", "Not allowed on a Repeating Task", "bad recurrence"] {
+            XCTAssertTrue(GoogleErrorText.isAboutRepeatingTask(text), text)
+        }
+        let others = [Self.titleRejection, "Invalid value", "Proto field is not repeating, cannot start list.", ""]
+        for text in others {
+            XCTAssertFalse(GoogleErrorText.isAboutRepeatingTask(text), text)
+        }
+        XCTAssertFalse(GoogleErrorText.isAboutRepeatingTask(nil))
+    }
+
+    func testErrorTextIsReadable() {
+        XCTAssertEqual(GoogleErrorText.message(in: Self.titleRejection), "Title is too long")
+        XCTAssertEqual(GoogleErrorText.message(in: "Bad\n  Request\n"), "Bad Request")
+        XCTAssertNil(GoogleErrorText.message(in: " \n"))
+        XCTAssertNil(GoogleErrorText.message(in: nil))
+    }
+
     // MARK: - Editor
 
     @MainActor
     private func makeEditor(
         task: TaskItem,
-        refusesDeadline: Bool = false
+        rejection: String? = nil
     ) -> (editor: TaskDetailAppKitViewController, state: AppState, api: DeadlineRecordingAPI, dismissals: Counter) {
         let suiteName = "dev.crazytan.TaskMenu.tests.deadline.\(UUID().uuidString)"
         let userDefaults = UserDefaults(suiteName: suiteName) ?? .standard
         userDefaults.removePersistentDomain(forName: suiteName)
-        let api = DeadlineRecordingAPI(refusesDeadline: refusesDeadline)
+        let api = DeadlineRecordingAPI(rejection: rejection)
         let state = AppState(api: api, userDefaults: userDefaults)
         state.isSignedIn = true
         state.taskLists = [
@@ -219,7 +258,7 @@ final class TaskDeadlineTests: XCTestCase {
 
     @MainActor
     func testRefusedDeadlineKeepsTheEditorOpenWithItsEdits() async {
-        let (editor, state, api, dismissals) = makeEditor(task: makeTask(), refusesDeadline: true)
+        let (editor, state, api, dismissals) = makeEditor(task: makeTask(), rejection: Self.repeatingRejection)
         editor.titleField.stringValue = "Renamed"
         editor.deadlineField.setDate()
         editor.saveTask()
@@ -240,11 +279,92 @@ final class TaskDeadlineTests: XCTestCase {
         let last = await api.updates.last
         XCTAssertEqual(last?.task.title, "Renamed")
         XCTAssertEqual(last?.changesDeadline, false)
+        XCTAssertNil(state.errorMessage, "The refusal goes once a save goes through")
+    }
+
+    @MainActor
+    func testOtherRejectedSaveShowsGooglesReasonAndKeepsTheEditorOpen() async {
+        let (editor, state, _, dismissals) = makeEditor(task: makeTask(), rejection: Self.titleRejection)
+        editor.titleField.stringValue = "Renamed"
+        editor.deadlineField.setDate()
+        editor.saveTask()
+        await waitUntil { state.errorMessage != nil && !editor.isClosing }
+
+        XCTAssertEqual(state.errorMessage, "Couldn't save: Title is too long")
+        XCTAssertEqual(dismissals.count, 0)
+        XCTAssertFalse(editor.isClosing)
+        XCTAssertEqual(editor.titleField.stringValue, "Renamed")
+        XCTAssertNotNil(editor.deadlineField.date)
+    }
+
+    @MainActor
+    func testSuccessfulSaveKeepsAnErrorThatReplacedTheRefusal() async {
+        let (editor, state, _, dismissals) = makeEditor(task: makeTask(), rejection: Self.repeatingRejection)
+        editor.deadlineField.setDate()
+        editor.saveTask()
+        await waitUntil { state.errorMessage != nil && !editor.isClosing }
+        state.errorMessage = "Server error 500: Backend Error"
+
+        if let clear = editor.deadlineField.clearButton {
+            clear.sendAction(clear.action, to: clear.target)
+        }
+        editor.saveTask()
+        await waitUntil { dismissals.count == 1 }
+        XCTAssertEqual(state.errorMessage, "Server error 500: Backend Error")
+    }
+
+    /// Going back leaves the refused edit behind, so its message must not
+    /// show in the next task's editor, nor over a subtask's.
+    @MainActor
+    func testRefusalDoesNotReachAnotherTasksEditor() async throws {
+        let (_, state, _, _) = makeEditor(task: makeTask(), rejection: Self.repeatingRejection)
+        let other = TaskItem(
+            id: "t2", title: "Other", notes: nil, status: .needsAction,
+            due: nil, selfLink: nil, parent: nil, position: nil, updated: nil
+        )
+        state.tasks.append(other)
+        let list = TaskListAppKitViewController(
+            appState: state, pane: state.primaryPane, onOpenSettings: {}, onRequestClose: {}
+        )
+        _ = list.view
+
+        for leave in ["back", "subtask"] {
+            list.presentTaskDetail(for: makeTask())
+            let editor = try XCTUnwrap(list.detailController)
+            editor.deadlineField.setDate()
+            editor.saveTask()
+            await waitUntil { state.errorMessage != nil && !editor.isClosing }
+            XCTAssertEqual(state.errorMessage, "Repeating tasks can't have a deadline.")
+
+            if leave == "back" {
+                editor.cancelOperation(nil)
+                list.presentTaskDetail(for: other)
+                XCTAssertEqual(list.detailController?.taskID, "t2")
+            } else {
+                editor.openSubtask(other)
+                XCTAssertNotNil(list.subtaskDetailController)
+            }
+            XCTAssertNil(state.errorMessage, leave)
+            list.detailController?.cancelOperation(nil)
+        }
+    }
+
+    /// Side by side, the other pane's saves and editors leave the message of
+    /// an editor still showing its refused deadline.
+    @MainActor
+    func testRefusalStaysWhileTheOtherPaneIsUsed() async {
+        let (editor, state, _, _) = makeEditor(task: makeTask(), rejection: Self.repeatingRejection)
+        editor.deadlineField.setDate()
+        editor.saveTask()
+        await waitUntil { state.errorMessage != nil && !editor.isClosing }
+
+        state.clearDeadlineRefusal(in: state.secondaryPane)
+        XCTAssertEqual(state.errorMessage, "Repeating tasks can't have a deadline.")
     }
 
     @MainActor
     func testRefusedDeadlineCancelsAMoveToAnotherList() async {
-        let (editor, state, api, dismissals) = makeEditor(task: makeTask(), refusesDeadline: true)
+        let (editor, state, api, dismissals) = makeEditor(task: makeTask(), rejection: Self.repeatingRejection)
         editor.deadlineField.setDate()
         editor.listPopup.selectItem(at: 1)
         editor.moveTask(toList: "B")
@@ -268,12 +388,13 @@ private actor DeadlineRecordingAPI: TasksAPIProtocol {
         let changesDeadline: Bool
     }
 
-    private let refusesDeadline: Bool
+    /// The body of the 400 answered to a save that sets a deadline.
+    private let rejection: String?
     private(set) var updates: [Update] = []
     private(set) var moveCount = 0
 
-    init(refusesDeadline: Bool) {
-        self.refusesDeadline = refusesDeadline
+    init(rejection: String?) {
+        self.rejection = rejection
     }
 
     func updateTask(listId: String, taskId: String, task: TaskItem) async throws -> TaskItem {
@@ -282,8 +403,8 @@ private actor DeadlineRecordingAPI: TasksAPIProtocol {
 
     func updateTask(listId: String, taskId: String, task: TaskItem, changesDeadline: Bool) async throws -> TaskItem {
         updates.append(Update(task: task, changesDeadline: changesDeadline))
-        if refusesDeadline, changesDeadline, task.deadline != nil {
-            throw APIError.serverError(400, "Invalid value")
+        if let rejection, changesDeadline, task.deadline != nil {
+            throw APIError.serverError(400, rejection)
         }
         return task
     }

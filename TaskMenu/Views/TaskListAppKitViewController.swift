@@ -290,6 +290,7 @@ final class TaskListAppKitViewController: NSViewController {
         closeNewListComposer()
         closeRenameField()
         closeDeleteQuestion()
+        appState.clearDeadlineRefusal(in: pane)
         listFocusBeforeDetail = Self.focusedView(in: listPageView)
 
         // Only the editor that is still on screen may close itself: a save
@@ -334,6 +335,7 @@ final class TaskListAppKitViewController: NSViewController {
             }
             return
         }
+        appState.clearDeadlineRefusal(in: pane)
         listPageView.isHidden = false
         slide(push: false, front: detailLeadingConstraint, back: listLeadingConstraint) { [weak self] in
             guard let self else { return }
@@ -378,6 +380,7 @@ final class TaskListAppKitViewController: NSViewController {
             return
         }
 
+        appState.clearDeadlineRefusal(in: pane)
         weak var openedSubtask: TaskDetailAppKitViewController?
         let subtaskDetail = TaskDetailAppKitViewController(
             appState: appState,
@@ -418,6 +421,7 @@ final class TaskListAppKitViewController: NSViewController {
             }
             return
         }
+        appState.clearDeadlineRefusal(in: pane)
         let hadFocus = Self.firstResponder(in: subtaskDetail.view)
         guard let parentDetail = detailController else {
             removeSubtaskDetail()

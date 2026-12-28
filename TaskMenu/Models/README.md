@@ -58,5 +58,5 @@ Models hold the app's main state container and Google Tasks data shapes. Keep th
 
 - Google Tasks due dates are date-only values encoded as midnight UTC strings.
 - Use `TaskItem.dueDate(in:)`, `enableDueDate(defaultDate:)`, and `clearDueDate()` instead of parsing or formatting in views.
-- `TaskItem.deadline` is separate from `due`: the day a task has to be done by, sent as `{date: {year, month, day}}`. Read and set it with `deadlineDate(in:)` / `deadlineDate`. Sorting, reminders, the counter and the widget use the due date only. `AppState.updateTask(_:changesDeadline:in:)` sends it only when asked, and returns `.deadlineRefused` when Google rejects one (repeating tasks).
+- `TaskItem.deadline` is separate from `due`: the day a task has to be done by, sent as `{date: {year, month, day}}`. Read and set it with `deadlineDate(in:)` / `deadlineDate`. Sorting, reminders, the counter and the widget use the due date only. `AppState.updateTask(_:changesDeadline:in:)` sends it only when asked, and returns `.deadlineRefused` when Google answers 400 to a save that sets one: `errorMessage` then says repeating tasks can't have a deadline if Google's text is about that (`GoogleErrorText`), else shows Google's own message.
 - Date formatting implementation details live in `TaskMenu/Utilities/README.md`.

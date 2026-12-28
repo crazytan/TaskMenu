@@ -17,7 +17,7 @@ final class DueDateNotificationServiceTests: XCTestCase {
         XCTAssertEqual(addedRequests.count, 1)
         XCTAssertEqual(addedRequests[0].identifier, DueDateNotificationService.identifier(forTaskID: "task1", listID: "list1"))
         XCTAssertEqual(addedRequests[0].title, "File taxes")
-        XCTAssertEqual(addedRequests[0].body, "Scheduled in Work")
+        XCTAssertEqual(addedRequests[0].body, "Scheduled today in Work")
         XCTAssertEqual(
             addedRequests[0].trigger,
             .calendar(DateComponents(calendar: calendar, timeZone: calendar.timeZone, year: 2026, month: 3, day: 11, hour: 9, minute: 0, second: 0))

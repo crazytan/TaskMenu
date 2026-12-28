@@ -165,8 +165,9 @@ func tasksMovingTaskTree(
 enum TaskSaveOutcome: Sendable, Equatable {
     case saved
     case failed
-    /// Google rejected the save that set a deadline, as it does on repeating
-    /// tasks. The editor stays open so the other edits aren't lost.
+    /// Google rejected the save that set a deadline: as it does on repeating
+    /// tasks, or over another field. `errorMessage` says which. The editor
+    /// stays open so the edits aren't lost.
     case deadlineRefused
 }
 
@@ -236,6 +237,10 @@ final class AppState {
     /// `errorMessage`, so a later successful fetch clears that message and
     /// no other.
     private var shownOfflineMessage: String?
+    /// The message `updateTask(_:changesDeadline:in:)` last put in
+    /// `errorMessage` for a refused deadline, and the pane whose editor it is
+    /// about; see `clearDeadlineRefusal(in:)`.
+    private var shownDeadlineRefusal: (message: String, pane: TaskListPane)?
 
     /// The pane the popover always shows. Every single-pane accessor and
     /// mutation on `AppState` (`selectedListId`, `tasks`, `addTask(title:)`,
@@ -1543,6 +1548,7 @@ final class AppState {
                 changesDeadline: changesDeadline
             )
             guard isSignedIn else { return .failed }
+            clearDeadlineRefusal(in: pane)
             commitSavedTask(result, to: listId)
             await syncDueDateNotificationsIfNeeded()
             return .saved
@@ -1550,13 +1556,28 @@ final class AppState {
             guard isSignedIn else { return .failed }
             // The API doesn't say which tasks repeat, so a deadline on one is
             // only found out here. Short, so the popover's strip shows it whole.
-            if changesDeadline, task.deadline != nil, case APIError.serverError(400, _) = error {
-                errorMessage = "Repeating tasks can't have a deadline."
+            if changesDeadline, task.deadline != nil, case APIError.serverError(400, let body) = error {
+                let message = GoogleErrorText.isAboutRepeatingTask(body)
+                    ? "Repeating tasks can't have a deadline."
+                    : "Couldn't save: \(GoogleErrorText.message(in: body) ?? "Server error 400")"
+                errorMessage = message
+                shownDeadlineRefusal = (message, pane)
                 return .deadlineRefused
             }
             handleError(error)
             return .failed
         }
+    }
+
+    /// Takes a refused deadline's message down once it no longer applies: a
+    /// later save in `pane` went through, or another editor opens or this one
+    /// closes there. An error that replaced it stays until dismissed.
+    func clearDeadlineRefusal(in pane: TaskListPane) {
+        guard let refusal = shownDeadlineRefusal, refusal.pane === pane else { return }
+        if errorMessage == refusal.message {
+            errorMessage = nil
+        }
+        shownDeadlineRefusal = nil
     }
 
     func deleteTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {

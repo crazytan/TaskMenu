@@ -238,6 +238,34 @@ private struct GoogleTasksErrorResponse: Decodable {
     }
 }
 
+/// Reads the text of an `APIError.serverError`, which is Google's whole
+/// response body: usually JSON, sometimes plain text.
+enum GoogleErrorText {
+    private struct Response: Decodable {
+        struct Body: Decodable { let message: String? }
+        let error: Body
+    }
+
+    /// Google's own sentence, on one line. Nil when there is no text.
+    static func message(in body: String?) -> String? {
+        guard let body else { return nil }
+        let decoded = try? JSONDecoder().decode(Response.self, from: Data(body.utf8))
+        let line = (decoded?.error.message ?? body)
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+        return line.isEmpty ? nil : line
+    }
+
+    /// Whether Google refused because the task repeats. Its exact wording
+    /// isn't documented, so this matches loosely, but not a bare "repeat":
+    /// Google calls list-valued JSON fields "repeated" and "repeating" too.
+    static func isAboutRepeatingTask(_ body: String?) -> Bool {
+        guard let text = body?.lowercased() else { return false }
+        return ["recurring", "recurrence", "repeating task", "repeated task", "task repeats"]
+            .contains { text.contains($0) }
+    }
+}
+
 extension URLSession {
     /// The session for Google requests. URLSession's default waits a minute
     /// for a stalled request, so on a network that drops packets (connected
