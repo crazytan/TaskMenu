@@ -348,6 +348,47 @@ final class TaskListViewTests: XCTestCase {
         )
     }
 
+    /// The Completed row's own line separates it from open tasks. With none
+    /// above it, that line would double the one under the filter field.
+    @MainActor
+    func testCompletedRowDrawsItsLineOnlyBelowOpenTasks() throws {
+        let state = makeIsolatedAppState()
+        let done = makeTask(id: "done", title: "Paid rent", status: .completed)
+        let open = makeTask(id: "open", title: "Water plants")
+        let content = makeHostedContentView()
+
+        func completedRowHasLine(showCompleted: Bool = false) throws -> Bool {
+            content.render(appState: state, showCompleted: showCompleted, expandedCompletedSubtaskParentIDs: [])
+            let outline = try XCTUnwrap(findOutlineView(in: content))
+            let rows = (0..<outline.numberOfRows).compactMap {
+                outline.view(atColumn: 0, row: $0, makeIfNecessary: true)
+            }
+            let row = try XCTUnwrap(rows.first { row in
+                labels(in: row).contains { $0.stringValue.hasPrefix("Completed ·") }
+            })
+            return row.subviews.contains { ($0 as? NSBox)?.boxType == .separator }
+        }
+
+        state.tasks = [done]
+        XCTAssertFalse(try completedRowHasLine())
+        XCTAssertFalse(try completedRowHasLine(showCompleted: true))
+
+        // These go through the animated diff, which keeps the Completed row
+        // and has to reload it when its line comes or goes.
+        state.tasks = [open, done]
+        XCTAssertTrue(try completedRowHasLine())
+        XCTAssertTrue(content.lastRenderWasAnimated)
+        XCTAssertTrue(try completedRowHasLine(showCompleted: true))
+        state.tasks = [done]
+        XCTAssertFalse(try completedRowHasLine())
+        XCTAssertTrue(content.lastRenderWasAnimated)
+
+        // A filter that hides every open task leaves the same layout.
+        state.tasks = [open, done]
+        state.searchText = "rent"
+        XCTAssertFalse(try completedRowHasLine())
+    }
+
     func testCompletedSubtasksForOpenParentReturnsOnlyThatParentsCompletedChildren() {
         let firstDone = makeTask(id: "done-1", parent: "parent", status: .completed, position: "0002")
         let activeChild = makeTask(id: "active-1", parent: "parent", position: "0001")

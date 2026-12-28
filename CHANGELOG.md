@@ -22,6 +22,7 @@
 - **Delete Task moved to the top of the task editor**, as a trash button left of Done. It now asks before deleting. The row it had at the bottom is gone, which leaves room for one more subtask.
 
 ### Fixed
+- A list with only completed tasks no longer shows two lines close together above "Completed".
 - With two lists side by side, opening or closing a task now slides within its own list instead of across the other one.
 - Return and Escape keep cancelling a question when a subtask's edit screen closes behind it.
 - Cancelling a question keeps the caret where it was in a half-typed task instead of selecting the whole text.

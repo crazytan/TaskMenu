@@ -601,7 +601,11 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         // The completed section is auto-expanded while searching.
         let isExpanded = showCompleted || isSearching
         let completedGroup = builder.node(
-            kind: .completedGroup(count: completedTasks.count, isExpanded: isExpanded),
+            kind: .completedGroup(
+                count: completedTasks.count,
+                isExpanded: isExpanded,
+                followsOpenTasks: !activeNodes.isEmpty
+            ),
             parentKey: nil
         )
         completedGroupNode = completedGroup
@@ -1052,8 +1056,13 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         guard let node = item as? TaskOutlineNode else { return nil }
 
         switch node.kind {
-        case .completedGroup(let count, let isExpanded):
-            let row = CompletedGroupCellView(count: count, isExpanded: isExpanded)
+        case .completedGroup(let count, let isExpanded, let followsOpenTasks):
+            let row = CompletedGroupCellView(
+                count: count,
+                isExpanded: isExpanded,
+                showsSeparator: followsOpenTasks,
+                centerYOffset: followsOpenTasks ? 3 : 0
+            )
             row.onToggle = { [weak self] in
                 self?.onToggleCompletedSection?()
             }
@@ -1139,7 +1148,9 @@ private final class NodeBuilder {
 @MainActor
 private final class TaskOutlineNode: NSObject {
     enum Kind {
-        case completedGroup(count: Int, isExpanded: Bool)
+        /// `followsOpenTasks` is false when the group is the list's first row,
+        /// which then draws no separator: the line above the list is right there.
+        case completedGroup(count: Int, isExpanded: Bool, followsOpenTasks: Bool)
         case completedSubtasksGroup(parentID: String, count: Int, isExpanded: Bool, indentLevel: Int)
         case subtaskComposer(parentID: String, indentLevel: Int)
         case task(TaskListTaskEntry)
@@ -1181,8 +1192,8 @@ private final class TaskOutlineNode: NSObject {
     /// reload when it changes between renders.
     var signature: String {
         switch kind {
-        case .completedGroup(let count, let isExpanded):
-            return "group|\(count)|\(isExpanded)"
+        case .completedGroup(let count, let isExpanded, let followsOpenTasks):
+            return "group|\(count)|\(isExpanded)|\(followsOpenTasks)"
         case .completedSubtasksGroup(let parentID, let count, let isExpanded, let indentLevel):
             return "subgroup|\(parentID)|\(count)|\(isExpanded)|\(indentLevel)"
         case .subtaskComposer(let parentID, let indentLevel):
