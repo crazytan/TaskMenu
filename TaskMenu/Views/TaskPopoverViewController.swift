@@ -37,6 +37,16 @@ final class TaskPopoverViewController: NSViewController {
     private var signInButton: NSButton?
     private var signInErrorLabel: NSTextField?
     private let appStateObserver = TaskMenuAppStateObserver()
+    private var resizeHandles: [PopoverResizeHandle] = []
+    /// While an edge is dragged: how it began, and the size so far.
+    private var resizeStart: PopoverResizing.Start?
+    private var resizedSize: NSSize?
+    /// The middle of the menu bar icon and the part of its screen a popover
+    /// may cover. nil outside the menu bar (`--testing-window`), where the
+    /// window's own middle and screen are used.
+    var resizeSurroundings: () -> (anchorX: CGFloat, screen: NSRect)? = { nil }
+    /// Called with true when an edge drag begins and false when it ends.
+    var onResizingChanged: (Bool) -> Void = { _ in }
 
     init(
         appState: AppState,
@@ -82,6 +92,70 @@ final class TaskPopoverViewController: NSViewController {
         let widthConstraint = backgroundView.widthAnchor.constraint(equalToConstant: TaskMenuMetrics.popoverWidth)
         widthConstraint.isActive = true
         self.widthConstraint = widthConstraint
+        addResizeHandles()
+    }
+
+    // MARK: - Resizing
+
+    private func addResizeHandles() {
+        resizeHandles = PopoverResizeHandle.addAll(to: backgroundView)
+        for handle in resizeHandles {
+            handle.onBegin = { [weak self] in self?.beginResizing(at: $0) }
+            handle.onDrag = { [weak self, edge = handle.edge] in self?.resize(edge, to: $0) }
+            handle.onEnd = { [weak self] in self?.endResizing() }
+        }
+    }
+
+    private func beginResizing(at pointer: NSPoint) {
+        guard case .signedIn = currentMode, let window = view.window else { return }
+        let frame = window.convertToScreen(view.convert(view.bounds, to: nil))
+        let surroundings = resizeSurroundings()
+        resizeStart = PopoverResizing.Start(
+            frame: frame,
+            pointer: pointer,
+            anchorX: surroundings?.anchorX ?? frame.midX,
+            screen: surroundings?.screen ?? window.screen?.visibleFrame ?? frame
+        )
+        onResizingChanged(true)
+    }
+
+    private func resize(_ edge: PopoverResizing.Edge, to pointer: NSPoint) {
+        guard let resizeStart, case let .signedIn(_, isSideBySide) = currentMode else { return }
+        resizedSize = PopoverResizing.size(
+            dragging: edge,
+            from: resizeStart,
+            to: pointer,
+            minimum: TaskMenuMetrics.minimumPopoverSize(sideBySide: isSideBySide)
+        )
+        signedInContentHeightConstraint?.constant = signedInContentHeight()
+        applyContentSize()
+    }
+
+    private func endResizing() {
+        guard resizeStart != nil else { return }
+        if let resizedSize, case let .signedIn(_, isSideBySide) = currentMode {
+            appState.setPopoverSize(resizedSize, sideBySide: isSideBySide)
+        }
+        resizeStart = nil
+        resizedSize = nil
+        onResizingChanged(false)
+    }
+
+    /// Before the popover opens, which may be on another screen than last time.
+    func fitToScreen() {
+        guard isViewLoaded else { return }
+        signedInContentHeightConstraint?.constant = signedInContentHeight()
+        applyContentSize()
+    }
+
+    /// The dragged size, no bigger than the screen; the usual one until then.
+    private func signedInSize(sideBySide: Bool) -> NSSize {
+        let minimum = TaskMenuMetrics.minimumPopoverSize(sideBySide: sideBySide)
+        return PopoverResizing.clamped(
+            resizedSize ?? appState.popoverSize(sideBySide: sideBySide) ?? minimum,
+            minimum: minimum,
+            maximum: resizeSurroundings()?.screen.size
+        )
     }
 
     override func viewDidLoad() {
@@ -164,7 +238,12 @@ final class TaskPopoverViewController: NSViewController {
             updateSignedOutState()
             updateErrorStrip()
         }
-        let contentSize = contentSize(for: mode)
+        applyContentSize()
+    }
+
+    private func applyContentSize() {
+        guard let currentMode else { return }
+        let contentSize = contentSize(for: currentMode)
         // The popover animates to the new preferred size; the testing window
         // follows through `onContentSizeChanged`.
         widthConstraint?.constant = contentSize.width
@@ -173,7 +252,14 @@ final class TaskPopoverViewController: NSViewController {
     }
 
     private func render(_ mode: Mode) {
+        // The dragged size belongs to the mode that goes away.
+        endResizing()
         currentMode = mode
+        if case .signedIn = mode {
+            resizeHandles.forEach { $0.isHidden = false }
+        } else {
+            resizeHandles.forEach { $0.isHidden = true }
+        }
         signedInContentHeightConstraint = nil
         signInButton = nil
         signInErrorLabel = nil
@@ -223,6 +309,9 @@ final class TaskPopoverViewController: NSViewController {
             controllers.forEach(addChild)
             let paneRow = makePaneRow(controllers.map(\.view))
             rootStack.addArrangedSubview(paneRow)
+            // The stack's `.width` alignment gives way to a pane's own fitting
+            // width, so the row is held to the popover's.
+            paneRow.widthAnchor.constraint(equalTo: rootStack.widthAnchor).isActive = true
             let heightConstraint = paneRow.heightAnchor.constraint(equalToConstant: signedInContentHeight())
             heightConstraint.isActive = true
             signedInContentHeightConstraint = heightConstraint
@@ -230,8 +319,8 @@ final class TaskPopoverViewController: NSViewController {
         }
     }
 
-    /// One pane is used as is. Two panes sit side by side, each at the
-    /// single-pane width, with a full-height hairline between them. Explicit
+    /// One pane is used as is. Two panes sit side by side, each with half of
+    /// the width, with a full-height hairline between them. Explicit
     /// constraints (not a stack view) keep the row's height constraint and the
     /// divider's stretch unambiguous.
     private func makePaneRow(_ paneViews: [NSView]) -> NSView {
@@ -256,11 +345,10 @@ final class TaskPopoverViewController: NSViewController {
         }
         NSLayoutConstraint.activate([
             leading.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            leading.widthAnchor.constraint(equalToConstant: TaskMenuMetrics.popoverWidth),
             divider.leadingAnchor.constraint(equalTo: leading.trailingAnchor),
             divider.widthAnchor.constraint(equalToConstant: TaskMenuMetrics.paneDividerWidth),
             trailing.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
-            trailing.widthAnchor.constraint(equalToConstant: TaskMenuMetrics.popoverWidth),
+            trailing.widthAnchor.constraint(equalTo: leading.widthAnchor),
             trailing.trailingAnchor.constraint(equalTo: container.trailingAnchor)
         ])
         return container
@@ -635,10 +723,11 @@ final class TaskPopoverViewController: NSViewController {
         return choices.indices.contains(index) ? choices[index] : nil
     }
 
-    /// The popover total is fixed, so each strip around the list takes its
+    /// The popover's total is the user's, so each strip around the list takes its
     /// space out of the list.
     private func signedInContentHeight() -> CGFloat {
-        var height = TaskMenuMetrics.signedInPopoverHeight
+        guard case let .signedIn(_, isSideBySide) = currentMode else { return TaskMenuMetrics.signedInPopoverHeight }
+        var height = signedInSize(sideBySide: isSideBySide).height
         if appState.errorMessage != nil {
             height -= TaskMenuMetrics.errorStripHeight
         }
@@ -658,10 +747,7 @@ final class TaskPopoverViewController: NSViewController {
         case .signedOut:
             return NSSize(width: TaskMenuMetrics.popoverWidth, height: TaskMenuMetrics.signedOutPopoverHeight)
         case let .signedIn(_, isSideBySide):
-            return NSSize(
-                width: isSideBySide ? TaskMenuMetrics.sideBySidePopoverWidth : TaskMenuMetrics.popoverWidth,
-                height: TaskMenuMetrics.signedInPopoverHeight
-            )
+            return signedInSize(sideBySide: isSideBySide)
         }
     }
 

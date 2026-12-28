@@ -437,6 +437,23 @@ final class AppState {
         }
     }
 
+    /// The size the popover was last dragged to, with one list or with two
+    /// side by side; nil while it never was. The popover fits it to the screen.
+    func popoverSize(sideBySide: Bool) -> CGSize? {
+        guard let sides = userDefaults.array(forKey: Self.popoverSizeKey(sideBySide: sideBySide)) as? [Double],
+              sides.count == 2, sides.allSatisfy({ $0.isFinite && $0 > 0 })
+        else { return nil }
+        return CGSize(width: sides[0], height: sides[1])
+    }
+
+    func setPopoverSize(_ size: CGSize, sideBySide: Bool) {
+        userDefaults.set([Double(size.width), Double(size.height)], forKey: Self.popoverSizeKey(sideBySide: sideBySide))
+    }
+
+    private static func popoverSizeKey(sideBySide: Bool) -> String {
+        sideBySide ? Constants.UserDefaults.sideBySidePopoverSizeKey : Constants.UserDefaults.popoverSizeKey
+    }
+
     // MARK: Primary-pane forwarders
 
     // Kept so single-pane call sites and tests read and write the primary

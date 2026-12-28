@@ -52,6 +52,10 @@ enum Constants {
         static let menuBarCounterModeKey = "menuBarCounterMode"
         static let reduceTransparencyKey = "reduceTransparency"
         static let sideBySideListsEnabledKey = "sideBySideListsEnabled"
+        /// The popover's size as dragged, width and height: with one list, and
+        /// with two side by side.
+        static let popoverSizeKey = "popoverSize"
+        static let sideBySidePopoverSizeKey = "sideBySidePopoverSize"
         static let notesPreviewEnabledKey = "notesPreviewEnabled"
         static let markdownNotesEnabledKey = "markdownNotesEnabled"
         /// Last list each pane showed, restored on launch when it still exists.

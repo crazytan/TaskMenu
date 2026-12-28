@@ -7,6 +7,9 @@
 
 ## Unreleased
 
+### Added
+- **Resizable popover** — drag the sides, the bottom or a bottom corner to make it bigger. It stays under its icon and remembers its size, separately for one list and for two side by side. The lists and the task editor use the new width.
+
 ## v1.9.0 (2026-12-28)
 
 ### Added
