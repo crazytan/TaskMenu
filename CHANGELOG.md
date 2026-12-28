@@ -7,27 +7,29 @@
 
 ## Unreleased
 
+## v1.9.0 (2026-12-28)
+
 ### Added
-- **Deadlines** — see and set the day a task has to be done by, next to the day it is scheduled for. Task rows mark a deadline with a flag, and show its day in orange when it is today or tomorrow and in red once it has passed. Set, change or clear it in the task editor. Google doesn't allow deadlines on repeating tasks. Sorting, reminders and the menu bar count still follow the scheduled date.
-- **Markdown in task notes** — notes written in Markdown show formatted (bold, italic, headings, lists, checklists, links, quotes, code). The task editor opens notes in a formatted View, with a View / Edit switch next to Back; Edit shows the plain text as before. The notes preview in the list drops the Markdown symbols and shows checklist progress. Notes are still saved to Google exactly as typed. Turn it off with "Format notes as Markdown" in Settings.
-- **Edit while offline** — with no connection, completing, editing, deleting, adding, reordering and moving tasks, and creating lists, all work and show at once. The changes wait in a queue that survives quitting, each task shows a "Waiting to sync" marker until Google confirms it, and a strip under the list says how many are waiting. When the Mac is back online they are sent to Google in order, with a progress bar. If a task was changed or deleted on another device in the meantime, your change is not sent over it: the strip offers Review, where you choose Keep Mine or Keep Google's for each. Review says what else changed there, and Keep Mine sends only what you changed, so notes or a date added on the other device stay. The same goes for a task you had open while it was refreshed, and for a task another device moved to a different list: your change follows it there. Tasks saved for offline use are no longer read-only: changes to a list whose saved tasks have not been refreshed yet go through the same check, even online. The widget's Complete button queues too: a task completed in the widget with no connection disappears from it at once, and TaskMenu sends the completion (with the same check) once it is back online. The task stays out of the widget until Google has it. If Google is briefly unavailable, or a reply is lost on the way back, the changes keep waiting and are tried again without being sent twice; TaskMenu says so, and sets a change aside if Google keeps failing on it for over an hour. Renaming and deleting a list still need a connection, and a list can’t be deleted while changes to it are waiting. Signing out with unsynced changes asks first and offers Sync and Sign Out, which sends them, then signs out (waiting for the connection if needed, and cancellable from the strip). If your session expires or access is revoked, the waiting changes, and one that was just being saved, are kept and sent when you sign back in to the same account. If you sign in to another account first, TaskMenu says how many changes that would delete, and whose they are, and lets you cancel. If changes made elsewhere conflict with yours, or Google can’t save changes for now, TaskMenu says so and stays signed in.
+- **Work offline** — add, edit, complete, reorder, move and delete tasks with no connection, and create lists. Changes show at once, are kept if you quit, and are sent to Google when you're back online. Each waiting task is marked, and a strip under the list says how many are waiting. Completing a task in the widget works offline too. Renaming and deleting a list still need a connection.
+- **Review conflicting changes** — if a task was also changed or deleted on another device, TaskMenu asks before sending yours. Choose Keep Mine or Keep Google's for each one. Keep Mine sends only what you changed.
+- **Deadlines** — set the day a task has to be done by, next to the day it is scheduled for. Task rows show it with a flag, in orange when it is today or tomorrow and in red once it has passed. Sorting, reminders and the menu bar count still follow the scheduled date. Google doesn't allow deadlines on repeating tasks.
+- **Markdown in notes** — bold, italic, headings, lists, checklists, links, quotes and code show formatted, with a View / Edit switch in the task editor. The list shows checklist progress. Notes are saved to Google exactly as you type them, and you can turn formatting off in Settings.
 
 ### Changed
-- **New Settings window**, laid out like other Mac apps: General, Tasks, Account and About tabs, with related options grouped together and short explanations where they help. Every setting you already chose is kept. Changing one no longer loses your place when you use the keyboard or VoiceOver, and ⌘W closes the window.
-- **Two lists side by side** is no longer in Settings. The button beside Refresh turns it on and off, and your choice is still remembered.
-- **"Due date" is now called "Scheduled"**, to tell the day you plan to do a task from its deadline: in the task editor, the sort menu, the menu bar count, reminders, Settings and the widget. A reminder that named the list ("Due in Work") now says "Scheduled today in Work", and the widget says "No open tasks" instead of "Nothing due" when a list has none.
-- **Rename List… and Delete List…** moved from the "…" menu to the list picker, under New List…. They act on the list shown and no longer repeat its name, so the menu keeps one width.
-- **Updates install themselves** in the direct download. When a new version is out, TaskMenu shows what changed and can download, install and relaunch for you, or do it on its own if you choose. If you had turned off automatic update checks, they stay off. The Mac App Store version is still updated by the App Store.
-- **Questions inside the popover** — deleting a list and opening an app link now ask on a card over the dimmed tasks. Nothing else can be clicked until you answer, and Return and Escape cancel. Closing the popover also cancels.
-- **Delete Task moved to the top of the task editor**, as a trash button left of Done. It now asks before deleting. The row it had at the bottom is gone, which leaves room for one more subtask.
+- **Updates install themselves** in the direct download and Homebrew versions, from this release on. TaskMenu shows what's new, then downloads, installs and relaunches for you, or does it on its own if you choose. If you turned off automatic update checks, they stay off. The App Store still updates its own version.
+- **"Due date" is now "Scheduled"**, to tell the day you plan to do a task from its deadline.
+- **New Settings window** with General, Tasks, Account and About tabs. Your settings are kept. Two lists side by side is now turned on and off only with the button beside Refresh.
+- **Rename List… and Delete List…** moved from the "…" menu to the list picker.
+- **Delete Task** is now a trash button beside Done in the task editor, and asks first.
+- Signing out with unsynced changes asks first, and offers to sync them before signing out.
+- Questions, such as deleting a list or opening an app link, now appear inside the popover instead of in a separate window.
 
 ### Fixed
-- A list with only completed tasks no longer shows two lines close together above "Completed".
-- With two lists side by side, opening or closing a task now slides within its own list instead of across the other one.
-- Return and Escape keep cancelling a question when a subtask's edit screen closes behind it.
-- Cancelling a question keeps the caret where it was in a half-typed task instead of selecting the whole text.
-- The button that opens an app link says "Open", so a long app name is no longer cut off.
-- The filter and add-task fields, the date panel in the task editor and the boxes in Settings have a light outline again instead of a hard, near-black one.
+- With two lists side by side, opening or closing a task slides within its own list instead of across the other one.
+- Text fields, the date panel and Settings boxes have a light outline again instead of a near-black one.
+- A list with no open tasks no longer shows two lines above its completed tasks.
+
+Thanks to @nijaba, who contributed offline editing, deadlines, Markdown notes, and the new list menu and in-popover questions.
 
 ## v1.8.0 (2026-12-20)
 
