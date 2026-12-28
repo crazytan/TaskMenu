@@ -87,6 +87,29 @@ final class MenuBarWindowChromeTests: XCTestCase {
         }
     }
 
+    func testTestingWindowKeepsAnOpaqueTitleBarAndThePopoverContentSize() throws {
+        let appState = TaskMenuAppDelegate.makeTestingWindowAppState(arguments: ["TaskMenu", "--signed-out"])
+        let controller = TestingWindowController(appState: appState)
+        let window = try XCTUnwrap(controller.window)
+        // Closing the window would quit the test host.
+        window.delegate = nil
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        window.contentViewController?.viewDidAppear()
+
+        XCTAssertTrue(window.styleMask.contains(.titled))
+        XCTAssertTrue(window.isMovable)
+        XCTAssertTrue(window.isOpaque)
+        XCTAssertNotEqual(window.backgroundColor, .clear)
+        XCTAssertEqual(window.contentLayoutRect.size, window.contentViewController?.preferredContentSize)
+    }
+
+    func testTestingWindowTitleNamesTheTestCopy() {
+        XCTAssertEqual(TestingWindowController.title(bundleName: "TaskMenuTest-pr46"), "TaskMenuTest-pr46")
+        XCTAssertEqual(TestingWindowController.title(bundleName: "TaskMenu"), "TaskMenu Testing")
+        XCTAssertEqual(TestingWindowController.title(bundleName: nil), "TaskMenu Testing")
+    }
+
     func testPopoverClickHandlingKeepsPopoverClicksOpen() {
         let popoverWindow = NSWindow()
         let statusWindow = NSWindow()

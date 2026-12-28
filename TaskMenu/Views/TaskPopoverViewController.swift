@@ -14,6 +14,7 @@ final class TaskPopoverViewController: NSViewController {
     private let appState: AppState
     private let onRequestClose: () -> Void
     private let onContentSizeChanged: (NSSize) -> Void
+    private let clearsWindowBackground: Bool
     private let backgroundView = AlertHostView()
     private let opaqueBackgroundView = NSBox()
     private let rootStack = NSStackView()
@@ -37,11 +38,13 @@ final class TaskPopoverViewController: NSViewController {
     init(
         appState: AppState,
         onRequestClose: @escaping () -> Void,
-        onContentSizeChanged: @escaping (NSSize) -> Void = { _ in }
+        onContentSizeChanged: @escaping (NSSize) -> Void = { _ in },
+        clearsWindowBackground: Bool = true
     ) {
         self.appState = appState
         self.onRequestClose = onRequestClose
         self.onContentSizeChanged = onContentSizeChanged
+        self.clearsWindowBackground = clearsWindowBackground
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -90,7 +93,9 @@ final class TaskPopoverViewController: NSViewController {
 
     override func viewDidAppear() {
         super.viewDidAppear()
-        MenuBarWindowChrome.applyLiquidGlassSupport(to: view.window)
+        if clearsWindowBackground {
+            MenuBarWindowChrome.applyLiquidGlassSupport(to: view.window)
+        }
     }
 
     /// A question does not outlive the popover it was asked in; dropping it
