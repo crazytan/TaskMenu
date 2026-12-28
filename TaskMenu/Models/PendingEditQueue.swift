@@ -11,7 +11,7 @@ struct PendingEdit: Codable, Sendable, Equatable, Identifiable {
         /// may be another temporary id. A non-default status is sent as an
         /// update right after the create.
         case createTask(listID: String, task: TaskItem)
-        /// Field changes (title, notes, due date, completion). `before` is the
+        /// Field changes (title, notes, due date, deadline, completion). `before` is the
         /// task as Google last sent it.
         case update(listID: String, before: TaskItem, after: TaskItem)
         /// A delete; `task` is the task as Google last sent it.
@@ -214,6 +214,13 @@ struct PendingEditQueue: Codable, Sendable, Equatable {
     /// Whether two copies of a task agree on every field an update sends.
     static func hasSameFields(_ lhs: TaskItem, _ rhs: TaskItem) -> Bool {
         lhs.title == rhs.title && lhs.notes == rhs.notes && lhs.status == rhs.status && lhs.due == rhs.due
+            && !changesDeadline(from: lhs, to: rhs)
+    }
+
+    /// Whether two copies of a task have another deadline. By day: Google may
+    /// send an empty deadline where there is none.
+    static func changesDeadline(from before: TaskItem, to after: TaskItem) -> Bool {
+        before.deadlineDate != after.deadlineDate
     }
 
     /// Drops every edit that acts on `taskIDs`, tasks Google never got, or
@@ -438,6 +445,7 @@ extension TaskItem {
         copy.notes = other.notes
         copy.status = other.status
         copy.due = other.due
+        copy.deadline = other.deadline
         return copy
     }
 
@@ -449,6 +457,7 @@ extension TaskItem {
         if before.notes != after.notes { copy.notes = after.notes }
         if before.status != after.status { copy.status = after.status }
         if before.due != after.due { copy.due = after.due }
+        if PendingEditQueue.changesDeadline(from: before, to: after) { copy.deadline = after.deadline }
         return copy
     }
 
@@ -463,7 +472,8 @@ extension TaskItem {
             selfLink: selfLink,
             parent: parent ?? self.parent,
             position: position,
-            updated: updated ?? self.updated
+            updated: updated ?? self.updated,
+            deadline: deadline
         )
     }
 }
@@ -473,19 +483,7 @@ extension PendingEdit {
     mutating func replaceTaskID(_ temporaryID: String, with realID: String) {
         func swap(_ id: String?) -> String? { id == temporaryID ? realID : id }
         func swapTask(_ task: TaskItem) -> TaskItem {
-            var copy = TaskItem(
-                id: task.id == temporaryID ? realID : task.id,
-                title: task.title,
-                notes: task.notes,
-                status: task.status,
-                due: task.due,
-                selfLink: task.selfLink,
-                parent: task.parent,
-                position: task.position,
-                updated: task.updated
-            )
-            copy.parent = swap(task.parent)
-            return copy
+            task.with(id: swap(task.id), parent: .some(swap(task.parent)))
         }
         switch kind {
         case .createList:
@@ -662,7 +660,10 @@ struct PendingEditConflict: Codable, Sendable, Equatable, Identifiable {
                 parts.append("Notes changed")
             }
             if before.due != after.due {
-                parts.append(after.due == nil ? "Due date removed" : "Due date changed")
+                parts.append(after.due == nil ? "Scheduled date removed" : "Scheduled date changed")
+            }
+            if PendingEditQueue.changesDeadline(from: before, to: after) {
+                parts.append(after.deadlineDate == nil ? "Deadline removed" : "Deadline changed")
             }
             return parts.isEmpty ? "Edited" : parts.joined(separator: "; ")
         case .delete:

@@ -90,10 +90,11 @@ enum PendingEditPresentation {
     private static func changesElsewhere(for edit: PendingEdit, serverTask: TaskItem) -> [String] {
         guard let base = edit.serverBase else { return [] }
         var changes: [String] = []
-        // The widget never has the notes.
-        let knowsNotes = if case .complete = edit.kind { false } else { true }
-        if knowsNotes, (base.notes ?? "") != (serverTask.notes ?? "") { changes.append("notes") }
-        if base.due != serverTask.due { changes.append("due date") }
+        // The widget never has the notes and the deadline.
+        let knowsAllFields = if case .complete = edit.kind { false } else { true }
+        if knowsAllFields, (base.notes ?? "") != (serverTask.notes ?? "") { changes.append("notes") }
+        if base.due != serverTask.due { changes.append("scheduled date") }
+        if knowsAllFields, PendingEditQueue.changesDeadline(from: base, to: serverTask) { changes.append("deadline") }
         if base.isCompleted != serverTask.isCompleted {
             changes.append(serverTask.isCompleted ? "marked completed" : "marked not completed")
         }

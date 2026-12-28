@@ -105,7 +105,7 @@ final class PendingEditPresentationTests: XCTestCase {
         XCTAssertEqual(
             PendingEditPresentation.conflictAlert(for: conflict).informativeText,
             "Your change: Title: Buy milk → Buy oat milk.\nGoogle Tasks now has: “Buy milk”."
-                + "\nAlso changed there: notes, due date, marked completed."
+                + "\nAlso changed there: notes, scheduled date, marked completed."
         )
     }
 

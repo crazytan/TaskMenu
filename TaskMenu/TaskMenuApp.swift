@@ -933,6 +933,16 @@ private actor QueueTestingWindowTasksAPI: TasksAPIProtocol {
         return restamp(try await inner.updateTask(listId: listId, taskId: taskId, task: task))
     }
 
+    func updateTask(listId: String, taskId: String, task: TaskItem, changesDeadline: Bool) async throws -> TaskItem {
+        try await write()
+        return restamp(try await inner.updateTask(
+            listId: listId,
+            taskId: taskId,
+            task: task,
+            changesDeadline: changesDeadline
+        ))
+    }
+
     func deleteTask(listId: String, taskId: String) async throws {
         try await write()
         try await inner.deleteTask(listId: listId, taskId: taskId)

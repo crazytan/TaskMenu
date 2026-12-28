@@ -68,6 +68,13 @@ actor ServerTasksAPI: TasksAPIProtocol {
         stampsMoves = stamps
     }
 
+    /// Refuses every deadline, as Google does on a repeating task.
+    func refuseDeadlines() {
+        refusesDeadlines = true
+    }
+
+    private var refusesDeadlines = false
+
     func resume() {
         isPaused = false
         pausedContinuation?.resume()
@@ -142,7 +149,8 @@ actor ServerTasksAPI: TasksAPIProtocol {
             selfLink: task.selfLink,
             parent: parent ?? task.parent,
             position: task.position,
-            updated: updated
+            updated: updated,
+            deadline: task.deadline
         )
     }
 
@@ -276,11 +284,21 @@ actor ServerTasksAPI: TasksAPIProtocol {
     }
 
     func updateTask(listId: String, taskId: String, task: TaskItem) async throws -> TaskItem {
+        try await updateTask(listId: listId, taskId: taskId, task: task, changesDeadline: false)
+    }
+
+    /// Every field but the deadline, unless asked, like `GoogleTasksAPI`.
+    func updateTask(listId: String, taskId: String, task: TaskItem, changesDeadline: Bool) async throws -> TaskItem {
+        if changesDeadline, task.deadline != nil, refusesDeadlines {
+            try failIfOffline()
+            throw APIError.serverError(400, "Deadlines are not permitted on recurring tasks")
+        }
         try await write("update \(taskId) \(task.title)" + (task.isCompleted ? " completed" : ""))
         guard let index = tasksByListID[listId]?.firstIndex(where: { $0.id == taskId }) else {
             throw APIError.serverError(404, nil)
         }
-        let stored = Self.copy(task, id: taskId, updated: nextUpdated())
+        var stored = Self.copy(task, id: taskId, updated: nextUpdated())
+        if !changesDeadline { stored.deadline = tasksByListID[listId]?[index].deadline }
         tasksByListID[listId]?[index] = stored
         try await reply(to: "update \(taskId)")
         return stored

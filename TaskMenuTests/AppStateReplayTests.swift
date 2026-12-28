@@ -532,6 +532,156 @@ final class AppStateReplayTests: OfflineEditTestCase {
         XCTAssertEqual(state.pendingEditConflicts.map(\.reason), [.deletedElsewhere])
         XCTAssertEqual(state.pendingEditConflicts.map(\.id), [conflict.id])
     }
+
+    // MARK: Deadlines
+
+    private let deadline = TaskDeadline(year: 2027, month: 1, day: 9)
+    private let otherDeadline = TaskDeadline(year: 2027, month: 2, day: 1)
+
+    private func task(_ id: String, in state: AppState) throws -> TaskItem {
+        try XCTUnwrap(state.tasks.first { $0.id == id })
+    }
+
+    private func serverTask(_ id: String) async throws -> TaskItem {
+        let tasks = await api.serverTasks(in: "list1")
+        return try XCTUnwrap(tasks.first { $0.id == id })
+    }
+
+    func testDeadlineSetOfflineShowsAtOnceAndReachesGoogle() async throws {
+        let state = await makeOfflineState()
+        var edited = try task("t2", in: state)
+        edited.deadline = deadline
+        let outcome = await state.updateTask(edited, changesDeadline: true)
+
+        XCTAssertEqual(outcome, .saved)
+        XCTAssertEqual(try task("t2", in: state).deadline, deadline)
+        XCTAssertEqual(state.pendingEditCount, 1)
+
+        await goOnline(state)
+        let saved = try await serverTask("t2")
+        XCTAssertEqual(saved.deadline, deadline)
+        XCTAssertEqual(state.pendingEditCount, 0)
+        XCTAssertTrue(state.pendingEditConflicts.isEmpty)
+    }
+
+    func testDeadlineClearedOfflineIsClearedOnGoogle() async throws {
+        await api.changeElsewhere("t2", in: "list1", updated: ServerTasksAPI.baseUpdated) {
+            $0.deadline = TaskDeadline(year: 2027, month: 1, day: 9)
+        }
+        let state = await makeOfflineState()
+        var edited = try task("t2", in: state)
+        edited.deadline = nil
+        await state.updateTask(edited, changesDeadline: true)
+        await goOnline(state)
+
+        let saved = try await serverTask("t2")
+        XCTAssertNil(saved.deadline)
+    }
+
+    func testAnOfflineTitleChangeLeavesTheDeadlineAlone() async throws {
+        await api.changeElsewhere("t2", in: "list1", updated: ServerTasksAPI.baseUpdated) {
+            $0.deadline = TaskDeadline(year: 2027, month: 1, day: 9)
+        }
+        let state = await makeOfflineState()
+        // An editor's older copy, from before the deadline was set.
+        var edited = try task("t2", in: state)
+        edited.title = "Call Sam back"
+        edited.deadline = nil
+        await state.updateTask(edited)
+        XCTAssertEqual(try task("t2", in: state).deadline, deadline)
+        await goOnline(state)
+
+        let saved = try await serverTask("t2")
+        XCTAssertEqual(saved.title, "Call Sam back")
+        XCTAssertEqual(saved.deadline, deadline)
+    }
+
+    func testDeadlineOnATaskCreatedOfflineReachesGoogle() async throws {
+        let state = await makeOfflineState()
+        await state.addTask(title: "New")
+        var created = try XCTUnwrap(state.tasks.first { $0.title == "New" })
+        created.deadline = deadline
+        await state.updateTask(created, changesDeadline: true)
+        await goOnline(state)
+
+        let tasks = await api.serverTasks(in: "list1").filter { $0.title == "New" }
+        XCTAssertEqual(tasks.map(\.deadline), [deadline])
+        XCTAssertEqual(state.pendingEditCount, 0)
+    }
+
+    func testDeadlineChangedElsewhereIsAskedAbout() async throws {
+        let state = await makeOfflineState()
+        var edited = try task("t2", in: state)
+        edited.deadline = deadline
+        await state.updateTask(edited, changesDeadline: true)
+        await api.changeElsewhere("t2", in: "list1") { $0.deadline = TaskDeadline(year: 2027, month: 2, day: 1) }
+        await goOnline(state)
+
+        let conflict = try XCTUnwrap(state.pendingEditConflicts.first)
+        XCTAssertEqual(conflict.reason, .changedElsewhere)
+        XCTAssertEqual(conflict.changeDescription, "Deadline changed")
+        var saved = try await serverTask("t2")
+        XCTAssertEqual(saved.deadline, otherDeadline)
+
+        await state.resolveConflict(conflict.id, keepingMine: true)
+        saved = try await serverTask("t2")
+        XCTAssertEqual(saved.deadline, deadline)
+        XCTAssertTrue(state.pendingEditConflicts.isEmpty)
+    }
+
+    func testRefusedDeadlineKeepsTheOtherOfflineChanges() async throws {
+        let state = await makeOfflineState()
+        var edited = try task("t2", in: state)
+        edited.title = "Call Sam back"
+        edited.deadline = deadline
+        await state.updateTask(edited, changesDeadline: true)
+        await api.refuseDeadlines()
+        await goOnline(state)
+
+        let saved = try await serverTask("t2")
+        XCTAssertEqual(saved.title, "Call Sam back")
+        XCTAssertNil(saved.deadline)
+        let conflict = try XCTUnwrap(state.pendingEditConflicts.first)
+        XCTAssertEqual(state.pendingEditConflicts.count, 1)
+        XCTAssertEqual(conflict.reason, .failed(message: "Repeating tasks can't have a deadline."))
+        XCTAssertEqual(conflict.changeDescription, "Deadline changed", "Only the deadline is left")
+    }
+
+    func testKeepingMineWithARefusedDeadlineLeavesOnlyTheDeadline() async throws {
+        let state = await makeOfflineState()
+        var edited = try task("t2", in: state)
+        edited.title = "Call Sam back"
+        edited.deadline = deadline
+        await state.updateTask(edited, changesDeadline: true)
+        await api.changeElsewhere("t2", in: "list1") { $0.notes = "Ask about Friday" }
+        await api.refuseDeadlines()
+        await goOnline(state)
+        let id = try XCTUnwrap(state.pendingEditConflicts.first?.id)
+        await state.resolveConflict(id, keepingMine: true)
+
+        let saved = try await serverTask("t2")
+        XCTAssertEqual(saved.title, "Call Sam back")
+        XCTAssertEqual(saved.notes, "Ask about Friday")
+        XCTAssertEqual(state.pendingEditConflicts.map(\.changeDescription), ["Deadline changed"])
+        XCTAssertEqual(state.errorMessage, "Repeating tasks can't have a deadline.")
+    }
+
+    func testDeadlineWhoseRequestLosesTheConnectionIsQueued() async throws {
+        let state = makeState()
+        await state.loadTaskLists()
+        await api.setOffline(true)
+        var edited = try task("t2", in: state)
+        edited.deadline = deadline
+        let outcome = await state.updateTask(edited, changesDeadline: true)
+
+        XCTAssertEqual(outcome, .saved)
+        XCTAssertEqual(try task("t2", in: state).deadline, deadline)
+        monitor.send(false)
+        await goOnline(state)
+        let saved = try await serverTask("t2")
+        XCTAssertEqual(saved.deadline, deadline)
+    }
+
 }
 
 /// A clock the test moves by hand.

@@ -3705,8 +3705,10 @@ final class AppState {
             case .continued:
                 break
             case let .conflict(reason, serverTask):
+                // The queue's copy: part of the edit may have been saved.
+                let left = pendingEdits.edits.first { $0.id == edit.id } ?? edit
                 pendingEdits.remove(id: edit.id)
-                pendingEditConflicts.append(PendingEditConflict(edit: edit, serverTask: serverTask, reason: reason))
+                pendingEditConflicts.append(PendingEditConflict(edit: left, serverTask: serverTask, reason: reason))
                 completed += 1
             case .offline:
                 markRequestFailedOffline()
@@ -3864,12 +3866,13 @@ final class AppState {
                 guard isSignedIn else { return .stopped }
                 adoptCreatedTask(temporaryID: task.id, created: created, in: listID)
                 replayWrittenTaskIDs.insert(created.id)
-                // Google creates tasks open; a completion made offline is
-                // still owed, as an update queued in the create's place. One
-                // completed there since stays completed.
-                if task.isCompleted, !created.isCompleted {
-                    var after = created
-                    after.isCompleted = true
+                // Google creates tasks open and without a deadline; what was
+                // set offline is still owed, as an update queued in the
+                // create's place. One completed there since stays completed.
+                var after = created
+                if task.isCompleted { after.isCompleted = true }
+                if created.deadlineDate == nil { after.deadline = task.deadline }
+                if !PendingEditQueue.hasSameFields(created, after) {
                     pendingEdits.replace(id: edit.id, with: .update(listID: listID, before: created, after: after))
                     return .continued
                 }
@@ -3887,7 +3890,19 @@ final class AppState {
                     sent = latest.applyingChanges(from: before, to: after)
                     guard generation == sessionGeneration else { return .stopped }
                 }
-                let result = try await api.updateTask(listId: listID, taskId: after.id, task: sent)
+                let changesDeadline = PendingEditQueue.changesDeadline(from: before, to: after)
+                let result: TaskItem
+                do {
+                    result = try await api.updateTask(
+                        listId: listID,
+                        taskId: after.id,
+                        task: sent,
+                        changesDeadline: changesDeadline
+                    )
+                } catch APIError.serverError(400, let body) where changesDeadline && after.deadline != nil {
+                    guard generation == sessionGeneration else { return .stopped }
+                    return await saveWithoutRefusedDeadline(edit, sent: sent, body: body)
+                }
                 guard isSignedIn else { return .stopped }
                 recordWrite(result)
                 return .sent
@@ -3936,6 +3951,45 @@ final class AppState {
                edit.updatesTask(edit.taskID ?? "") || edit.completesTask(edit.taskID ?? "") {
                 return .conflict(.deletedElsewhere, serverTask: nil)
             }
+            return outcome(for: error)
+        }
+    }
+
+    /// Google refused `edit`, an update that sets a deadline, as it does for
+    /// one on a repeating task. Its other changes are sent without it, so that
+    /// only the deadline is left for review.
+    private func saveWithoutRefusedDeadline(
+        _ edit: PendingEdit,
+        sent: TaskItem,
+        body: String?
+    ) async -> ReplayOutcome {
+        let refusal = PendingEditConflict.Reason.failed(message: Self.deadlineRefusalMessage(body))
+        guard case let .update(listID, before, after) = edit.kind else { return .conflict(refusal, serverTask: nil) }
+        var others = after
+        others.deadline = before.deadline
+        guard !PendingEditQueue.hasSameFields(before, others) else { return .conflict(refusal, serverTask: nil) }
+        let generation = sessionGeneration
+        var rest = sent
+        rest.deadline = before.deadline
+        do {
+            let result = try await api.updateTask(listId: listID, taskId: after.id, task: rest, changesDeadline: false)
+            guard generation == sessionGeneration else { return .stopped }
+            recordWrite(result)
+            var withDeadline = result
+            withDeadline.deadline = after.deadline
+            let left = PendingEdit.Kind.update(listID: listID, before: result, after: withDeadline)
+            pendingEdits.replace(id: edit.id, with: left)
+            if let index = pendingEditConflicts.firstIndex(where: { $0.id == edit.id }) {
+                pendingEditConflicts[index] = PendingEditConflict(
+                    edit: PendingEdit(id: edit.id, kind: left),
+                    serverTask: nil,
+                    reason: refusal
+                )
+                savePendingEdits()
+            }
+            return .conflict(refusal, serverTask: nil)
+        } catch {
+            guard generation == sessionGeneration else { return .stopped }
             return outcome(for: error)
         }
     }
@@ -4008,17 +4062,19 @@ final class AppState {
     }
 
     /// Whether Google's copy differs from the one an edit was made on only by
-    /// its `updated` stamp: the same title, notes, status and due date, and
-    /// for a move also the same parent. Google restamps the subtasks of a
-    /// task that moves to another list.
+    /// its `updated` stamp: the same title, notes, status and dates, and for
+    /// a move also the same parent. Google restamps the subtasks of a task
+    /// that moves to another list.
     private static func onlyStampChanged(for edit: PendingEdit, base: TaskItem, serverTask: TaskItem) -> Bool {
         switch edit.kind {
         case .update, .delete:
             return PendingEditQueue.hasSameFields(serverTask, base)
         case .complete:
-            // The widget never has the notes, and the completion leaves them.
+            // The widget never has the notes and the deadline, and the
+            // completion leaves them.
             var seen = base
             seen.notes = serverTask.notes
+            seen.deadline = serverTask.deadline
             return PendingEditQueue.hasSameFields(serverTask, seen)
         case .move:
             return serverTask.parent == base.parent && PendingEditQueue.hasSameFields(serverTask, base)
