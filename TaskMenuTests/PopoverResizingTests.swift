@@ -42,10 +42,91 @@ final class PopoverResizingTests: XCTestCase {
         let centered = start(anchorX: 1260)
         XCTAssertEqual(size(.left, centered, dx: -12).width, 344)
         XCTAssertEqual(size(.left, centered, dx: -112).width, 444)
+        // Back again within one drag, to the size it began at.
+        XCTAssertEqual(size(.left, centered, dx: 0).width, 320)
+        // The same from the left edge of the screen: 172 pt from it.
+        let mirrored = start(anchorX: 180)
+        XCTAssertEqual(size(.right, mirrored, dx: 12).width, 344)
+        XCTAssertEqual(size(.right, mirrored, dx: 112).width, 444)
         // Already pushed aside when the drag begins.
         let pushed = start(anchorX: 1332, minX: 1112)
         XCTAssertEqual(size(.left, pushed, dx: -100).width, 420)
-        XCTAssertEqual(size(.right, pushed, dx: 0).width, 320)
+    }
+
+    func testThePinnedSideDoesNotChangeTheWidth() {
+        // Against the right edge of the screen, 800 wide.
+        let pushed = start(anchorX: 1180, minX: 632, width: 800)
+        for dx in [-100, 0, 100] as [CGFloat] {
+            XCTAssertEqual(size(.right, pushed, dx: dx), CGSize(width: 800, height: 480))
+            XCTAssertEqual(size(.bottomRight, pushed, dx: dx, dy: -60), CGSize(width: 800, height: 540))
+        }
+        XCTAssertEqual(size(.left, pushed, dx: 100).width, 700)
+        // Against the left one.
+        let mirrored = start(anchorX: 260, minX: 8, width: 800)
+        XCTAssertEqual(size(.left, mirrored, dx: 100).width, 800)
+        XCTAssertEqual(size(.bottomLeft, mirrored, dx: 100, dy: -60), CGSize(width: 800, height: 540))
+        XCTAssertEqual(size(.right, mirrored, dx: -100).width, 700)
+    }
+
+    func testASideIsPinnedOnlyWhileThePopoverIsOffCenter() {
+        func pinned(minX: CGFloat, width: CGFloat) -> [PopoverResizing.Edge] {
+            PopoverResizing.Edge.allCases.filter {
+                PopoverResizing.isPinned($0, frame: CGRect(x: minX, y: 0, width: width, height: 480), anchorX: 1180)
+            }
+        }
+        XCTAssertEqual(pinned(minX: 632, width: 800), [.right, .bottomRight])
+        XCTAssertEqual(pinned(minX: 1100, width: 800), [.left, .bottomLeft])
+        XCTAssertEqual(pinned(minX: 1020, width: 320), [])
+        // An odd width can't be centered to the point.
+        XCTAssertEqual(pinned(minX: 1019, width: 321), [])
+    }
+
+    func testThePinnedSideShowsNoResizeCursor() throws {
+        try withState { state, _ in
+            let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
+            let window = show(popover, size: NSSize(width: 320, height: 480))
+            defer { window.close() }
+            let handles = popover.view.subviews.compactMap { $0 as? PopoverResizeHandle }
+            @MainActor func handle(_ edge: PopoverResizing.Edge) throws -> PopoverResizeHandle {
+                try XCTUnwrap(handles.first { $0.edge == edge })
+            }
+            var anchorX = window.frame.midX
+            popover.resizeSurroundings = { (anchorX, NSRect(x: 0, y: 0, width: 4000, height: 4000)) }
+            XCTAssertTrue(handles.allSatisfy { $0.cursor != nil })
+            anchorX = window.frame.maxX - 60
+            XCTAssertNil(try handle(.right).cursor)
+            XCTAssertNotNil(try handle(.left).cursor)
+            XCTAssertEqual(try handle(.bottomRight).cursor, try handle(.bottom).cursor)
+            XCTAssertNotEqual(try handle(.bottomLeft).cursor, try handle(.bottom).cursor)
+        }
+    }
+
+    /// Thick enough to grab, and out of the way of what is near a corner.
+    func testWhereTheEdgesCanBeGrabbed() throws {
+        try withState { state, _ in
+            let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
+            let window = show(popover, size: NSSize(width: 320, height: 480))
+            defer { window.close() }
+            let view = popover.view
+            let bounds = view.bounds
+            @MainActor func edge(_ x: CGFloat, fromBottom: CGFloat) -> PopoverResizing.Edge? {
+                let y = view.isFlipped ? bounds.maxY - fromBottom : fromBottom
+                let point = view.convert(NSPoint(x: x, y: y), to: view.superview)
+                return (view.hitTest(point) as? PopoverResizeHandle)?.edge
+            }
+            XCTAssertEqual(edge(7, fromBottom: 200), .left)
+            XCTAssertNil(edge(9, fromBottom: 200))
+            XCTAssertEqual(edge(bounds.maxX - 4, fromBottom: 200), .right)
+            XCTAssertNil(edge(bounds.maxX - 6, fromBottom: 200))
+            XCTAssertEqual(edge(160, fromBottom: 7), .bottom)
+            XCTAssertNil(edge(160, fromBottom: 9))
+            XCTAssertEqual(edge(18, fromBottom: 4), .bottomLeft)
+            XCTAssertEqual(edge(4, fromBottom: 18), .bottomLeft)
+            XCTAssertNil(edge(12, fromBottom: 12))
+            XCTAssertEqual(edge(bounds.maxX - 18, fromBottom: 4), .bottomRight)
+            XCTAssertEqual(edge(bounds.maxX - 7, fromBottom: 18), .bottomRight)
+            XCTAssertNil(edge(bounds.maxX - 12, fromBottom: 12))
+        }
     }
 
     func testStaysBetweenTheUsualSizeAndTheScreen() {

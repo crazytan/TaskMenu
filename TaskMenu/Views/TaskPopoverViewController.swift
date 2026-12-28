@@ -103,7 +103,14 @@ final class TaskPopoverViewController: NSViewController {
             handle.onBegin = { [weak self] in self?.beginResizing(at: $0) }
             handle.onDrag = { [weak self, edge = handle.edge] in self?.resize(edge, to: $0) }
             handle.onEnd = { [weak self] in self?.endResizing() }
+            handle.isPinned = { [weak self, edge = handle.edge] in self?.isPinned(edge) ?? false }
         }
+    }
+
+    private func isPinned(_ edge: PopoverResizing.Edge) -> Bool {
+        guard let window = view.window, let surroundings = resizeSurroundings() else { return false }
+        let frame = window.convertToScreen(view.convert(view.bounds, to: nil))
+        return PopoverResizing.isPinned(edge, frame: frame, anchorX: surroundings.anchorX)
     }
 
     private func beginResizing(at pointer: NSPoint) {
