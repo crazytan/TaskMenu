@@ -111,7 +111,7 @@ def capture(app: Path, screen: str, destination: Path) -> None:
             if screen == "settings":
                 # Its tabs live in the title bar, so keep the whole window,
                 # with the transparent corners macOS gave it.
-                Image.open(raw).convert("RGBA").save(destination)
+                image.save(destination)
             else:
                 image.crop((0, titlebar, image.width, image.height)).save(destination)
     finally:
