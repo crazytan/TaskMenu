@@ -58,7 +58,8 @@ struct CompleteTaskIntent: AppIntent {
         }
 
         switch outcome.result {
-        case .success:
+        case .success, .queued:
+            // Queued: TaskMenu sends it when the Mac is back online.
             return .result()
         case .partialFailure, .transientFailure, .authFailure, .taskNotInList:
             throw CompleteTaskIntentError.notCompleted

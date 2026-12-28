@@ -11,6 +11,10 @@ enum TaskWidgetConstants {
     /// File name of the shared snapshot inside the App Group container.
     static let snapshotFileName = "widget-snapshot.v1.json"
 
+    /// File of widget completions waiting for the app to send them (see
+    /// `TaskWidgetPendingCompletionStore`), next to the snapshot.
+    static let pendingCompletionsFileName = "widget-pending-completions.v1.json"
+
     /// Scheme used by `TaskWidgetDeepLink` to route into the popover.
     static let deepLinkScheme = "taskmenu"
 

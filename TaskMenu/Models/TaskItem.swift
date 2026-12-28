@@ -1,6 +1,6 @@
 import Foundation
 
-struct TaskItem: Codable, Identifiable, Sendable {
+struct TaskItem: Codable, Identifiable, Sendable, Equatable {
     let id: String
     var title: String
     var notes: String?

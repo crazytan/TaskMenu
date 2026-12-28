@@ -15,11 +15,8 @@ private enum TaskListRowLayout {
 final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
     var onOpenTask: ((TaskItem) -> Void)?
 
-    /// Saved tasks shown offline: rows don't open the editor, completion
-    /// circles are disabled, and there's no context menu or dragging.
-    private(set) var isReadOnly = false
     /// For tests: whether clicking a row opens its editor.
-    var canOpenTasks: Bool { !isReadOnly }
+    var canOpenTasks: Bool { onOpenTask != nil }
     /// For tests: each visible row's completion circle, enabled or not.
     var completionTogglesEnabled: [Bool] {
         (0..<outlineView.numberOfRows).compactMap { row in
@@ -141,7 +138,6 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         isRenderingRows = true
         defer { isRenderingRows = false }
         isSearching = pane.isSearching
-        isReadOnly = !appState.canEditTasks(in: pane)
         canReorder = appState.canReorderTasks(in: pane)
         rootsReversed = pane.isSortReversed
         moveCommandTasks = pane.tasks
@@ -162,9 +158,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             pane.sortOrder.rawValue,
             String(pane.isSortReversed),
             String(notesPreviewMaxLines),
-            String(formatsMarkdownPreviews),
-            // Every row's circle changes with it, so reload rather than diff.
-            String(isReadOnly)
+            String(formatsMarkdownPreviews)
         ].joined(separator: "|")
         let animated = hasRenderedOnce
             && contextKey == lastRenderContextKey
@@ -459,7 +453,6 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             return
         }
         outlineView.deselectRow(row)
-        guard !isReadOnly else { return }
         onOpenTask?(task)
     }
 
@@ -474,7 +467,6 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         else {
             return nil
         }
-        guard !isReadOnly else { return nil }
         let task = entry.task
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -600,7 +592,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                 kind: .task(TaskListTaskEntry(
                     task: task,
                     indentLevel: task.parent == nil ? 0 : 1,
-                    section: .completed
+                    section: .completed,
+                    isPending: appState.isPending(taskID: task.id)
                 )),
                 parentKey: nil
             )
@@ -638,7 +631,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         let entry = TaskListTaskEntry(
             task: task,
             indentLevel: level,
-            section: task.isCompleted ? .completed : .active
+            section: task.isCompleted ? .completed : .active,
+            isPending: appState.isPending(taskID: task.id)
         )
         let nodeKey = TaskOutlineNode.key(forTaskID: task.id)
         // While searching, matching completed subtasks render inline instead of
@@ -679,7 +673,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                         kind: .task(TaskListTaskEntry(
                             task: child,
                             indentLevel: level + 1,
-                            section: .completed
+                            section: .completed,
+                            isPending: appState.isPending(taskID: child.id)
                         )),
                         parentKey: nodeKey
                     )
@@ -1099,7 +1094,6 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                     maxLines: notesPreviewMaxLines
                 ),
                 formatsMarkdown: formatsMarkdownPreviews,
-                canToggle: !isReadOnly,
                 appLinkResolver: linkOpener.appResolver
             )
             row.onToggle = { [weak self] in
@@ -1202,7 +1196,7 @@ private final class TaskOutlineNode: NSObject {
             // shows them with their line breaks, so an edit that only moves
             // line breaks still has to reload the row.
             let notes = entry.task.notes ?? ""
-            return "task|\(entry.task.title)|\(notes)|\(entry.task.isCompleted)|\(due)|\(deadline)|\(entry.indentLevel)|\(entry.section)|\(children.isEmpty)|\(isCollapsed)"
+            return "task|\(entry.task.title)|\(notes)|\(entry.task.isCompleted)|\(due)|\(deadline)|\(entry.indentLevel)|\(entry.section)|\(children.isEmpty)|\(isCollapsed)|\(entry.isPending)"
         }
     }
 
@@ -1426,7 +1420,6 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
 
     private let entry: TaskListTaskEntry
     private weak var checkButton: NSButton?
-    private let canToggle: Bool
     var isToggleEnabled: Bool { checkButton?.isEnabled ?? false }
     private let isFlashing: Bool
     private let hasChildren: Bool
@@ -1442,11 +1435,9 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         isCollapsed: Bool,
         notesPreviewLines: Int = 0,
         formatsMarkdown: Bool = false,
-        canToggle: Bool = true,
         appLinkResolver: TaskAppLinkResolver = .system
     ) {
         self.formatsMarkdown = formatsMarkdown
-        self.canToggle = canToggle
         self.appLinkResolver = appLinkResolver
         self.entry = entry
         self.isFlashing = isFlashing
@@ -1512,7 +1503,6 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         }
         checkButton.contentTintColor = entry.task.isCompleted ? .controlAccentColor : .secondaryLabelColor
         self.checkButton = checkButton
-        checkButton.isEnabled = canToggle
         checkButton.refusesFirstResponder = true
         checkButton.usesPointingHandCursor = true
         NSLayoutConstraint.activate([
@@ -1555,6 +1545,18 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
 
         if let dates = TaskRowDateLabel(task: entry.task) {
             stack.addArrangedSubview(dateView(dates))
+        }
+
+        if entry.isPending {
+            // A queued edit of this task has not reached Google yet.
+            let marker = NSImageView(
+                image: TaskMenuAppKit.symbol(PendingEditPresentation.pendingMarkerSymbol, pointSize: 11) ?? NSImage()
+            )
+            marker.contentTintColor = .tertiaryLabelColor
+            marker.setAccessibilityLabel(PendingEditPresentation.pendingMarkerLabel)
+            marker.toolTip = PendingEditPresentation.pendingMarkerLabel
+            marker.setContentCompressionResistancePriority(.required, for: .horizontal)
+            stack.addArrangedSubview(marker)
         }
 
         if let preview {

@@ -12,19 +12,23 @@ struct TaskCacheSnapshot: Codable, Sendable {
     /// When the snapshot was written; shown while offline.
     var savedAt: Date
     var taskLists: [TaskList]
-    /// Only lists that were fully fetched: a move-seeded or placeholder cache
-    /// entry is not the list and is never saved.
+    /// Lists that were fully fetched, and those in `partialListIDs`. A
+    /// placeholder for a list never fetched is not saved.
     var tasksByListID: [String: [TaskItem]]
     /// When each list's tasks were last fetched from Google. A list missing
     /// here (or a file saved before this existed) dates from `savedAt`.
     var savedAtByListID: [String: Date]?
+    /// Lists never fetched whose saved tasks are only those moved into them.
+    /// Optional so a file saved before this existed still loads.
+    var partialListIDs: Set<String>?
 
     init(
         accountEmail: String?,
         savedAt: Date,
         taskLists: [TaskList],
         tasksByListID: [String: [TaskItem]],
-        savedAtByListID: [String: Date]? = nil
+        savedAtByListID: [String: Date]? = nil,
+        partialListIDs: Set<String>? = nil
     ) {
         self.schemaVersion = Self.currentSchemaVersion
         self.accountEmail = accountEmail
@@ -32,6 +36,7 @@ struct TaskCacheSnapshot: Codable, Sendable {
         self.taskLists = taskLists
         self.tasksByListID = tasksByListID
         self.savedAtByListID = savedAtByListID
+        self.partialListIDs = partialListIDs
     }
 
     /// When `listID`'s saved tasks were fetched.
