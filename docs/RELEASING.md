@@ -141,7 +141,7 @@ xcrun notarytool history \
 ## vX.Y.Z (YYYY-MM-DD)
 ```
 
-2. Update `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml`.
+2. Update `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml`. Raise the build number on every release and never reset it: App Store Connect requires a Mac app's build number to [keep increasing across versions](https://developer.apple.com/documentation/xcode/setting-the-next-build-number-for-xcode-cloud-builds). Version 1.5.0 went up to build 3, so the first release after 1.8.0 must use 4 or higher.
 3. Regenerate the project if you want the checked-in `.xcodeproj` to reflect the new version:
 
 ```bash
@@ -186,6 +186,8 @@ git commit -m "Update TaskMenu to ${version}"
 git push
 ```
 
+8. Bring the Mac App Store up to the same version. See "Mac App Store builds" below; the `release` skill has the full steps, including the preview images and What's New text.
+
 ## Manual workflow dispatch
 
 You can also run **Release** manually from GitHub Actions. Enter the version without the leading `v` and choose whether the GitHub release should be marked as a prerelease. The workflow still expects `project.yml` and `CHANGELOG.md` to match that version.
@@ -228,7 +230,13 @@ Archive with the dedicated scheme:
 xcodebuild archive -project TaskMenu.xcodeproj -scheme "TaskMenu (App Store)" -configuration AppStore -destination "platform=macOS" -archivePath build/TaskMenu-AppStore.xcarchive
 ```
 
-Then upload the archive through Xcode's Organizer (Distribute App -> App Store Connect), which applies the Mac App Distribution signing and the App Store provisioning profile — the App Store provisioning profile from "One-time Apple Developer portal setup" above, which must carry the App Group and Keychain Sharing capabilities for both `dev.crazytan.TaskMenu` and `dev.crazytan.TaskMenu.Widget` or the archive step fails the same way the Developer ID path does. Before uploading, run the "Verifying the embedded widget extension" checks above against this archive's `.app` too.
+Then upload the archive, either through Xcode's Organizer (Distribute App -> App Store Connect) or from the command line with the account signed in to Xcode:
+
+```bash
+xcodebuild -exportArchive -archivePath build/TaskMenu-AppStore.xcarchive -exportOptionsPlist scripts/AppStoreExportOptions.plist -exportPath build/app-store-export
+```
+
+This command uploads the build straight away, and an uploaded build number can't be used again. Use the Organizer when a certificate or profile is missing, since it can create them. Both apply the Mac App Distribution signing and the App Store provisioning profile — the App Store provisioning profile from "One-time Apple Developer portal setup" above, which must carry the App Group and Keychain Sharing capabilities for both `dev.crazytan.TaskMenu` and `dev.crazytan.TaskMenu.Widget` or the archive step fails the same way the Developer ID path does. Before uploading, run the "Verifying the embedded widget extension" checks above against this archive's `.app` too.
 
 To confirm the gating held before uploading, check the built binary for the strings that should be absent:
 

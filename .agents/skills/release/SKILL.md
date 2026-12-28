@@ -5,16 +5,24 @@ description: >
   updates CHANGELOG.md, regenerates TaskMenu.xcodeproj, runs macOS build/test
   verification, commits, tags, and pushes to trigger the GitHub Actions release
   workflow that signs, notarizes, packages, and publishes the DMG, then updates
-  the Homebrew cask in crazytan/homebrew-tap. Use whenever the user wants to cut
-  a release, create a release candidate, bump the version, ship a new version,
-  prepare a build, or push a new TaskMenu release.
+  the Homebrew cask in crazytan/homebrew-tap and brings the Mac App Store up to
+  the same version (preview images, What's New text, upload, review submission).
+  Use whenever the user wants to cut a release, create a release candidate, bump
+  the version, ship a new version, prepare a build, push a new TaskMenu release,
+  or update TaskMenu on the App Store.
 ---
 
 # TaskMenu Release Workflow
 
 This is a sequential, high-stakes workflow. Do not skip steps or continue past a
 failed validation. TaskMenu releases are published by GitHub Actions when a
-`vX.Y.Z` tag is pushed.
+`vX.Y.Z` tag is pushed. The Mac App Store gets a separate build, uploaded from
+the user's Mac after the tag is out.
+
+Every release covers the App Store unless the user says to skip it. To put an
+already released version on the App Store, do only the App Store parts of Steps
+1, 2 and 5, then Step 8. A preview copy fix made then is its own commit on
+`main`, after the tag.
 
 ## Usage
 
@@ -37,6 +45,16 @@ the next patch bump, and ask the user to confirm before editing files.
    - Uses strict semver: `MAJOR.MINOR.PATCH`.
    - Is greater than the current `MARKETING_VERSION`.
    - Will use the corresponding release tag `v{version}`.
+5. Find the version live on the App Store:
+
+```bash
+curl -fsS "https://itunes.apple.com/lookup?id=6763780237&country=us" |
+  python3 -c 'import json,sys; r=json.load(sys.stdin)["results"][0]; print(r["version"], r["currentVersionReleaseDate"])'
+```
+
+   This can lag a new release. If it fails, ask the user for the
+   version shown in App Store Connect. Never guess it: Step 2 depends on it. Also
+   ask whether a version is already waiting for review there.
 
 If validation fails, explain the specific problem and ask for a corrected
 version. Do not proceed until validation passes.
@@ -57,8 +75,22 @@ version. Do not proceed until validation passes.
    notes, file paths, refactor-only commentary, TODOs, and maintainer rationale
    unless they directly describe user-visible behavior. Do not invent features;
    rewrite only enough to make the notes public-facing.
-7. Present the organized release notes draft to the user and ask whether it
-   looks good. Stop until the user approves or requests edits. Do not update
+7. Draft the App Store "What's New" text in `scratch/app-store/whats-new.txt`:
+   - Cover every `CHANGELOG.md` section after the live App Store version, plus
+     this release. The App Store may be several versions behind.
+   - Merge those versions into one list, most useful changes first. Leave out
+     fixes to features App Store users never had, and anything a later version
+     replaced. Use the current names for things.
+   - Leave out what the App Store build doesn't have: update checks and alerts,
+     "Skip This Version", the donation link, the DMG and Homebrew.
+   - Write plain text, since App Store Connect shows Markdown literally. The
+     limit is 4,000 characters (`wc -m`); aim for well under half of that.
+   - Don't name other companies' products, such as the apps that app links open.
+     App Review rejected the May 2026 submission for that in the preview copy
+     (guideline 4.1(c)). Name Google Tasks only where a line makes no sense
+     without it, and point it out to the user.
+8. Present the release notes and the What's New text together and ask whether they
+   look good. Stop until the user approves or requests edits. Do not update
    `CHANGELOG.md`, `project.yml`, or generated files until the release notes are
    confirmed.
 
@@ -83,8 +115,15 @@ Markdown formatting needed to fit the changelog.
 TaskMenu keeps version settings in the global `settings.base` block.
 
 1. Set `MARKETING_VERSION` to the requested version string.
-2. Set `CURRENT_PROJECT_VERSION` to `"1"` unless the user explicitly requested a
-   different build number.
+2. Set `CURRENT_PROJECT_VERSION` to one more than the highest build number any
+   release has used. Never reset it to `"1"`: a Mac app's build number must keep
+   increasing across versions, or App Store Connect rejects the upload. Find the
+   highest one with:
+
+```bash
+{ git tag --list 'v*' | while read -r tag; do git show "$tag:project.yml"; done
+  cat project.yml; } | sed -n 's/.*CURRENT_PROJECT_VERSION: "\([0-9]*\)".*/\1/p' | sort -n | tail -1
+```
 
 Use a precise edit. Do not edit `TaskMenu.xcodeproj` directly.
 
@@ -118,7 +157,17 @@ xcodebuild test \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGN_STYLE=Manual \
   DEVELOPMENT_TEAM=""
+
+xcodebuild build \
+  -project TaskMenu.xcodeproj \
+  -scheme "TaskMenu (App Store)" \
+  -configuration AppStore \
+  -destination "platform=macOS"
 ```
+
+The App Store build is signed, because the preview captures below launch it. If
+only its signing fails, repeat it with the four signing overrides used above to
+check that it compiles, and sort out signing before Step 8.
 
 Confirm the release notes section is extractable:
 
@@ -129,7 +178,33 @@ Confirm the release notes section is extractable:
 If `Config.xcconfig` is missing locally, create a temporary untracked
 `Config.xcconfig` with dummy OAuth values before running verification. Do not
 overwrite an existing config file and do not commit this file. If verification
-fails, stop, report the failure, and help fix it if asked.
+fails, stop, report the failure, and help fix it if asked. A build made with dummy
+values must never be uploaded to the App Store.
+
+### App Store preview images
+
+Compare the UI with the version live on the App Store:
+
+```bash
+git diff --stat "v{live-version}" -- TaskMenu/Views TaskMenu/TaskMenuApp.swift AppStorePreviews
+```
+
+If the task list, task editor or Settings look different, or the headline copy
+uses an old name for something, redo the images:
+
+1. Update `SPECS` in `AppStorePreviews/generate_previews.py` so the copy matches
+   the app, following the copy rules in `AppStorePreviews/README.md`.
+2. Run both scripts. Capturing needs a Retina display and Screen Recording
+   permission for the app that runs the commands, and it quits a running TaskMenu.
+
+```bash
+python3 AppStorePreviews/capture_sources.py
+python3 AppStorePreviews/generate_previews.py
+```
+
+3. Look at every image, then show them to the user and wait for approval.
+
+The images are gitignored. Only a copy change is committed, with the release.
 
 ## Step 6: Commit, Tag, and Push
 
@@ -138,7 +213,7 @@ Only reach this step after build and tests pass.
 1. Stage only release files:
 
 ```bash
-git add project.yml CHANGELOG.md TaskMenu.xcodeproj
+git add project.yml CHANGELOG.md TaskMenu.xcodeproj AppStorePreviews/generate_previews.py
 ```
 
 2. Commit:
@@ -163,9 +238,8 @@ After pushing, tell the user that GitHub Actions will build the signed archive,
 notarize the DMG, upload the checksum, and publish or update the GitHub release.
 The workflow validates that the tag version matches `MARKETING_VERSION` and that
 `CHANGELOG.md` contains a non-empty matching section. Do not call the release
-complete until Step 7 updates the Homebrew cask, or until you have clearly told
-the user that the release workflow is still running and the Homebrew update is
-pending.
+complete until Step 7 updates the Homebrew cask and Step 8 submits the App Store
+version, or until you have clearly told the user which of them is still pending.
 
 ## Step 7: Update Homebrew Cask
 
@@ -215,9 +289,113 @@ Report the Homebrew install command in the final release summary:
 brew install --cask crazytan/tap/taskmenu
 ```
 
+## Step 8: Update the Mac App Store
+
+This runs on the user's Mac, which has Xcode signed in to their developer account
+and the real `Config.xcconfig`. A problem here doesn't undo the DMG release:
+report it and keep Step 7 going.
+
+| Part | Who |
+| --- | --- |
+| Archive, check, preview images, What's New text | Claude |
+| Upload the build | Claude, after the user's yes, using the account signed in to Xcode |
+| Certificates, profiles, agreements, sign-in | User |
+| Fill in the version in App Store Connect | User, with the text and images Claude prepared |
+| Submit for Review | User |
+
+Never ask for an Apple password, sign-in code or API key. If the user asks Claude
+to fill in App Store Connect in a browser where they are already signed in, do
+that, but leave Submit for Review to them.
+
+### Archive and check
+
+1. Archive the tagged commit, so the App Store gets the same source as the DMG.
+   `git status --short` must be empty and `git describe --exact-match` must print
+   `v{version}`. If `main` has moved on, use a separate worktree of the tag with
+   the user's `Config.xcconfig` copied in, and run `xcodegen generate` there.
+
+```bash
+xcodebuild archive \
+  -project TaskMenu.xcodeproj \
+  -scheme "TaskMenu (App Store)" \
+  -configuration AppStore \
+  -destination "generic/platform=macOS" \
+  -archivePath build/TaskMenu-AppStore.xcarchive
+```
+
+2. Check the archive. Stop if any check fails:
+
+```bash
+APP=build/TaskMenu-AppStore.xcarchive/Products/Applications/TaskMenu.app
+
+# Version, build number and commit are the release's, and the Google client ID is
+# the real one from Config.xcconfig, not a placeholder.
+for key in CFBundleShortVersionString CFBundleVersion GITCommitHash GOOGLE_CLIENT_ID; do
+  plutil -extract "$key" raw "$APP/Contents/Info.plist"
+done
+
+# Must print nothing: the update checker and donation link are compiled out.
+strings -a "$APP/Contents/MacOS/TaskMenu" |
+  grep -E "api\.github\.com|buymeacoffee|Automatically check for updates"
+```
+
+   Then run "Verifying the embedded widget extension in a signed build" from
+   `docs/RELEASING.md` against this `APP`.
+
+### Upload
+
+3. Tell the user the version and build number and ask for a yes to upload. An
+   uploaded build can't be deleted and its build number can't be used again. An
+   earlier yes to the release covers this only if it mentioned the App Store.
+
+```bash
+xcodebuild -exportArchive \
+  -archivePath build/TaskMenu-AppStore.xcarchive \
+  -exportOptionsPlist scripts/AppStoreExportOptions.plist \
+  -exportPath build/app-store-export
+```
+
+   If it fails on sign-in, certificates or provisioning profiles, don't add
+   `-allowProvisioningUpdates`. Run `open build/TaskMenu-AppStore.xcarchive` and
+   ask the user to choose Distribute App -> App Store Connect in the Organizer,
+   which can create what is missing. If it fails on the build number, see
+   "Uploading another build" below.
+
+### Fill in and submit
+
+4. Apple takes a few minutes or more to process the build, then emails the user.
+   Give the user this list, with the What's New text and the image folder:
+   - Open TaskMenu in [App Store Connect](https://appstoreconnect.apple.com/apps/6763780237)
+     and add a macOS version `{version}`.
+   - Paste the What's New text.
+   - If the images were redone, replace the screenshots with the three
+     `2880x1800` PNGs in `AppStorePreviews/`.
+   - Update the description if it uses old names or misses a major feature. Offer
+     the new wording.
+   - Update the App Privacy answers and review notes if the release changed what
+     data the app handles or how a reviewer signs in. The review notes should
+     mention "Explore the Demo", which needs no Google account.
+   - Select build `{build}`, choose how it is released after approval, then click
+     Add for Review and Submit for Review.
+5. Report the App Store version as submitted, not released. It is live when the
+   Step 1 lookup shows `{version}`.
+
+### If App Review rejects it
+
+Read the rejection with the user first. A problem with text or images needs no new
+build: fix it and resubmit. A problem in the app normally needs a new patch
+release, so the App Store and DMG versions stay in step.
+
+### Uploading another build
+
+To upload the same version again, or a tag whose build number isn't higher than
+the last App Store upload (v1.6.0 to v1.8.0 are all build 1), archive with
+`CURRENT_PROJECT_VERSION={next number}` added to the command. Afterwards commit
+that number to `project.yml` on `main`, so the next release counts on from it.
+
 ## Manual Dispatch Alternative
 
 If the user explicitly wants a manual workflow dispatch instead of pushing a tag,
 ensure `project.yml` and `CHANGELOG.md` already match the version, then use the
 GitHub Actions `Release` workflow with the version input without the leading `v`.
-After the workflow publishes the release assets, still complete Step 7.
+After the workflow publishes the release assets, still complete Steps 7 and 8.

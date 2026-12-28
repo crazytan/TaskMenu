@@ -1,4 +1,4 @@
 interface:
   display_name: "TaskMenu Release"
-  short_description: "Cut TaskMenu releases and update Homebrew"
+  short_description: "Cut TaskMenu releases, then update Homebrew and the App Store"
   default_prompt: "Use $release to prepare a TaskMenu release for version <version>."
