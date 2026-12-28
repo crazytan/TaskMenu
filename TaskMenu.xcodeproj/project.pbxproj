@@ -39,8 +39,8 @@
 		2670ACF5BEA661E2F5613185 /* TaskListManagementPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04F2B0C464E89F4B4AFA4FC9 /* TaskListManagementPresentation.swift */; };
 		27A7DDF8EE882EE13FB18EF6 /* MetricKitPayloadStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77DBAAB7CC102C6006686981 /* MetricKitPayloadStoreTests.swift */; };
 		2869F2F8237B112F7767EFE6 /* TaskDetailAppKitViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6BE8A6C21B3086FFB9D3D86 /* TaskDetailAppKitViewController.swift */; };
-		2D07067523B76604A11F1EDB /* PendingEditStripViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7922DAD38A1247FC8802A5C0 /* PendingEditStripViewTests.swift */; };
 		29F74546578A574BAC799EE9 /* PopoverResizing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D66237BA41E90B3C6AC3FBF /* PopoverResizing.swift */; };
+		2D07067523B76604A11F1EDB /* PendingEditStripViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7922DAD38A1247FC8802A5C0 /* PendingEditStripViewTests.swift */; };
 		2E4111861B9E2E94E513E0F6 /* TaskWidgetDeepLinkRoutingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F56BCA81F24395E49EB81901 /* TaskWidgetDeepLinkRoutingTests.swift */; };
 		3059000A80728B12B6989398 /* KeychainServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 058C00FB539FD9B1D05BCBFD /* KeychainServiceTests.swift */; };
 		375FDC0F76A0E47F49370100 /* WidgetGoogleAccessTokenProviderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBF4A0FF30874121047212F7 /* WidgetGoogleAccessTokenProviderTests.swift */; };
@@ -523,9 +523,9 @@
 				B9387F6EB7148DAAFF04D8B8 /* MarkdownNotes.swift */,
 				4041A68FD32907E3B89B8F8B /* MenuBarWindowGlassSupport.swift */,
 				4CB644C1451D93C6EEA4FFB1 /* PendingEditPresentation.swift */,
+				1D66237BA41E90B3C6AC3FBF /* PopoverResizing.swift */,
 				5621A6A636306EEAAD2F842D /* SettingsFormViews.swift */,
 				3BEDFB1B7F444310351BF9FF /* SettingsPanes.swift */,
-				1D66237BA41E90B3C6AC3FBF /* PopoverResizing.swift */,
 				5D04BFBB6F10A824FCFD02C9 /* SettingsView.swift */,
 				B6BE8A6C21B3086FFB9D3D86 /* TaskDetailAppKitViewController.swift */,
 				67C828B4160EA0D485847030 /* TaskLinkText.swift */,
@@ -805,9 +805,9 @@
 				DC5BE1ABCD0289BF63434402 /* PendingEditPresentation.swift in Sources */,
 				10B735A10AFD5BCC86D4CFF9 /* PendingEditQueue.swift in Sources */,
 				AD046B663796390A5EAC49DF /* PendingEditStore.swift in Sources */,
+				29F74546578A574BAC799EE9 /* PopoverResizing.swift in Sources */,
 				D45335FD8B7E9EA8F80D40C1 /* SettingsFormViews.swift in Sources */,
 				5DF129EE61D14A28D8695A69 /* SettingsPanes.swift in Sources */,
-				29F74546578A574BAC799EE9 /* PopoverResizing.swift in Sources */,
 				FF5F630937F736E64BD3C1FD /* SettingsView.swift in Sources */,
 				7122B10902D22E57F40A39C3 /* SharedConstants.swift in Sources */,
 				8C3ACEE406BB0613A85D7554 /* SoftwareUpdateService.swift in Sources */,
