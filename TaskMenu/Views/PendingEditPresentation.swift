@@ -107,6 +107,22 @@ enum PendingEditPresentation {
         return changes
     }
 
+    /// Asked before another account's sign-in deletes unsent changes.
+    static func otherAccountAlert(for edits: OtherAccountEdits) -> InAppAlert {
+        let isOne = edits.count == 1
+        let them = isOne ? "it" : "them"
+        let made = isOne ? "It was made by" : "They were made by"
+        let have = isOne ? "hasn't" : "haven't"
+        return InAppAlert(
+            icon: .warning,
+            title: isOne ? "Delete 1 unsynced change?" : "Delete \(edits.count) unsynced changes?",
+            message: "\(made) \(edits.ownerEmail ?? "another account") and \(have) reached Google Tasks yet. "
+                + "Signing in as \(edits.currentEmail) deletes \(them) from this Mac. "
+                + "Cancel signs out and keeps \(them) for \(edits.ownerEmail ?? "that account").",
+            buttons: [.cancel, InAppAlert.Button(title: "Sign In Anyway", role: .destructive)]
+        )
+    }
+
     struct SignOutConfirmation: Equatable {
         var messageText: String
         var informativeText: String

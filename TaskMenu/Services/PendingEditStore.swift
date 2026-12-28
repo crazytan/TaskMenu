@@ -37,6 +37,15 @@ struct PendingEditSnapshot: Codable, Sendable, Equatable {
     }
 }
 
+/// Edits an earlier session left unsent, found while another account signs in.
+struct OtherAccountEdits: Equatable, Sendable {
+    /// Queued edits, conflicts, and completions made in the widget.
+    var count: Int
+    /// Whose they are; nil when that is not known, or they are of several.
+    var ownerEmail: String?
+    var currentEmail: String
+}
+
 /// Persistence seam for `PendingEditSnapshot`. Synchronous for the same
 /// reason as `TaskCacheStoring`: a save can never land after sign-out's
 /// `clear()`.

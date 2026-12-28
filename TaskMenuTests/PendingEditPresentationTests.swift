@@ -208,4 +208,26 @@ final class PendingEditPresentationTests: XCTestCase {
         XCTAssertNil(conflictsOnly.syncFirstTitle)
         XCTAssertEqual(conflictsOnly.discardTitle, "Sign Out Anyway")
     }
+
+    func testOtherAccountQuestionSaysWhoseChangesGo() {
+        let alert = PendingEditPresentation.otherAccountAlert(
+            for: OtherAccountEdits(count: 3, ownerEmail: "me@example.com", currentEmail: "work@example.com")
+        )
+        XCTAssertEqual(alert.title, "Delete 3 unsynced changes?")
+        XCTAssertEqual(
+            alert.message,
+            "They were made by me@example.com and haven't reached Google Tasks yet. "
+                + "Signing in as work@example.com deletes them from this Mac. "
+                + "Cancel signs out and keeps them for me@example.com."
+        )
+        XCTAssertEqual(alert.buttons.map(\.title), ["Cancel", "Sign In Anyway"])
+        XCTAssertEqual(alert.buttons.map(\.role), [.cancel, .destructive])
+
+        let unknown = PendingEditPresentation.otherAccountAlert(
+            for: OtherAccountEdits(count: 1, ownerEmail: nil, currentEmail: "work@example.com")
+        )
+        XCTAssertEqual(unknown.title, "Delete 1 unsynced change?")
+        XCTAssertTrue(unknown.message.hasPrefix("It was made by another account and hasn't reached"))
+    }
+
 }

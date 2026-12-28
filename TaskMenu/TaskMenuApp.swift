@@ -183,6 +183,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         let isOfflineQueue = !isCapture && !isOffline && arguments.contains("--offline-queue")
         let queueAPI = isOfflineQueue ? QueueTestingWindowTasksAPI() : nil
         let queueNetwork = isOfflineQueue ? TestingWindowNetworkMonitor() : nil
+        // `--other-account-edits` signs in as a second account while the first
+        // one left unsent edits, so the question about them shows.
+        let hasOtherAccountEdits = !isCapture && arguments.contains("--other-account-edits")
         let taskCacheStore = testingWindowTaskCacheStore(
             arguments: isOffline ? arguments : arguments.filter { $0 != "--offline" }
         )
@@ -214,7 +217,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             taskCacheStore: taskCacheStore,
             // The queue lives in memory: nothing about the testing window is
             // written to disk unless `--offline` asks for a saved cache.
-            pendingEditStore: NoOpPendingEditStore(),
+            pendingEditStore: hasOtherAccountEdits
+                ? OtherAccountTestingWindowEditStore() as any PendingEditStoring
+                : NoOpPendingEditStore(),
             networkMonitor: queueNetwork
         )
         if let queueAPI, let queueNetwork {
@@ -261,6 +266,10 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         guard !arguments.contains("--signed-out") else { return state }
+        if hasOtherAccountEdits {
+            Task { await state.completeSignIn(profile: GoogleAccountProfile(email: "second@example.com")) }
+            return state
+        }
 
         if !isCapture, arguments.contains("--demo") {
             state.enterDemoMode()
@@ -1018,6 +1027,28 @@ final class TestingWindowNetworkToggle {
         await api.setOffline(!online)
         monitor.send(online)
     }
+}
+
+/// `--testing-window --other-account-edits`: three edits left behind by
+/// another account's expired session, in memory only.
+private final class OtherAccountTestingWindowEditStore: PendingEditStoring, @unchecked Sendable {
+    private var snapshot: PendingEditSnapshot?
+
+    init() {
+        var queue = PendingEditQueue()
+        for title in ["Water plants", "Call the bank", "Book flights"] {
+            let task = TaskItem(
+                id: PendingEditQueue.makeTemporaryID(), title: title, notes: nil, status: .needsAction,
+                due: nil, selfLink: nil, parent: nil, position: nil, updated: nil
+            )
+            queue.enqueue(.createTask(listID: "first-list", task: task))
+        }
+        snapshot = PendingEditSnapshot(accountEmail: "first@example.com", queue: queue, conflicts: [])
+    }
+
+    func load() -> PendingEditSnapshot? { snapshot }
+    func save(_ snapshot: PendingEditSnapshot) { self.snapshot = snapshot }
+    func clear() { snapshot = nil }
 }
 
 /// `--testing-window --offline`: every call fails the way `GoogleTasksAPI`

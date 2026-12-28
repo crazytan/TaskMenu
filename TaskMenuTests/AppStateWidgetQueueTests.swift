@@ -352,15 +352,42 @@ final class AppStateWidgetQueueTests: OfflineEditTestCase {
         XCTAssertEqual(widgetStore.read(), [])
     }
 
-    func testWidgetTapsOfAnotherAccountAreDropped() async throws {
+    func testWidgetTapsOfAnotherAccountAreDroppedOnlyAfterAsking() async throws {
         let state = try await expireWithAWidgetTap()
 
         await state.completeSignIn(profile: GoogleAccountProfile(email: "someone.else@example.com"))
+        XCTAssertFalse(state.isSignedIn)
+        XCTAssertEqual(
+            state.otherAccountEdits,
+            OtherAccountEdits(count: 1, ownerEmail: nil, currentEmail: "someone.else@example.com"),
+            "the widget's file has no email address"
+        )
+        XCTAssertEqual(widgetStore.read().map(\.task.id), ["w1"])
+
+        await state.resolveOtherAccountEdits(deleting: true)?.value
         await state.waitForPendingEditSync()
 
         let writes = await api.writes
         XCTAssertEqual(writes, [])
         XCTAssertEqual(widgetStore.read(), [])
+    }
+
+    func testWidgetTapsOfAnotherAccountSurviveCancellingAndASignOut() async throws {
+        let state = try await expireWithAWidgetTap()
+        await state.completeSignIn(profile: GoogleAccountProfile(email: "someone.else@example.com"))
+        state.resolveOtherAccountEdits(deleting: false)
+        XCTAssertEqual(widgetStore.read().map(\.task.id), ["w1"])
+
+        // Signed in to the other account with the question unanswered.
+        signIn()
+        try? keychain.save(
+            key: Constants.Keychain.accountProfileKey,
+            data: try JSONEncoder().encode(GoogleAccountProfile(email: "someone.else@example.com"))
+        )
+        let relaunched = makeState()
+        XCTAssertEqual(relaunched.otherAccountEdits?.count, 1)
+        relaunched.signOut()
+        XCTAssertEqual(widgetStore.read().map(\.task.id), ["w1"])
     }
 
     func testWidgetTapsWaitWhileTheAccountIsUnknownAndItsListsDiffer() async throws {

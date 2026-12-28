@@ -26,6 +26,9 @@ final class TaskPopoverViewController: NSViewController {
     private var syncSeparator: NSView?
     private var syncStrip: NSView?
     private var isReviewingConflicts = false
+    private var isOnScreen = false
+    /// What the question about another account's edits was asked for.
+    private var otherAccountQuestion: (alertID: AlertService.ID, edits: OtherAccountEdits)?
     /// Asks what to do with one conflict: true for Keep Mine (or Try Again),
     /// false for Keep Google's (or Discard), nil for Later. Tests answer
     /// here, because an `NSAlert` would wait for a click.
@@ -87,8 +90,16 @@ final class TaskPopoverViewController: NSViewController {
         observeAppState()
         appState.alerts.onChange = { [weak self] in
             self?.renderAlert()
+            // After the answer, or once another question is out of the way.
+            Task { self?.askAboutOtherAccountEdits() }
         }
         renderAlert()
+    }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        isOnScreen = true
+        askAboutOtherAccountEdits()
     }
 
     override func viewDidAppear() {
@@ -102,7 +113,24 @@ final class TaskPopoverViewController: NSViewController {
     /// opens or deletes nothing.
     override func viewDidDisappear() {
         super.viewDidDisappear()
+        isOnScreen = false
         appState.alerts.dismissCurrent()
+    }
+
+    /// Unlike the others this question comes back each time the popover opens
+    /// until it is answered: a sign-in waits for it.
+    private func askAboutOtherAccountEdits() {
+        if appState.alerts.current == nil { otherAccountQuestion = nil }
+        let edits = appState.otherAccountEdits
+        if let asked = otherAccountQuestion, asked.edits != edits {
+            otherAccountQuestion = nil
+            appState.alerts.dismiss(asked.alertID)
+        }
+        guard isOnScreen, otherAccountQuestion == nil, let edits else { return }
+        let alertID = appState.alerts.present(PendingEditPresentation.otherAccountAlert(for: edits)) { [appState] button in
+            appState.resolveOtherAccountEdits(deleting: button.role == .destructive)
+        }
+        otherAccountQuestion = alertID.map { ($0, edits) }
     }
 
     /// Over everything in the popover, so both panes, the task editor and the
@@ -657,8 +685,10 @@ final class TaskPopoverViewController: NSViewController {
             _ = appState.pendingEditSyncProgress
             _ = appState.pendingEditConflicts.count
             _ = appState.pendingSignOut
+            _ = appState.otherAccountEdits
         } onChange: { [weak self] in
             self?.renderIfNeeded()
+            self?.askAboutOtherAccountEdits()
         }
     }
 

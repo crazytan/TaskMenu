@@ -160,7 +160,7 @@ final class AppStateSignOutWithQueueTests: OfflineEditTestCase {
         XCTAssertNil(editStore.snapshot)
     }
 
-    func testTheKeptQueueIsDroppedWhenAnotherAccountSignsIn() async throws {
+    func testTheKeptQueueIsDroppedWhenAnotherAccountSignsInAnyway() async throws {
         saveProfile("me@example.com")
         let state = await makeOfflineState()
         try await queueTwoEdits(in: state)
@@ -168,8 +168,12 @@ final class AppStateSignOutWithQueueTests: OfflineEditTestCase {
         await goOnline(state)
 
         await state.completeSignIn(profile: GoogleAccountProfile(email: "someone.else@example.com"))
+        await state.resolveOtherAccountEdits(deleting: true)?.value
         await state.waitForPendingEditSync()
 
+        XCTAssertTrue(state.isSignedIn)
+        XCTAssertEqual(state.taskLists.map(\.id), ["list1", "list2"], "the sign-in went on")
+        XCTAssertNil(state.otherAccountEdits)
         XCTAssertEqual(state.pendingEditCount, 0)
         let writes = await api.writes
         XCTAssertEqual(writes, [])
@@ -288,6 +292,10 @@ final class AppStateSignOutWithQueueTests: OfflineEditTestCase {
         await api.switchAccount(taskLists: [Self.list("other1", "Theirs")], tasksByListID: ["other1": []])
         await state.completeSignIn(profile: nil)
         await state.completeSignIn(profile: GoogleAccountProfile(email: "someone.else@example.com"))
+        XCTAssertEqual(state.otherAccountEdits?.count, 2)
+        XCTAssertEqual(editStore.snapshot?.kept?.first?.queue.count, 2, "not before the user says so")
+        state.resolveOtherAccountEdits(deleting: true)
+        XCTAssertNil(state.otherAccountEdits)
 
         await api.switchAccount(taskLists: mine.0, tasksByListID: ["list1": mine.1])
         await state.completeSignIn(profile: me)
@@ -295,6 +303,154 @@ final class AppStateSignOutWithQueueTests: OfflineEditTestCase {
 
         let writes = await api.writes
         XCTAssertEqual(writes, [])
+    }
+
+    // MARK: Another account signs in while edits wait
+
+    private let someoneElse = GoogleAccountProfile(email: "someone.else@example.com")
+
+    func testAnotherAccountsSignInWaitsForAnAnswer() async throws {
+        let state = try await expireWithTwoEdits()
+        let saved = editStore.snapshot
+
+        await state.completeSignIn(profile: someoneElse)
+
+        XCTAssertFalse(state.isSignedIn)
+        XCTAssertEqual(
+            state.otherAccountEdits,
+            OtherAccountEdits(count: 2, ownerEmail: "me@example.com", currentEmail: "someone.else@example.com")
+        )
+        XCTAssertEqual(editStore.snapshot, saved)
+        state.enterDemoMode()
+        XCTAssertFalse(state.isDemoMode, "the question comes first")
+    }
+
+    func testCancellingAnotherAccountsSignInKeepsTheEdits() async throws {
+        let state = try await expireWithTwoEdits()
+        let saved = editStore.snapshot
+        await state.completeSignIn(profile: someoneElse)
+
+        state.resolveOtherAccountEdits(deleting: false)
+
+        XCTAssertFalse(state.isSignedIn)
+        XCTAssertNil(state.otherAccountEdits)
+        XCTAssertFalse(makeState().isSignedIn, "signed out on this Mac")
+        XCTAssertEqual(editStore.snapshot, saved)
+
+        signIn()
+        await state.completeSignIn(profile: me)
+        await state.waitForPendingEditSync()
+        let writes = await api.writes
+        XCTAssertEqual(writes, bothWrites)
+    }
+
+    func testConflictsCountAsUnsentEditsToo() async throws {
+        saveProfile("me@example.com")
+        let state = await makeOfflineState()
+        try await queueTwoEdits(in: state)
+        var renamed = try XCTUnwrap(liveTask("t3", in: state))
+        renamed.title = "Book trains"
+        await state.updateTask(renamed)
+        await api.editElsewhere("t2", in: "list1", title: "Call Samir")
+        await api.failWrite(startingWith: "update t1", with: APIError.unauthorized)
+        await goOnline(state)
+        XCTAssertEqual(editStore.snapshot?.conflicts.count, 1)
+
+        await state.completeSignIn(profile: someoneElse)
+
+        XCTAssertEqual(state.otherAccountEdits?.count, 3)
+    }
+
+    func testNoQuestionWithoutUnsentEditsOrForTheSameAccount() async throws {
+        let empty = makeState()
+        empty.signOut()
+        await empty.completeSignIn(profile: someoneElse)
+        XCTAssertTrue(empty.isSignedIn)
+        XCTAssertNil(empty.otherAccountEdits)
+        empty.signOut()
+
+        signIn()
+        let state = try await expireWithTwoEdits()
+        await state.completeSignIn(profile: GoogleAccountProfile(email: "Me@Example.com"))
+        XCTAssertTrue(state.isSignedIn)
+        XCTAssertNil(state.otherAccountEdits)
+    }
+
+    /// The new account's tokens are saved by then, so the app opens signed in
+    /// to it: it must ask again, and neither send nor delete the edits.
+    func testQuittingWhileTheQuestionIsOpenKeepsTheEdits() async throws {
+        let first = try await expireWithTwoEdits()
+        await first.completeSignIn(profile: someoneElse)
+        first.prepareForTermination()
+        signIn()
+        saveProfile("someone.else@example.com")
+
+        let relaunched = makeState()
+        await relaunched.loadTaskLists()
+        await relaunched.waitForPendingEditSync()
+
+        XCTAssertEqual(relaunched.otherAccountEdits?.count, 2)
+        XCTAssertEqual(relaunched.pendingEditCount, 0)
+        var writes = await api.writes
+        XCTAssertEqual(writes, [])
+
+        relaunched.resolveOtherAccountEdits(deleting: false)
+        XCTAssertFalse(relaunched.isSignedIn)
+        signIn()
+        await relaunched.completeSignIn(profile: me)
+        await relaunched.waitForPendingEditSync()
+        writes = await api.writes
+        XCTAssertEqual(writes, bothWrites)
+    }
+
+    /// Known only later: cancelling keeps both accounts' edits.
+    func testCancellingOnceTheAccountIsKnownDeletesNothing() async throws {
+        _ = try await expireWithTwoEdits()
+        await api.switchAccount(
+            taskLists: [Self.list("other1", "Theirs")],
+            tasksByListID: ["other1": [Self.task("o1", "Water plants")]]
+        )
+        signIn()
+        let state = makeState()
+        await state.loadTaskLists()
+        XCTAssertNil(state.otherAccountEdits, "can't be told yet")
+        await api.setOffline(true)
+        monitor.send(false)
+        await state.toggleTask(try XCTUnwrap(liveTask("o1", in: state)))
+        XCTAssertNil(state.otherAccountEdits)
+        serveProfile("someone.else@example.com")
+        await state.refreshGoogleAccountProfileIfNeeded()
+        XCTAssertEqual(state.otherAccountEdits?.count, 2)
+        XCTAssertEqual(state.pendingEditCount, 1, "its own edits go on")
+
+        state.resolveOtherAccountEdits(deleting: false)
+
+        XCTAssertFalse(state.isSignedIn)
+        XCTAssertEqual(editStore.snapshot?.accountEmail, "someone.else@example.com")
+        XCTAssertEqual(editStore.snapshot?.queue.count, 1)
+        XCTAssertEqual(editStore.snapshot?.kept?.map(\.accountEmail), ["me@example.com"])
+        XCTAssertEqual(editStore.snapshot?.kept?.first?.queue.count, 2)
+    }
+
+    /// Google answers the next profile request with `email`.
+    private func serveProfile(_ email: String) {
+        MockURLProtocol.requestHandler = { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, Data(#"{"email":"\#(email)","email_verified":true,"sub":"1"}"#.utf8))
+        }
+    }
+
+    func testSigningOutWithTheQuestionOpenKeepsTheOtherAccountsEdits() async throws {
+        _ = try await expireWithTwoEdits()
+        signIn()
+        saveProfile("someone.else@example.com")
+        let state = makeState()
+        XCTAssertEqual(state.otherAccountEdits?.count, 2)
+
+        state.signOut()
+
+        XCTAssertNil(state.otherAccountEdits)
+        XCTAssertEqual(editStore.snapshot?.kept?.first?.queue.count, 2)
     }
 
     func testASignedOutLaunchKeepsTheEditsForTheirAccount() async throws {

@@ -234,6 +234,11 @@ final class AppState {
     /// to another account than the one signed in now (`claimKeptEdits()`). Neither sent nor
     /// counted, but saved with this account's own.
     @ObservationIgnored private var keptEdits: [PendingEditSnapshot] = []
+    /// Unsent edits of another account than the one signing in or signed in
+    /// now. The popover asks what to do with them; until then they stay.
+    private(set) var otherAccountEdits: OtherAccountEdits?
+    /// The account whose sign-in waits for that answer. Not signed in yet.
+    @ObservationIgnored private var heldSignIn: GoogleAccountProfile?
     /// Progress of the replay in flight; nil while none runs.
     private(set) var pendingEditSyncProgress: PendingEditSyncProgress?
     /// Whether the app currently treats Google as unreachable: the network
@@ -916,7 +921,7 @@ final class AppState {
     private var signInGeneration = 0
 
     func signIn() {
-        guard signInTask == nil, !isDemoMode, !isDisconnecting else { return }
+        guard signInTask == nil, heldSignIn == nil, !isDemoMode, !isDisconnecting else { return }
 
         errorMessage = nil
         isLoading = true
@@ -945,7 +950,7 @@ final class AppState {
     /// renders. Takes over from a sign-in still in flight: an abandoned web
     /// authentication never resumes, so waiting for it would wait forever.
     func enterDemoMode() {
-        guard !isDemoMode, !isSignedIn else { return }
+        guard !isDemoMode, !isSignedIn, heldSignIn == nil else { return }
 
         signInGeneration += 1
         signInTask?.cancel()
@@ -1078,7 +1083,7 @@ final class AppState {
         }
         // Told apart by the lists too, so before those are cleared.
         let ownWidgetCompletionIDs = unsyncedEdits == .deleted
-            ? Set(widgetPendingCompletions.read().filter { isFromThisAccount($0) != nil }.map(\.id))
+            ? Set(widgetPendingCompletions.read().filter { isFromThisAccount($0) == true }.map(\.id))
                 .union(takenWidgetCompletions.keys)
             : []
         discardPendingMoves()
@@ -1136,6 +1141,8 @@ final class AppState {
             }
         }
         keptEdits = []
+        otherAccountEdits = nil
+        heldSignIn = nil
         takenWidgetCompletions = [:]
         // Unconditional: sign-out, disconnect, and demo exit all funnel
         // through this method, and `isDemoMode` is always false by the time
@@ -3381,6 +3388,7 @@ final class AppState {
     @discardableResult
     func importWidgetCompletions() -> Bool {
         guard isSignedIn, !isDemoMode, !isDisconnecting else { return false }
+        defer { noteOtherAccountEdits() }
         // Those in `keptEdits` come back with them, once their account is known.
         let keptIDs = Set(keptEdits.flatMap { $0.widgetCompletionIDs ?? [] })
         let waiting = widgetPendingCompletions.read().filter {
@@ -3388,14 +3396,9 @@ final class AppState {
         }
         guard !waiting.isEmpty else { return false }
         let modifiedAt = currentDate()
-        var foreign: Set<UUID> = []
         var completedIDs: [String: [String]] = [:]
         for completion in waiting {
-            guard let isOwn = isFromThisAccount(completion) else { continue }
-            guard isOwn else {
-                foreign.insert(completion.id)
-                continue
-            }
+            guard isFromThisAccount(completion) == true else { continue }
             let listID = adoptedListIDs[completion.listID] ?? completion.listID
             let taskID = currentTaskID(completion.task.id)
             // Settled at once by the save below when nothing gets queued.
@@ -3420,7 +3423,6 @@ final class AppState {
             completedIDs[listID, default: []].append(taskID)
         }
         savePendingEdits()
-        widgetPendingCompletions.remove(ids: foreign)
         guard !completedIDs.isEmpty else { return false }
         scheduleTaskCacheSave()
         updateReminders(afterCompleting: completedIDs)
@@ -3625,13 +3627,98 @@ final class AppState {
     /// Marks the session signed in after a successful sign-in and loads it.
     /// A queue on disk at that moment was kept by a sign-out the user did not
     /// ask for (their own deletes it). It is sent only for the account that
-    /// made it.
+    /// made it. For another account the sign-in waits, with nothing changed,
+    /// until the user answers `otherAccountEdits`.
     func completeSignIn(profile: GoogleAccountProfile?) async {
+        if !isSignedIn, let profile {
+            let saved = pendingEditStore.load()
+            if let edits = unsentEdits(ofOthersThan: profile.email, in: (saved?.kept ?? []) + [saved].compactMap { $0 }) {
+                heldSignIn = profile
+                otherAccountEdits = edits
+                return
+            }
+        }
         isSignedIn = true
         googleAccountProfile = profile
         restorePendingEdits()
         importWidgetCompletions()
         await loadTaskLists()
+    }
+
+    /// The unsent edits in `snapshots` and the widget's file that were made by
+    /// another account than `email`; nil when there are none, or when that
+    /// can't be told.
+    private func unsentEdits(ofOthersThan email: String?, in snapshots: [PendingEditSnapshot]) -> OtherAccountEdits? {
+        guard let email, let key = TaskWidgetAccountKey.make(email: email) else { return nil }
+        let others = snapshots.filter { saved in
+            !saved.isEmpty && saved.accountEmail.map { $0.caseInsensitiveCompare(email) != .orderedSame } == true
+        }
+        // One already taken into a queue counts there.
+        let taken = Set(others.flatMap { $0.widgetCompletionIDs ?? [] })
+        let taps = widgetPendingCompletions.read().filter { tap in
+            tap.accountKey.map { $0 != key } == true && !taken.contains(tap.id)
+        }
+        let count = others.reduce(taps.count) { $0 + $1.queue.count + $1.conflicts.count }
+        guard count > 0 else { return nil }
+        // The widget's file names its account only by a hash.
+        let owners = Dictionary(
+            others.compactMap(\.accountEmail).map { (TaskWidgetAccountKey.make(email: $0), $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let ownerKeys = Set(owners.keys).union(taps.map(\.accountKey))
+        return OtherAccountEdits(
+            count: count,
+            ownerEmail: ownerKeys.count == 1 ? owners.values.first : nil,
+            currentEmail: email
+        )
+    }
+
+    /// Asks about another account's edits once the account signed in is known.
+    private func noteOtherAccountEdits() {
+        let edits = unsentEdits(ofOthersThan: googleAccountProfile?.email, in: keptEdits)
+        if edits != otherAccountEdits { otherAccountEdits = edits }
+    }
+
+    /// The answer about `otherAccountEdits`: deletes them and finishes the
+    /// sign-in, or signs out and keeps them for their account. The returned
+    /// task is the load after a sign-in that waited.
+    @discardableResult
+    func resolveOtherAccountEdits(deleting: Bool) -> Task<Void, Never>? {
+        guard otherAccountEdits != nil, !isDemoMode, !isDisconnecting else { return nil }
+        let held = heldSignIn
+        heldSignIn = nil
+        guard deleting else {
+            if held == nil {
+                // Signed in already: its own unsent edits are kept as well.
+                forceSignOut()
+            } else {
+                otherAccountEdits = nil
+                authService.signOut()
+            }
+            return nil
+        }
+        if let held {
+            isSignedIn = true
+            googleAccountProfile = held
+            restorePendingEdits()
+        }
+        deleteOtherAccountsEdits()
+        otherAccountEdits = nil
+        guard held != nil else { return nil }
+        importWidgetCompletions()
+        return Task { await loadTaskLists() }
+    }
+
+    private func deleteOtherAccountsEdits() {
+        let others = keptEdits.filter { hasSameEmail(as: $0) == false }
+        keptEdits.removeAll { hasSameEmail(as: $0) == false }
+        if !others.isEmpty {
+            // Also what could not be read of the other account's.
+            pendingEditStore.clear()
+        }
+        savePendingEdits()
+        let taps = widgetPendingCompletions.read().filter { isFromThisAccount($0) == false }.map(\.id)
+        widgetPendingCompletions.remove(ids: Set(others.flatMap { $0.widgetCompletionIDs ?? [] } + taps))
     }
 
     /// Whether `saved` was made by the account signed in now, going by the
@@ -3642,9 +3729,10 @@ final class AppState {
     }
 
     /// Puts the `keptEdits` made by the account signed in now ahead of its
-    /// own queue, and deletes those of another account. Where an email is
-    /// unknown (the profile request failed), a list the edits use tells: its
-    /// id belongs to one account. Without an answer they stay as they are.
+    /// own queue. Where an email is unknown (the profile request failed), a
+    /// list the edits use tells: its id belongs to one account. Without an
+    /// answer they stay as they are, and so do another account's, which only
+    /// the user can delete (`otherAccountEdits`).
     /// Returns whether there is something new to send.
     @discardableResult
     private func claimKeptEdits() -> Bool {
@@ -3655,16 +3743,12 @@ final class AppState {
         for kept in keptEdits {
             let usedListIDs = (kept.queue.edits + kept.conflicts.map(\.edit)).map(\.listID)
             if let isSame = hasSameEmail(as: kept) {
-                if isSame { claimed.append(kept) }
+                if isSame { claimed.append(kept) } else { undecided.append(kept) }
             } else if usedListIDs.contains(where: { listIDs.contains($0) }) {
                 claimed.append(kept)
             } else {
                 undecided.append(kept)
             }
-        }
-        if claimed.count + undecided.count < keptEdits.count {
-            // Also what could not be read of the other account's.
-            pendingEditStore.clear()
         }
         keptEdits = undecided
         for id in claimed.flatMap({ $0.widgetCompletionIDs ?? [] }) {

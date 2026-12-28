@@ -80,7 +80,8 @@ security boundary and invariants agents must preserve.
   removes each one only when Google has the completion or it was given up.
   Until then the task stays hidden in the widget. `TaskWidgetAccountKey` is a
   hash of the account's email, kept in the snapshot and copied into each
-  entry, so a completion never reaches another account and the address itself
+  entry, so a completion never reaches another account (the app asks before
+  it deletes one that another account made) and the address itself
   is not in the App Group. Also owns `isOfflineError(_:)`, the same "worth queuing" rule as
   the app's queue. `TaskWidgetSnapshotStore.replaceList` leaves out tasks
   still waiting here, and `TaskWidgetTimelineLoader` leaves them out of the
