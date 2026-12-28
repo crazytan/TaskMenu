@@ -326,7 +326,7 @@ final class TaskListHeaderView: NSView {
     /// appearance changes so light/dark switches don't leave stale colors.
     private func applyBackgroundColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            newListContainer.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.7).cgColor
+            newListContainer.layer?.borderColor = NSColor.separatorColor.cgColor
             newListContainer.layer?.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(0.62).cgColor
         }
     }
@@ -697,7 +697,7 @@ final class TaskQuickAddView: NSView {
     private func applyBackgroundColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.28).cgColor
-            container.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.7).cgColor
+            container.layer?.borderColor = NSColor.separatorColor.cgColor
             container.layer?.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(0.62).cgColor
         }
     }
@@ -823,7 +823,7 @@ final class TaskSearchBarView: NSView {
     /// appearance changes so light/dark switches don't leave stale colors.
     private func applyBackgroundColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            container.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.7).cgColor
+            container.layer?.borderColor = NSColor.separatorColor.cgColor
             container.layer?.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(0.62).cgColor
         }
     }

@@ -816,7 +816,7 @@ private final class SettingsGroupBoxView: NSView {
 
     private func applyBackgroundColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.65).cgColor
+            layer?.borderColor = NSColor.separatorColor.cgColor
             layer?.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(0.42).cgColor
         }
     }

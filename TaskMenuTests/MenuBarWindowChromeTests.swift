@@ -350,4 +350,22 @@ final class MenuBarWindowChromeTests: XCTestCase {
             "TaskMenuTest-pr40"
         )
     }
+
+    /// `withAlphaComponent` replaces a color's alpha, so using it on the
+    /// already faint separator color drew these outlines nearly black.
+    func testBoxOutlinesStayAsFaintAsSeparators() throws {
+        for (name, view) in [
+            ("quick add", TaskQuickAddView() as NSView),
+            ("filter", TaskSearchBarView()),
+            ("detail panel", TaskDetailGroupBoxView())
+        ] {
+            for appearanceName in [NSAppearance.Name.aqua, .darkAqua] {
+                view.appearance = NSAppearance(named: appearanceName)
+                view.viewDidChangeEffectiveAppearance()
+                let outlined = ([view] + view.subviews).compactMap(\.layer).filter { $0.borderWidth > 0 }
+                let border = try XCTUnwrap(outlined.first?.borderColor, "\(name) has no outline")
+                XCTAssertLessThan(border.alpha, 0.5, "\(name) in \(appearanceName.rawValue)")
+            }
+        }
+    }
 }

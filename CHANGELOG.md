@@ -23,6 +23,7 @@
 - Return and Escape keep cancelling a question when a subtask's edit screen closes behind it.
 - Cancelling a question keeps the caret where it was in a half-typed task instead of selecting the whole text.
 - The button that opens an app link says "Open", so a long app name is no longer cut off.
+- The filter and add-task fields, the date panel in the task editor and the boxes in Settings have a light outline again instead of a hard, near-black one.
 
 ## v1.8.0 (2026-12-20)
 

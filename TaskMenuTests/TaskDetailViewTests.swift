@@ -506,7 +506,7 @@ final class TaskDetailViewTests: XCTestCase {
         var expectedBorder: CGColor?
         var expectedBackground: CGColor?
         group.effectiveAppearance.performAsCurrentDrawingAppearance {
-            expectedBorder = NSColor.separatorColor.withAlphaComponent(0.65).cgColor
+            expectedBorder = NSColor.separatorColor.cgColor
             expectedBackground = NSColor.textBackgroundColor.withAlphaComponent(0.42).cgColor
         }
         XCTAssertEqual(group.layer?.borderColor, expectedBorder)
