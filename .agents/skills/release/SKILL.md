@@ -199,8 +199,8 @@ xcodebuild build \
 ```
 
 `SPARKLE_PUBLIC_ED_KEY` in `project-direct.yml` must not be empty, or the release
-workflow stops before publishing. If it is, see "One-time key setup" in
-`docs/RELEASING.md`. Creating a key is the user's decision.
+workflow stops before publishing. Never replace it or create another key; see
+"Signing key" in `docs/RELEASING.md`.
 
 The App Store build is signed, because the preview captures below launch it. If
 only its signing fails, repeat it with the four signing overrides used above to

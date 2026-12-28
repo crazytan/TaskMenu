@@ -26,10 +26,10 @@ targets:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DIRECT_DOWNLOAD_BUILD"
         SPARKLE_FEED_URL: "https://taskmenu.crazytan.dev/appcast.xml"
         # Public half of the update signing key. The private half stays in the
-        # release Mac's login keychain. While this is empty the app does not
-        # start Sparkle and the release workflow refuses to publish. See
-        # "In-app updates" in docs/RELEASING.md.
-        SPARKLE_PUBLIC_ED_KEY: ""
+        # release Mac's login keychain. Installed copies accept only updates
+        # signed with it, so don't change this without reading "Signing key" in
+        # docs/RELEASING.md.
+        SPARKLE_PUBLIC_ED_KEY: "j7uPDJzyS1eBNcjDuMAPYSiyeuSjs4E7sO5GOduLE0Y="
         # A sandboxed app cannot submit Sparkle's installer job itself. This
         # sends it through the Installer XPC service inside Sparkle.framework,
         # which also needs the two mach-lookup names below.

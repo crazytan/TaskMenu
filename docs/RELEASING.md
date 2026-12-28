@@ -202,21 +202,20 @@ The direct download updates itself with [Sparkle](https://sparkle-project.org), 
 - **Order:** the app compares build numbers (`CFBundleVersion`), so a release whose number did not go up is never offered.
 - **Sandbox:** Sparkle installs through the Installer service inside its framework, which needs `SUEnableInstallerLauncherService` and the `-spks` and `-spki` mach-lookup names. If either is missing, an update downloads and verifies, then hangs. `scripts/verify_app.sh` checks both.
 
-### One-time key setup
+### Signing key
 
-Until this is done, the app does not start Sparkle and the release workflow stops at "Verify exported app".
+The key was created on 2026-12-28 with Sparkle's `generate_keys --account TaskMenu`. Its public half is `SPARKLE_PUBLIC_ED_KEY` in `project-direct.yml`. The private half is in the release Mac's login keychain as "Private key for signing Sparkle updates", account `TaskMenu`. Don't generate another one or change the public key: installed copies accept only updates signed with this one.
 
-1. Create the key on the release Mac. The tool ships with Sparkle; it stores the private key in the login keychain and prints only the public one:
+Keep a copy of the private key in a password manager. If it is lost, installed copies can only be moved to a new key by a release signed with the same Developer ID certificate. To get the tools, then export the key:
 
 ```bash
 xcodegen generate --spec project-direct.yml
 xcodebuild -resolvePackageDependencies -project TaskMenuDirect.xcodeproj -scheme TaskMenu \
   -clonedSourcePackagesDirPath build/sparkle-tools
-build/sparkle-tools/artifacts/sparkle/Sparkle/bin/generate_keys --account TaskMenu
+build/sparkle-tools/artifacts/sparkle/Sparkle/bin/generate_keys --account TaskMenu -x ~/Desktop/taskmenu-sparkle-key.txt
 ```
 
-2. Put the public key in `SPARKLE_PUBLIC_ED_KEY` in `project-direct.yml`.
-3. Keep a copy of the private key somewhere safe off this Mac. Without it, installed copies can't be updated except by a release signed with the same Developer ID that brings a new key.
+Save the contents of that file in the password manager, then delete the file. To restore the key on another Mac, run `generate_keys --account TaskMenu -f <file>`.
 
 ### Publishing an update
 
