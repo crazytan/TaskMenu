@@ -146,13 +146,39 @@ final class PopoverResizingTests: XCTestCase {
         XCTAssertEqual(size(.bottom, start, dy: -5000).height, 845)
     }
 
-    func testTheSizeIsRememberedApartForOneAndTwoLists() throws {
+    func testOneAndTwoListsShareTheHeightAndKeepTheirWidths() throws {
         try withState { state, makeState in
             XCTAssertNil(state.popoverSize(sideBySide: false))
             state.setPopoverSize(CGSize(width: 400, height: 600), sideBySide: false)
+            // Never dragged with two lists: the usual width, at that height.
+            XCTAssertEqual(makeState().popoverSize(sideBySide: true), CGSize(width: 641, height: 600))
             state.setPopoverSize(CGSize(width: 801, height: 500), sideBySide: true)
-            XCTAssertEqual(makeState().popoverSize(sideBySide: false), CGSize(width: 400, height: 600))
+            XCTAssertEqual(makeState().popoverSize(sideBySide: false), CGSize(width: 400, height: 500))
             XCTAssertEqual(makeState().popoverSize(sideBySide: true), CGSize(width: 801, height: 500))
+            // Back at the usual height, one list keeps its width.
+            state.setPopoverSize(CGSize(width: 641, height: 480), sideBySide: true)
+            XCTAssertNil(makeState().popoverSize(sideBySide: true))
+            XCTAssertEqual(makeState().popoverSize(sideBySide: false), CGSize(width: 400, height: 480))
+            XCTAssertTrue(makeState().hasCustomPopoverSize)
+            state.setPopoverSize(CGSize(width: 320, height: 480), sideBySide: false)
+            XCTAssertFalse(state.hasCustomPopoverSize)
+            XCTAssertFalse(makeState().hasCustomPopoverSize)
+        }
+    }
+
+    func testAStoredHeightAlsoCountsForTheLayoutWithNothingStored() throws {
+        try withState { state, _ in
+            state.setPopoverSize(CGSize(width: 641, height: 604), sideBySide: true)
+            state.setPopoverSize(CGSize(width: 320, height: 604), sideBySide: false)
+            XCTAssertEqual(state.popoverSize(sideBySide: true), CGSize(width: 641, height: 604))
+            state.resetPopoverSizes()
+            XCTAssertNil(state.popoverSize(sideBySide: false))
+            XCTAssertNil(state.popoverSize(sideBySide: true))
+        }
+        // As a version that kept a height for each layout could leave it.
+        try withState(stored: [Constants.UserDefaults.popoverSizeKey: [400, 604]]) { state, _ in
+            XCTAssertEqual(state.popoverSize(sideBySide: true), CGSize(width: 641, height: 604))
+            XCTAssertEqual(state.popoverSize(sideBySide: false), CGSize(width: 400, height: 604))
         }
     }
 
@@ -246,7 +272,7 @@ final class PopoverResizingTests: XCTestCase {
         }
     }
 
-    func testSwitchingLayoutsKeepsEachSize() async throws {
+    func testSwitchingLayoutsKeepsEachWidthAndTheHeight() async throws {
         let (state, tearDown) = try makeState()
         defer { tearDown() }
         state.setPopoverSize(CGSize(width: 420, height: 560), sideBySide: false)
@@ -254,7 +280,7 @@ final class PopoverResizingTests: XCTestCase {
         let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
         _ = popover.view
         for (isSideBySide, size) in [
-            (true, NSSize(width: 901, height: 640)), (false, NSSize(width: 420, height: 560)), (true, NSSize(width: 901, height: 640))
+            (true, NSSize(width: 901, height: 640)), (false, NSSize(width: 420, height: 640)), (true, NSSize(width: 901, height: 640))
         ] {
             state.sideBySideListsEnabled = isSideBySide
             for _ in 0..<100 where popover.preferredContentSize != size {
@@ -380,8 +406,8 @@ final class PopoverResizingTests: XCTestCase {
     }
 
     /// Signed in with one empty list, over defaults of its own.
-    private func withState(_ body: (AppState, () -> AppState) throws -> Void) throws {
-        let (state, remake, tearDown) = try makeStates()
+    private func withState(stored: [String: [Double]] = [:], _ body: (AppState, () -> AppState) throws -> Void) throws {
+        let (state, remake, tearDown) = try makeStates(stored: stored)
         defer { tearDown() }
         try body(state, remake)
     }
@@ -391,9 +417,10 @@ final class PopoverResizingTests: XCTestCase {
         return (state, tearDown)
     }
 
-    private func makeStates() throws -> (AppState, remake: () -> AppState, tearDown: () -> Void) {
+    private func makeStates(stored: [String: [Double]] = [:]) throws -> (AppState, remake: () -> AppState, tearDown: () -> Void) {
         let suiteName = "dev.crazytan.TaskMenu.tests.popoverSize.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        stored.forEach { defaults.set($1, forKey: $0) }
         func makeState() -> AppState {
             let state = AppState(
                 authService: GoogleAuthService(keychain: InMemoryKeychainService()),

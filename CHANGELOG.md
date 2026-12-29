@@ -8,7 +8,7 @@
 ## Unreleased
 
 ### Added
-- **Resizable popover** — drag the sides, the bottom or a bottom corner to make it bigger. It stays under its icon and remembers its size, separately for one list and for two side by side. The lists and the task editor use the new width. Reset in Settings > Tasks brings the usual size back.
+- **Resizable popover** — drag the sides, the bottom or a bottom corner to make it bigger. It stays under its icon and remembers its size, with a width of its own for two lists side by side. The lists and the task editor use the new width. Reset in Settings > Tasks brings the usual size back.
 
 ## v1.9.0 (2026-12-28)
 

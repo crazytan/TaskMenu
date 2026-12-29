@@ -17,6 +17,10 @@ final class StatusBarController: NSObject {
     /// removes it would need main-actor access the compiler will not grant.
     private var dayChangeObserver: (any NSObjectProtocol)?
     private var outsideClickMonitors: [Any] = []
+    /// While this controller closes the popover itself, which nothing refuses.
+    private var isClosingPopover = false
+    /// When a press last landed just outside an edge, in system uptime.
+    private var lastEdgeMiss: TimeInterval = -.infinity
 
     init(appState: AppState) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -210,6 +214,10 @@ final class StatusBarController: NSObject {
 
     /// `eventWindow` is nil for a click in another app (the global monitor).
     private func closePopoverIfClickIsOutside(eventWindow: NSWindow?) {
+        if let content = popoverContentFrame, PopoverClickHandling.justMissesAnEdge(NSEvent.mouseLocation, of: content) {
+            lastEdgeMiss = ProcessInfo.processInfo.systemUptime
+            return
+        }
         guard PopoverClickHandling.shouldClosePopover(
             eventWindow: eventWindow,
             popoverWindow: popover.contentViewController?.view.window,
@@ -231,8 +239,16 @@ final class StatusBarController: NSObject {
         closePopover()
     }
 
+    /// The popover's content, in screen coordinates.
+    private var popoverContentFrame: NSRect? {
+        guard let view = popover.contentViewController?.view, let window = view.window else { return nil }
+        return window.convertToScreen(view.convert(view.bounds, to: nil))
+    }
+
     private func closePopover() {
+        isClosingPopover = true
         popover.performClose(nil)
+        isClosingPopover = false
         stopOutsideClickMonitoring()
         setStatusItemHighlighted(false)
     }
@@ -255,6 +271,12 @@ final class StatusBarController: NSObject {
 extension StatusBarController: DeepLinkPopoverPresenting {}
 
 extension StatusBarController: NSPopoverDelegate {
+    /// A `.transient` popover also closes on its own, right after the press
+    /// the monitors saw. One that just missed an edge leaves it open.
+    func popoverShouldClose(_ popover: NSPopover) -> Bool {
+        isClosingPopover || ProcessInfo.processInfo.systemUptime - lastEdgeMiss > 0.5
+    }
+
     func popoverDidShow(_ notification: Notification) {
         setStatusItemHighlighted(true)
         menuPresentationRefreshTrigger.menuDidOpen()
@@ -314,6 +336,22 @@ enum StatusItemClickRouting {
 }
 
 enum PopoverClickHandling {
+    /// How far outside an edge a press still counts as meant for that edge.
+    static let edgeMargin: CGFloat = 4
+
+    /// Whether `pointer` is just outside a side or the bottom of `content`,
+    /// where someone reaching for the edge to drag it may press. Both are in
+    /// screen coordinates.
+    static func justMissesAnEdge(_ pointer: NSPoint, of content: NSRect) -> Bool {
+        let reach = NSRect(
+            x: content.minX - edgeMargin,
+            y: content.minY - edgeMargin,
+            width: content.width + 2 * edgeMargin,
+            height: content.height + edgeMargin
+        )
+        return NSMouseInRect(pointer, reach, false) && !NSMouseInRect(pointer, content, false)
+    }
+
     static func shouldClosePopover(
         eventWindow: NSWindow?,
         popoverWindow: NSWindow?,

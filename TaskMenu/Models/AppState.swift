@@ -441,29 +441,47 @@ final class AppState {
     /// with one list or with two; `resetPopoverSizes()` undoes both.
     private(set) var hasCustomPopoverSize: Bool
 
-    /// The size the popover was last dragged to, with one list or with two
-    /// side by side; nil at its usual size. The popover fits it to the screen.
+    /// The size the popover was dragged to: a width of its own for one list
+    /// and for two side by side, and one height for both. nil at its usual
+    /// size. The popover fits it to the screen.
     func popoverSize(sideBySide: Bool) -> CGSize? {
+        if let size = storedPopoverSize(sideBySide: sideBySide) { return size }
+        guard let height = storedPopoverSize(sideBySide: !sideBySide)?.height else { return nil }
+        let usual = TaskMenuMetrics.minimumPopoverSize(sideBySide: sideBySide)
+        return height == usual.height ? nil : CGSize(width: usual.width, height: height)
+    }
+
+    /// The other layout takes the height and keeps its width.
+    func setPopoverSize(_ size: CGSize, sideBySide: Bool) {
+        let otherWidth = storedPopoverSize(sideBySide: !sideBySide)?.width
+            ?? TaskMenuMetrics.minimumPopoverSize(sideBySide: !sideBySide).width
+        storePopoverSize(size, sideBySide: sideBySide)
+        storePopoverSize(CGSize(width: otherWidth, height: size.height), sideBySide: !sideBySide)
+        hasCustomPopoverSize = [false, true].contains { storedPopoverSize(sideBySide: $0) != nil }
+    }
+
+    func resetPopoverSizes() {
+        for sideBySide in [false, true] {
+            userDefaults.removeObject(forKey: Self.popoverSizeKey(sideBySide: sideBySide))
+        }
+        hasCustomPopoverSize = false
+    }
+
+    private func storedPopoverSize(sideBySide: Bool) -> CGSize? {
         guard let sides = userDefaults.array(forKey: Self.popoverSizeKey(sideBySide: sideBySide)) as? [Double],
               sides.count == 2, sides.allSatisfy({ $0.isFinite && $0 > 0 })
         else { return nil }
         return CGSize(width: sides[0], height: sides[1])
     }
 
-    /// nil goes back to the usual size.
-    func setPopoverSize(_ size: CGSize?, sideBySide: Bool) {
+    /// The usual size is stored as nothing.
+    private func storePopoverSize(_ size: CGSize, sideBySide: Bool) {
         let key = Self.popoverSizeKey(sideBySide: sideBySide)
-        if let size {
-            userDefaults.set([Double(size.width), Double(size.height)], forKey: key)
-        } else {
+        if size == TaskMenuMetrics.minimumPopoverSize(sideBySide: sideBySide) {
             userDefaults.removeObject(forKey: key)
+        } else {
+            userDefaults.set([Double(size.width), Double(size.height)], forKey: key)
         }
-        hasCustomPopoverSize = popoverSize(sideBySide: false) != nil || popoverSize(sideBySide: true) != nil
-    }
-
-    func resetPopoverSizes() {
-        setPopoverSize(nil, sideBySide: false)
-        setPopoverSize(nil, sideBySide: true)
     }
 
     private static func popoverSizeKey(sideBySide: Bool) -> String {
