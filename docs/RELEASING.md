@@ -357,7 +357,7 @@ scripts/verify_app.sh --channel appstore --app build/TaskMenu-AppStore.xcarchive
 
 ### Tips
 
-The Mac App Store version sells three consumable tips. They unlock nothing.
+No released version sells tips yet. From the first release after 1.9.0, the Mac App Store version sells three consumable tips. They unlock nothing.
 
 | Name | Product id | US price |
 | --- | --- | --- |
@@ -367,10 +367,21 @@ The Mac App Store version sells three consumable tips. They unlock nothing.
 
 They were created in App Store Connect on 2026-12-28, with review notes and a review image, and are waiting to be submitted. A product id can never be used again, even after its tip is deleted. The ids also appear in `StoreKitTipSeller.swift` and `TaskMenuTests/Fixtures/Tips.storekit`.
 
-- **First release with tips:** Apple reviews an app's first consumable only [together with a new app version](https://developer.apple.com/help/app-store-connect/manage-submissions-to-app-review/submit-an-in-app-purchase/). Add all three tips and the version to the same draft submission before clicking Submit for Review. Otherwise the new version ships with a Support window that can't load any tips.
-- Say in the version's review notes where the tips are: the "…" menu > Support TaskMenu…, also in the demo.
-- Selling needs an active Paid Apps Agreement, under [Business](https://appstoreconnect.apple.com/business). Only the account holder can accept it.
-- The App Privacy answers don't change: Apple handles the purchase, and TaskMenu sends nothing about it to the developer.
+The App Privacy answers don't change: Apple handles the purchase, and TaskMenu sends nothing about it to the developer.
+
+#### The first release with tips
+
+Do these once, for the first release after 1.9.0. Remove this section afterwards, and the line above that says no released version sells tips.
+
+1. **Website and README:** rebase the `support-window-site` branch onto `main` and merge it as part of the release, not before, because `docs/` publishes as soon as it reaches `main`. It holds the text about tips for the privacy page, support page and README. Update both pages' "Last updated" dates, then delete the branch.
+2. **Agreement:** the account holder checks that Paid Apps is active under [Business](https://appstoreconnect.apple.com/business). Without it, no tips load, in the sandbox either.
+3. **Sandbox purchase:** before uploading, buy one tip from Apple's test servers. No money is charged.
+   - The account holder creates a Sandbox Apple Account once, in App Store Connect under Users and Access > Sandbox, with an email address that isn't an Apple Account yet. They type its password themselves; never ask for it.
+   - Quit the installed TaskMenu. Build the `TaskMenu (App Store)` scheme with development signing and open that app normally. `--testing-window` uses made-up tips, and a StoreKit configuration in the scheme would replace Apple's servers.
+   - Choose Support TaskMenu… in the "…" menu. The three tips must load with prices. The account holder buys one and signs in with the sandbox account when macOS asks. The window must say thank you.
+   - Cancel another purchase and check that the window goes back to the three tips. Then sign the sandbox account out in App Store > Settings.
+4. **Submission:** Apple reviews an app's first consumable only [together with a new app version](https://developer.apple.com/help/app-store-connect/manage-submissions-to-app-review/submit-an-in-app-purchase/). Add all three tips and the version to the same draft submission before clicking Submit for Review. Otherwise the new version ships with a Support window that can't load any tips.
+5. **Review notes:** say where the tips are: the "…" menu > Support TaskMenu…, also in the demo.
 
 ### Filling in the App Store version
 

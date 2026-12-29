@@ -249,6 +249,8 @@ values must never be uploaded to the App Store.
 Do this on every release, even when the docs look current. Cloudflare Pages
 publishes `docs/` as soon as `main` is pushed, so text and images about
 unreleased features wait on a branch. If there is such a branch, merge it now.
+For the first release after 1.9.0, that is `support-window-site`; see "The first
+release with tips" in `docs/RELEASING.md`.
 
 1. List what changed since the last release: the new `CHANGELOG.md` section, plus
    what already changed in the docs.
@@ -603,6 +605,10 @@ scripts/verify_app.sh --channel appstore --app "$APP"
    another build" below.
 
 ### Fill in and submit
+
+If `docs/RELEASING.md` still has a section "The first release with tips", follow it
+too. It has a sandbox purchase to do before the upload, which needs the user, and the
+three tips must go into the same submission as the version.
 
 The draft can be filled in before the build is uploaded.
 
