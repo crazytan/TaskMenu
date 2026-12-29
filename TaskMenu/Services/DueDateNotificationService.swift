@@ -58,7 +58,9 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
     // syncs pick up the remainder as earlier ones fire.
     static let maxScheduledRequestCount = 60
 
-    private let center: any UserNotificationCenterClientProtocol
+    /// Internal (not `private`) so a test can check that the default is never
+    /// the real notification center under XCTest.
+    let center: any UserNotificationCenterClientProtocol
     private let calendar: Calendar
     private let now: @Sendable () -> Date
     private nonisolated(unsafe) let defaults: UserDefaults
@@ -413,7 +415,7 @@ private actor SerialTaskQueue {
     }
 }
 
-private final class UserNotificationCenterClient: @unchecked Sendable, UserNotificationCenterClientProtocol {
+final class UserNotificationCenterClient: @unchecked Sendable, UserNotificationCenterClientProtocol {
     private let center: UNUserNotificationCenter
 
     init(center: UNUserNotificationCenter = .current()) {
