@@ -15,11 +15,11 @@ final class SupportCardView: NSView {
     init() {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        // Without this the pane would shrink around the card's text. The list
-        // makes the card as wide as itself in a bigger popover.
-        let usualWidth = widthAnchor.constraint(equalToConstant: TaskMenuMetrics.popoverWidth)
-        usualWidth.priority = .defaultHigh
-        usualWidth.isActive = true
+        // Without this the pane would shrink around the card's text. A
+        // minimum, so that the card doesn't hold a bigger popover back.
+        let minimumWidth = widthAnchor.constraint(greaterThanOrEqualToConstant: TaskMenuMetrics.popoverWidth)
+        minimumWidth.priority = .defaultHigh
+        minimumWidth.isActive = true
 
         // The list scrolls under this line, like under the header's.
         let separator = TaskMenuAppKit.separator()
