@@ -54,6 +54,7 @@ TaskMenu keeps your Google Tasks a click away while you work. Open a compact pop
 - Drag-and-drop task reordering and nesting, or Move commands from the right-click menu and keyboard (⌥⌘↑/↓, ⌘]/⌘[), plus sorting by scheduled date or last modified, in either direction
 - Optional menu bar count of open tasks or tasks scheduled today, including overdue tasks
 - Keyboard shortcuts: ⌘N to add a task, ⌘F to filter, and ⌘, to open Settings
+- An optional tip from the "…" menu, which unlocks nothing: Buy Me a Coffee in the direct download and Homebrew versions, In-App Purchase in the Mac App Store version
 - Demo mode with sample lists, available before signing in
 - Works offline: your saved lists and tasks open without a connection, and your edits wait in a queue until it returns
 - Changes that conflict with another device are held for you to review, so nothing is overwritten silently
@@ -82,7 +83,7 @@ After opening TaskMenu, sign in with Google or choose **Explore the Demo** to tr
 
 TaskMenu connects directly to Google for OAuth 2.0 sign-in with PKCE and task sync. Sign-in tokens are stored in the macOS Keychain. There is no TaskMenu account or TaskMenu-operated server storing your tasks, and no third-party analytics SDK.
 
-Reminders for scheduled tasks are local macOS notifications. Apple's MetricKit diagnostics are saved locally and are not uploaded. The direct download and Homebrew versions also check taskmenu.crazytan.dev for updates once a day, and download new versions from GitHub; you can turn the automatic check off in Settings. The App Store version has no updater of its own. TaskMenu keeps a copy of your task lists and tasks in its Caches folder so it can open offline; signing out deletes it. Edits made offline are kept in TaskMenu's Application Support folder until they reach Google; signing out deletes them, while an expired session keeps them for the same account's next sign-in. For the desktop widget, TaskMenu also keeps a smaller copy of your tasks in a folder it shares with the widget on your Mac. A task completed in the widget with no connection also waits there, with its title, until Google has it; signing out deletes it.
+Reminders for scheduled tasks are local macOS notifications. Apple's MetricKit diagnostics are saved locally and are not uploaded. The direct download and Homebrew versions also check taskmenu.crazytan.dev for updates once a day, and download new versions from GitHub; you can turn the automatic check off in Settings. The App Store version has no updater of its own; it asks the App Store for tip prices when you open its Support window. TaskMenu counts completed tasks on your Mac, only to decide when to mention tips once. TaskMenu keeps a copy of your task lists and tasks in its Caches folder so it can open offline; signing out deletes it. Edits made offline are kept in TaskMenu's Application Support folder until they reach Google; signing out deletes them, while an expired session keeps them for the same account's next sign-in. For the desktop widget, TaskMenu also keeps a smaller copy of your tasks in a folder it shares with the widget on your Mac. A task completed in the widget with no connection also waits there, with its title, until Google has it; signing out deletes it.
 
 Read the [privacy policy](https://taskmenu.crazytan.dev/privacy).
 
