@@ -428,6 +428,8 @@ final class GoogleAuthService: Sendable {
     private func refreshAccessToken(refreshToken: String) async throws {
         do {
             let result = try await tokenRefresher.refresh(refreshToken: refreshToken)
+            // Signed out meanwhile: saving the answer would put tokens back.
+            guard self.refreshToken == refreshToken else { throw APIError.unauthorized }
             accessToken = result.accessToken
             // Google omits the refresh token on most refreshes; keep the
             // existing one stored in that case.
