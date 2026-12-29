@@ -144,6 +144,7 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
     /// pane picks the list after the first pane's once the lists load), and
     /// `--secondary-list <id>` puts that seeded list in the second pane
     /// instead, so both panes on one list needs no clicking either.
+    /// Adding `--text-size <percent>` starts at the closest text size step.
     /// Adding `--capture` renders the App Store preview states: the same
     /// realistic sample data, but signed in, so no demo banner or demo account
     /// row appears in the marketing screenshots.
@@ -232,6 +233,12 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         // whatever wallpaper is behind the window.
         if arguments.contains("--solid") {
             state.reduceTransparency = true
+        }
+        // `--text-size <percent>` picks the closest text size step.
+        if let flagIndex = arguments.firstIndex(of: "--text-size"),
+           arguments.indices.contains(flagIndex + 1),
+           let percent = Double(arguments[flagIndex + 1]) {
+            state.setTextSize(percent / 100)
         }
         // Not signed in yet, so this only records the preference; the signed-in
         // bootstrap (or demo entry) below picks the second pane's list.

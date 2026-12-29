@@ -54,6 +54,8 @@ enum Constants {
         static let sideBySideListsEnabledKey = "sideBySideListsEnabled"
         static let notesPreviewEnabledKey = "notesPreviewEnabled"
         static let markdownNotesEnabledKey = "markdownNotesEnabled"
+        /// Text size of the task lists and editor, a scale of the normal size.
+        static let taskTextScaleKey = "taskTextScale"
         /// Last list each pane showed, restored on launch when it still exists.
         static let primarySelectedListIdKey = "primarySelectedListId"
         static let secondarySelectedListIdKey = "secondarySelectedListId"

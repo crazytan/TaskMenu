@@ -90,6 +90,11 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     private var notesPreviewMaxLines = 1
     /// Whether previews drop Markdown markers (#42).
     private var formatsMarkdownPreviews = true
+    /// The rows' text size, `AppState.taskTextScale` at render time.
+    private var textScale: CGFloat = 1
+    /// What was typed in the inline subtask field, kept while a change of text
+    /// size reloads its row.
+    private var subtaskDraft: SubtaskComposerDraft?
     /// Identifies the list/search/sort context of the last render; a context
     /// switch (different list, search keystroke, sort or reverse change)
     /// re-renders without row animations.
@@ -148,17 +153,22 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         moveDestinationLists = appState.taskLists.filter { $0.id != pane.selectedListId }
         notesPreviewMaxLines = appState.notesPreviewEnabled ? 1 : 0
         formatsMarkdownPreviews = appState.markdownNotesEnabled
+        let newTextScale = CGFloat(appState.taskTextScale)
+        let changesTextSize = hasRenderedOnce && newTextScale != textScale
+        textScale = newTextScale
 
         // The preview line count is in the key so turning previews on or off
         // reloads every row (and its height) instead of diffing; so is the
-        // reverse flag, which reorders every root like a sort change does.
+        // text size, and the reverse flag, which reorders every root like a
+        // sort change does.
         let contextKey = [
             pane.selectedListId ?? "",
             pane.searchText,
             pane.sortOrder.rawValue,
             String(pane.isSortReversed),
             String(notesPreviewMaxLines),
-            String(formatsMarkdownPreviews)
+            String(formatsMarkdownPreviews),
+            String(appState.taskTextScale)
         ].joined(separator: "|")
         let animated = hasRenderedOnce
             && contextKey == lastRenderContextKey
@@ -175,15 +185,39 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                 newCollapsedTaskIDs: newCollapsedTaskIDs
             )
         } else {
+            // The shortcuts work mid-typing and with a row selected, so a new
+            // text size keeps both.
+            let selectedTaskID = changesTextSize ? self.selectedTaskID : nil
+            subtaskDraft = changesTextSize ? subtaskComposerCell?.draft : nil
             collapsedTaskIDs = newCollapsedTaskIDs
             rebuildNodes(appState: appState, pane: pane, showCompleted: showCompleted)
             outlineView.reloadData()
             restoreExpansionState()
+            if let selectedTaskID, let node = nodeByTaskID[selectedTaskID] {
+                let row = outlineView.row(forItem: node)
+                if row >= 0 {
+                    outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                }
+            }
         }
         updateEmptyState(appState: appState, pane: pane)
         applyPendingFlashes()
         reselectMovedTask()
         hasRenderedOnce = true
+    }
+
+    private var selectedTaskID: String? {
+        (outlineView.item(atRow: outlineView.selectedRow) as? TaskOutlineNode)?.task?.id
+    }
+
+    /// The inline subtask field's row, while it is on screen.
+    private var subtaskComposerCell: SubtaskComposerCellView? {
+        for row in 0..<outlineView.numberOfRows {
+            if let cell = outlineView.view(atColumn: 0, row: row, makeIfNecessary: false) as? SubtaskComposerCellView {
+                return cell
+            }
+        }
+        return nil
     }
 
     /// After a Move command, re-selects the moved row at its new place, and
@@ -730,7 +764,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             stack.addArrangedSubview(image)
             stack.addArrangedSubview(TaskMenuAppKit.label(
                 "No results",
-                font: .systemFont(ofSize: 13),
+                font: .systemFont(ofSize: 13 * textScale),
                 color: .secondaryLabelColor
             ))
         } else if pane.isLoading {
@@ -746,7 +780,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             stack.addArrangedSubview(image)
             stack.addArrangedSubview(TaskMenuAppKit.label(
                 "No open tasks",
-                font: .systemFont(ofSize: 13),
+                font: .systemFont(ofSize: 13 * textScale),
                 color: .secondaryLabelColor
             ))
         }
@@ -818,14 +852,15 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         guard let node = item as? TaskOutlineNode else { return 34 }
         switch node.kind {
         case .completedGroup:
-            return TaskListRowLayout.completedGroupRowHeight
+            return (TaskListRowLayout.completedGroupRowHeight * textScale).rounded()
         case .completedSubtasksGroup:
-            return TaskListRowLayout.completedSubtasksGroupRowHeight
+            return (TaskListRowLayout.completedSubtasksGroupRowHeight * textScale).rounded()
         case .subtaskComposer:
-            return TaskListRowLayout.subtaskComposerRowHeight
+            return (TaskListRowLayout.subtaskComposerRowHeight * textScale).rounded()
         case .task(let entry):
             return TaskRowNotesPreviewLayout.rowHeight(
-                previewLines: TaskRowNotesPreviewLayout.lineCount(for: entry.task, maxLines: notesPreviewMaxLines)
+                previewLines: TaskRowNotesPreviewLayout.lineCount(for: entry.task, maxLines: notesPreviewMaxLines),
+                scale: textScale
             )
         }
     }
@@ -1061,7 +1096,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                 count: count,
                 isExpanded: isExpanded,
                 showsSeparator: followsOpenTasks,
-                centerYOffset: followsOpenTasks ? 3 : 0
+                centerYOffset: followsOpenTasks ? 3 : 0,
+                textScale: textScale
             )
             row.onToggle = { [weak self] in
                 self?.onToggleCompletedSection?()
@@ -1076,21 +1112,30 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                 leadingOffset: TaskListRowLayout.completedSubtasksDisclosureLeadingOffset,
                 centerYOffset: 0,
                 expandedDescription: "Hide completed subtasks",
-                collapsedDescription: "Show completed subtasks"
+                collapsedDescription: "Show completed subtasks",
+                textScale: textScale
             )
             row.onToggle = { [weak self] in
                 self?.onToggleCompletedSubtasks?(parentID)
             }
             return row
         case .subtaskComposer(let parentID, let indentLevel):
-            let row = SubtaskComposerCellView(indentLevel: indentLevel)
+            let row = SubtaskComposerCellView(
+                indentLevel: indentLevel,
+                draft: subtaskDraft,
+                textScale: textScale
+            )
+            let takesFocus = subtaskDraft.map { $0.selection != nil } ?? true
+            subtaskDraft = nil
             row.onCommit = { [weak self] title in
                 self?.onAddSubtask?(title, parentID)
             }
             row.onCancel = { [weak self] in
                 self?.onCancelAddSubtask?()
             }
-            row.focusField()
+            if takesFocus {
+                row.focusField()
+            }
             return row
         case .task(let entry):
             let row = TaskOutlineTaskCellView(
@@ -1103,6 +1148,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                     maxLines: notesPreviewMaxLines
                 ),
                 formatsMarkdown: formatsMarkdownPreviews,
+                textScale: textScale,
                 appLinkResolver: linkOpener.appResolver
             )
             row.onToggle = { [weak self] in
@@ -1249,7 +1295,8 @@ private final class CompletedGroupCellView: NSTableCellView {
         leadingOffset: CGFloat = 0,
         centerYOffset: CGFloat = 3,
         expandedDescription: String = "Hide completed tasks",
-        collapsedDescription: String = "Show completed tasks"
+        collapsedDescription: String = "Show completed tasks",
+        textScale: CGFloat = 1
     ) {
         super.init(frame: .zero)
         setup(
@@ -1260,7 +1307,8 @@ private final class CompletedGroupCellView: NSTableCellView {
             leadingOffset: leadingOffset,
             centerYOffset: centerYOffset,
             expandedDescription: expandedDescription,
-            collapsedDescription: collapsedDescription
+            collapsedDescription: collapsedDescription,
+            textScale: textScale
         )
     }
 
@@ -1277,7 +1325,8 @@ private final class CompletedGroupCellView: NSTableCellView {
         leadingOffset: CGFloat,
         centerYOffset: CGFloat,
         expandedDescription: String,
-        collapsedDescription: String
+        collapsedDescription: String,
+        textScale: CGFloat
     ) {
         wantsLayer = true
         layer?.borderWidth = 0
@@ -1306,7 +1355,7 @@ private final class CompletedGroupCellView: NSTableCellView {
 
         let label = TaskMenuAppKit.label(
             "Completed · \(count)",
-            font: .systemFont(ofSize: 12),
+            font: .systemFont(ofSize: 12 * textScale),
             color: .secondaryLabelColor
         )
         headerStack.addArrangedSubview(label)
@@ -1335,6 +1384,13 @@ private final class CompletedGroupCellView: NSTableCellView {
 /// Inline "add subtask" row shown under a parent task. Enter creates the
 /// subtask and keeps the field open for the next one; an empty Enter or Escape
 /// closes it.
+/// What the inline subtask field holds while its row is reloaded at another
+/// text size. No selection means it did not have focus.
+private struct SubtaskComposerDraft {
+    let text: String
+    let selection: NSRange?
+}
+
 @MainActor
 private final class SubtaskComposerCellView: NSTableCellView {
     var onCommit: ((String) -> Void)?
@@ -1342,9 +1398,27 @@ private final class SubtaskComposerCellView: NSTableCellView {
 
     private let field = TaskMenuTextField(placeholder: "Add subtask")
 
-    init(indentLevel: Int) {
+    private let textScale: CGFloat
+
+    /// The selection to restore the first time the field takes focus.
+    private var pendingSelection: NSRange?
+
+    /// What has been typed so far, and the caret while the field has focus or
+    /// is about to get it back.
+    var draft: SubtaskComposerDraft {
+        let editor = field.currentEditor()
+        return SubtaskComposerDraft(
+            text: editor?.string ?? field.stringValue,
+            selection: editor?.selectedRange ?? pendingSelection
+        )
+    }
+
+    init(indentLevel: Int, draft: SubtaskComposerDraft? = nil, textScale: CGFloat = 1) {
+        pendingSelection = draft?.selection
+        self.textScale = textScale
         super.init(frame: .zero)
         setup(indentLevel: indentLevel)
+        field.stringValue = draft?.text ?? ""
     }
 
     @available(*, unavailable)
@@ -1361,6 +1435,11 @@ private final class SubtaskComposerCellView: NSTableCellView {
                 return
             }
             window.makeFirstResponder(self.field)
+            // Focusing selects a kept draft; the next key must not replace it.
+            if let selection = self.pendingSelection {
+                self.pendingSelection = nil
+                self.field.currentEditor()?.selectedRange = selection
+            }
         }
     }
 
@@ -1391,14 +1470,14 @@ private final class SubtaskComposerCellView: NSTableCellView {
         stack.addArrangedSubview(disclosureSlot)
         stack.setCustomSpacing(TaskListRowLayout.disclosureSpacing, after: disclosureSlot)
 
-        let plus = NSImageView(image: TaskMenuAppKit.symbol("plus", pointSize: 12, weight: .medium) ?? NSImage())
+        let plus = NSImageView(image: TaskMenuAppKit.symbol("plus", pointSize: 12 * textScale, weight: .medium) ?? NSImage())
         plus.contentTintColor = .tertiaryLabelColor
         plus.setAccessibilityElement(false)
         plus.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([plus.widthAnchor.constraint(equalToConstant: 26)])
+        NSLayoutConstraint.activate([plus.widthAnchor.constraint(equalToConstant: 26 * textScale)])
         stack.addArrangedSubview(plus)
 
-        field.font = .systemFont(ofSize: 12.5)
+        field.font = .systemFont(ofSize: 12.5 * textScale)
         field.setAccessibilityLabel("Add subtask")
         field.onCommit = { [weak self] _ in
             self?.commit()
@@ -1437,6 +1516,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
     private let isCollapsed: Bool
     private let notesPreviewLines: Int
     private let formatsMarkdown: Bool
+    private let textScale: CGFloat
     private let appLinkResolver: TaskAppLinkResolver
 
     init(
@@ -1446,8 +1526,10 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         isCollapsed: Bool,
         notesPreviewLines: Int = 0,
         formatsMarkdown: Bool = false,
+        textScale: CGFloat = 1,
         appLinkResolver: TaskAppLinkResolver = .system
     ) {
+        self.textScale = textScale
         self.formatsMarkdown = formatsMarkdown
         self.appLinkResolver = appLinkResolver
         self.entry = entry
@@ -1476,9 +1558,9 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         stack.spacing = 9
         addSubview(stack)
         let insets = NSEdgeInsets(
-            top: 5,
+            top: 5 * textScale,
             left: TaskListRowLayout.leadingInset + CGFloat(entry.indentLevel) * TaskMenuMetrics.taskIndentWidth,
-            bottom: 5,
+            bottom: 5 * textScale,
             right: 14
         )
         let preview = notesPreviewLines > 0 ? notesPreviewText() : nil
@@ -1493,7 +1575,8 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
                 stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -insets.right),
                 stack.topAnchor.constraint(equalTo: topAnchor, constant: insets.top),
                 stack.heightAnchor.constraint(
-                    equalToConstant: TaskRowNotesPreviewLayout.baseRowHeight - insets.top - insets.bottom
+                    equalToConstant: TaskRowNotesPreviewLayout.rowHeight(previewLines: 0, scale: textScale)
+                        - insets.top - insets.bottom
                 )
             ])
         }
@@ -1504,7 +1587,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
 
         let checkButton = TaskMenuActionButton(
             symbolName: entry.task.isCompleted ? "checkmark.circle.fill" : "circle",
-            pointSize: entry.indentLevel > 0 ? 16 : 18,
+            pointSize: (entry.indentLevel > 0 ? 16 : 18) * textScale,
             weight: .regular,
             accessibilityDescription: entry.task.isCompleted
                 ? "Mark \(entry.task.title) incomplete"
@@ -1517,12 +1600,12 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         checkButton.refusesFirstResponder = true
         checkButton.usesPointingHandCursor = true
         NSLayoutConstraint.activate([
-            checkButton.widthAnchor.constraint(equalToConstant: 26),
-            checkButton.heightAnchor.constraint(lessThanOrEqualToConstant: 24)
+            checkButton.widthAnchor.constraint(equalToConstant: 26 * textScale),
+            checkButton.heightAnchor.constraint(lessThanOrEqualToConstant: 24 * textScale)
         ])
         stack.addArrangedSubview(checkButton)
 
-        let titleFont = NSFont.systemFont(ofSize: entry.indentLevel > 0 ? 12.5 : 13)
+        let titleFont = NSFont.systemFont(ofSize: (entry.indentLevel > 0 ? 12.5 : 13) * textScale)
         let titleColor: NSColor = entry.task.isCompleted ? .tertiaryLabelColor : .labelColor
         let title = TaskTitleLinkLabel(wrappingLabelWithString: entry.task.title)
         title.font = titleFont
@@ -1561,7 +1644,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         if entry.isPending {
             // A queued edit of this task has not reached Google yet.
             let marker = NSImageView(
-                image: TaskMenuAppKit.symbol(PendingEditPresentation.pendingMarkerSymbol, pointSize: 11) ?? NSImage()
+                image: TaskMenuAppKit.symbol(PendingEditPresentation.pendingMarkerSymbol, pointSize: 11 * textScale) ?? NSImage()
             )
             marker.contentTintColor = .secondaryLabelColor
             marker.setAccessibilityLabel(PendingEditPresentation.pendingMarkerLabel)
@@ -1579,7 +1662,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
     /// otherwise the notes with whitespace collapsed.
     private func notesPreviewText() -> NSAttributedString? {
         let color: NSColor = entry.task.isCompleted ? .tertiaryLabelColor : .secondaryLabelColor
-        let font = NSFont.systemFont(ofSize: TaskRowNotesPreviewLayout.fontSize)
+        let font = NSFont.systemFont(ofSize: TaskRowNotesPreviewLayout.fontSize * textScale)
         if formatsMarkdown, let notes = entry.task.notes {
             return MarkdownNotesRenderer.preview(notes, font: font, color: color)
         }
@@ -1598,7 +1681,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
     ) {
         let label = TaskMenuAppKit.label(
             text.string,
-            font: .systemFont(ofSize: TaskRowNotesPreviewLayout.fontSize),
+            font: .systemFont(ofSize: TaskRowNotesPreviewLayout.fontSize * textScale),
             color: entry.task.isCompleted ? .tertiaryLabelColor : .secondaryLabelColor,
             lines: notesPreviewLines
         )
@@ -1614,7 +1697,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         NSLayoutConstraint.activate([
             label.topAnchor.constraint(
                 equalTo: titleLine.bottomAnchor,
-                constant: -TaskRowNotesPreviewLayout.titleOverlap
+                constant: -TaskRowNotesPreviewLayout.titleOverlap * textScale
             ),
             label.leadingAnchor.constraint(equalTo: title.leadingAnchor),
             label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -trailingInset)
@@ -1654,14 +1737,14 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
     private func dateView(_ dates: TaskRowDateLabel) -> NSView {
         let label = TaskMenuAppKit.label(
             dates.text,
-            font: .systemFont(ofSize: 11),
+            font: .systemFont(ofSize: 11 * textScale),
             color: color(for: dates.tone)
         )
         guard let flagTone = dates.flagTone else { return label }
 
         let flag = NSImageView()
         flag.image = NSImage(systemSymbolName: "flag.fill", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 9, weight: .regular))
+            .withSymbolConfiguration(.init(pointSize: 9 * textScale, weight: .regular))
         flag.contentTintColor = color(for: flagTone)
         // The label speaks for both dates.
         flag.setAccessibilityElement(false)

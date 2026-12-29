@@ -167,6 +167,7 @@ final class TaskListAppKitViewController: NSViewController {
             }
         }
         headerView.isDemoMode = appState.isDemoMode
+        headerView.makeTextSizeItem = { [appState] in TextSizeMenuItem.make(appState: appState) }
         headerView.onSignOut = { [appState] in
             guard appState.requiresSignOutConfirmation else {
                 appState.signOut()
@@ -936,6 +937,7 @@ final class TaskListAppKitViewController: NSViewController {
             _ = appState.sideBySideListsEnabled
             _ = appState.notesPreviewEnabled
             _ = appState.markdownNotesEnabled
+            _ = appState.taskTextScale
             // Row markers clear as Google confirms each queued edit.
             _ = appState.pendingEdits
             _ = appState.showsSupportCard

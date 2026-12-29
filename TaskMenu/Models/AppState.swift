@@ -417,6 +417,41 @@ final class AppState {
         }
     }
 
+    /// Text size of the task lists and the task editor, as a scale of the
+    /// normal size (one of `TaskTextSize.steps`). Persisted.
+    private(set) var taskTextScale: Double {
+        didSet {
+            userDefaults.set(taskTextScale, forKey: Constants.UserDefaults.taskTextScaleKey)
+        }
+    }
+
+    var canIncreaseTextSize: Bool { TaskTextSize.bigger(than: taskTextScale) != nil }
+    var canDecreaseTextSize: Bool { TaskTextSize.smaller(than: taskTextScale) != nil }
+    var isTextSizeNormal: Bool { taskTextScale == TaskTextSize.normal }
+
+    /// ⌘+: one step bigger; nothing at the largest size.
+    func increaseTextSize() {
+        guard let next = TaskTextSize.bigger(than: taskTextScale) else { return }
+        taskTextScale = next
+    }
+
+    /// ⌘−: one step smaller; nothing at the smallest size.
+    func decreaseTextSize() {
+        guard let next = TaskTextSize.smaller(than: taskTextScale) else { return }
+        taskTextScale = next
+    }
+
+    /// Picks the step closest to `scale`.
+    func setTextSize(_ scale: Double) {
+        taskTextScale = TaskTextSize.snapped(scale)
+    }
+
+    /// ⌘0: back to the normal size.
+    func resetTextSize() {
+        guard !isTextSizeNormal else { return }
+        taskTextScale = TaskTextSize.normal
+    }
+
     /// Two-pane popover preference. Persisted; off by default. Turning it on
     /// while signed in gives the secondary pane a list and loads it; turning
     /// it off tears nothing down, so the secondary remembers its selection.
@@ -859,6 +894,9 @@ final class AppState {
         self.markdownNotesEnabled = userDefaults.object(
             forKey: Constants.UserDefaults.markdownNotesEnabledKey
         ) as? Bool ?? true
+        self.taskTextScale = TaskTextSize.snapped(
+            userDefaults.object(forKey: Constants.UserDefaults.taskTextScaleKey) as? Double ?? TaskTextSize.normal
+        )
         self.isSignedIn = authService.isSignedIn
         self.googleAccountProfile = authService.accountProfile
         if isSignedIn {
