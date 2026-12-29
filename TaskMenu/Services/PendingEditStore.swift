@@ -35,6 +35,18 @@ struct PendingEditSnapshot: Codable, Sendable, Equatable {
         self.kept = kept.isEmpty ? nil : kept
         self.widgetCompletionIDs = widgetCompletionIDs.isEmpty ? nil : widgetCompletionIDs
     }
+
+    /// Takes one account's edits and conflicts out, as a snapshot of its own.
+    /// `widgetCompletionIDs` stay here: any snapshot may name them.
+    mutating func extract(accountID: String?, email: String?) -> PendingEditSnapshot {
+        let theirs = PendingEditSnapshot(
+            accountEmail: email,
+            queue: queue.extract { $0.accountID == accountID },
+            conflicts: conflicts.filter { $0.edit.accountID == accountID }
+        )
+        conflicts.removeAll { $0.edit.accountID == accountID }
+        return theirs
+    }
 }
 
 /// Edits an earlier session left unsent, found while another account signs in.

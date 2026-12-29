@@ -337,7 +337,29 @@ private final class TasksSettingsViewController: SettingsPaneViewController {
 
 @MainActor
 private final class AccountSettingsViewController: SettingsPaneViewController {
+    /// Holds the accounts' section, built again when they change.
+    private let accountList = NSStackView()
+    private var shownAccounts: [SignedInAccount] = []
+    private var isShowingBusyAccounts = false
+
     override func makeSections() -> [NSView] {
+        let single = SettingsSectionView(title: "Google Account", rows: [singleAccountRow()])
+        accountList.orientation = .vertical
+        accountList.spacing = 0
+        let more = moreSection()
+        onRefresh { [weak self] in
+            guard let self else { return }
+            single.isHidden = appState.hasSeveralAccounts
+            accountList.isHidden = !appState.hasSeveralAccounts
+            more.isHidden = !appState.canAddAccount
+            refreshAccountList()
+        }
+        return [single, accountList, more]
+    }
+
+    // MARK: One account
+
+    private func singleAccountRow() -> SettingsRowView {
         let button = SettingsButton(title: "") { [weak self] in
             guard let self else { return }
             // Demo mode holds no credentials, so there is nothing to revoke.
@@ -368,9 +390,119 @@ private final class AccountSettingsViewController: SettingsPaneViewController {
                 : appState.isDisconnecting ? "Disconnecting…" : "Disconnect…"
             button.hasDestructiveAction = !appState.isDemoMode
             button.isHidden = !appState.isSignedIn
-            button.isEnabled = !appState.isDisconnecting
+            button.isEnabled = !appState.isDisconnecting && !appState.isAddingAccount
         }
-        return [SettingsSectionView(title: "Google Account", rows: [row])]
+        return row
+    }
+
+    // MARK: Several accounts
+
+    private var isBusy: Bool { appState.isAddingAccount || appState.isDisconnecting }
+
+    private func refreshAccountList() {
+        let accounts = appState.hasSeveralAccounts ? appState.accounts : []
+        guard accounts != shownAccounts || isBusy != isShowingBusyAccounts else { return }
+        shownAccounts = accounts
+        isShowingBusyAccounts = isBusy
+        guard !accounts.isEmpty else {
+            accountList.setViews([], in: .top)
+            return
+        }
+        let table = SettingsAccountsListView(
+            accounts: accounts,
+            makeRow: { [weak self] in self?.accountRow($0) ?? NSView() },
+            onMove: { [appState] in appState.moveAccount($0, to: $1) }
+        )
+        let section = SettingsSectionView(
+            title: "Google Accounts",
+            content: table,
+            footer: "Drag to change the order of the list picker. The widget shows the default account."
+        )
+        accountList.setViews([section], in: .top)
+        section.widthAnchor.constraint(equalTo: accountList.widthAnchor).isActive = true
+    }
+
+    private func accountRow(_ account: SignedInAccount) -> NSView {
+        let menu = SettingsActionsMenuButton(
+            accessibilityLabel: "Actions for \(account.displayName)",
+            actions: accountActions(account)
+        )
+        menu.isEnabled = !isBusy
+        var controls: [NSView] = [menu]
+        if account.needsSignIn {
+            let signIn = SettingsButton(title: "Sign In Again…") { [appState] in
+                Task { await appState.addAccount(signingInAgainTo: account.id) }
+            }
+            signIn.isEnabled = !isBusy
+            controls.insert(signIn, at: 0)
+        }
+        let row = SettingsRowView(
+            title: account.displayName,
+            detail: account.needsSignIn
+                ? "Its lists are hidden until you sign in again"
+                : account.isDefault ? "Default" : "Connected to Google Tasks",
+            image: TaskMenuAppKit.symbol("person.crop.circle.fill", pointSize: 28),
+            control: NSStackView(views: controls)
+        )
+        row.isDetailAnError = account.needsSignIn
+        row.showsSeparator = account.id != shownAccounts.first?.id
+        return row
+    }
+
+    private func accountActions(_ account: SignedInAccount) -> [SettingsActionsMenuButton.Action?] {
+        let index = shownAccounts.firstIndex(of: account) ?? 0
+        return [
+            .init(title: "Make Default", isEnabled: !account.isDefault) { [appState] in
+                appState.setDefaultAccount(account.id)
+            },
+            .init(title: "Move Up", isEnabled: index > 0) { [appState] in
+                appState.moveAccount(account.id, to: index - 1)
+            },
+            .init(title: "Move Down", isEnabled: index < shownAccounts.count - 1) { [appState] in
+                appState.moveAccount(account.id, to: index + 1)
+            },
+            nil,
+            .init(title: "Remove…", isDestructive: true) { [weak self] in
+                self?.confirmRemove(account)
+            }
+        ]
+    }
+
+    // MARK: Add and disconnect
+
+    private func moreSection() -> SettingsSectionView {
+        let addButton = SettingsButton(title: "") { [appState] in
+            Task { await appState.addAccount() }
+        }
+        let addRow = SettingsRowView(title: "Add another Google account", control: addButton)
+        let disconnectButton = SettingsButton(title: "") { [weak self] in self?.confirmDisconnect() }
+        disconnectButton.hasDestructiveAction = true
+        let disconnectRow = SettingsRowView(title: "Disconnect all accounts", control: disconnectButton)
+        onRefresh { [appState] in
+            addButton.title = appState.isAddingAccount ? "Waiting for Google…" : "Add Account…"
+            addButton.isEnabled = !appState.isAddingAccount && !appState.isDisconnecting
+            addRow.detailText = appState.accountErrorMessage ?? "See its lists next to the ones you have."
+            addRow.isDetailAnError = appState.accountErrorMessage != nil
+            disconnectButton.title = appState.isDisconnecting ? "Disconnecting…" : "Disconnect All…"
+            disconnectButton.isEnabled = !appState.isAddingAccount && !appState.isDisconnecting
+            disconnectRow.isHidden = !appState.hasSeveralAccounts
+        }
+        return SettingsSectionView(rows: [addRow, disconnectRow])
+    }
+
+    private func confirmRemove(_ account: SignedInAccount) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Remove \(account.displayName)?"
+        alert.informativeText = AccountRemovalPresentation.message(
+            unsyncedChangeCount: appState.unsyncedChangeCount(forAccount: account.id)
+        )
+        alert.addButton(withTitle: "Remove")
+        alert.addButton(withTitle: "Cancel")
+        present(alert) { [appState] response in
+            guard response == .alertFirstButtonReturn else { return }
+            Task { await appState.removeAccount(account.id) }
+        }
     }
 
     private func confirmDisconnect() {
@@ -381,7 +513,9 @@ private final class AccountSettingsViewController: SettingsPaneViewController {
         }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Disconnect Google Account?"
+        alert.messageText = appState.hasSeveralAccounts
+            ? "Disconnect All Google Accounts?"
+            : "Disconnect Google Account?"
         alert.informativeText = "TaskMenu will clear its stored Google credentials and remove local task data from this Mac."
         alert.addButton(withTitle: "Disconnect")
         alert.addButton(withTitle: "Cancel")
@@ -389,6 +523,19 @@ private final class AccountSettingsViewController: SettingsPaneViewController {
             guard response == .alertFirstButtonReturn else { return }
             Task { await appState.disconnectGoogleAccount() }
         }
+    }
+}
+
+/// What removing one account asks first.
+enum AccountRemovalPresentation {
+    static func message(unsyncedChangeCount count: Int) -> String {
+        let base = "TaskMenu signs out of this account and revokes its access. "
+            + "Its tasks stay in Google Tasks, and your other accounts are not affected."
+        guard count > 0 else { return base }
+        let changes = count == 1
+            ? "1 change to it hasn’t reached Google Tasks yet and will be lost."
+            : "\(count) changes to it haven’t reached Google Tasks yet and will be lost."
+        return "\(changes) \(base)"
     }
 }
 
