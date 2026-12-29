@@ -849,6 +849,91 @@ final class GoogleAuthServiceTests: XCTestCase {
         XCTAssertNil(try shared.read(key: "refresh_token.222"))
         XCTAssertNil(try shared.read(key: "accounts"))
     }
+
+    // MARK: - Signing in to another account
+
+    /// Google's answers to a sign-in: the token response, then the profile.
+    private func respondToSignIn(
+        tokens: String = #"{"access_token":"third-access","refresh_token":"third-refresh","expires_in":3600}"#,
+        profile: String = #"{"email":"third@example.com","sub":"333"}"#
+    ) {
+        MockURLProtocol.requestHandler = { request in
+            let url = try XCTUnwrap(request.url)
+            let response = try XCTUnwrap(
+                HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+            )
+            let isTokenRequest = url.absoluteString == Constants.googleTokenURL
+            return (response, Data((isTokenRequest ? tokens : profile).utf8))
+        }
+    }
+
+    private func makeAuthenticator() -> MockWebAuthenticator {
+        MockWebAuthenticator { authURL, callbackScheme in
+            let state = try XCTUnwrap(queryItem("state", in: authURL))
+            return try XCTUnwrap(
+                URL(string: "\(callbackScheme):\(Constants.googleRedirectPath)?code=auth-code-value&state=\(state)")
+            )
+        }
+    }
+
+    func testSigningInToAnotherAccountStoresNothing() async throws {
+        let shared = try twoAccountKeychain()
+        respondToSignIn()
+        let authenticator = makeAuthenticator()
+        let auth = GoogleAuthService(
+            keychain: shared, session: MockURLProtocol.mockSession(), webAuthenticator: authenticator
+        )
+
+        let signIn = try await auth.signInAnotherAccount(email: "third@example.com")
+
+        XCTAssertEqual(signIn.account, GoogleAccount(id: "333", email: "third@example.com"))
+        XCTAssertEqual(signIn.tokens.refreshToken, "third-refresh")
+        let url = try XCTUnwrap(authenticator.requestedURL)
+        XCTAssertEqual(queryItem("prompt", in: url), "select_account consent")
+        XCTAssertEqual(queryItem("login_hint", in: url), "third@example.com")
+        XCTAssertEqual(auth.refreshToken, "first-refresh")
+        XCTAssertEqual(auth.accountProfile?.email, "first@example.com")
+        XCTAssertEqual(try shared.readString(key: "refresh_token"), "first-refresh")
+        XCTAssertNil(try shared.read(key: "refresh_token.333"))
+    }
+
+    func testAnIncompleteAnswerIsRefusedAndTheFirstAccountStaysSignedIn() async throws {
+        let withoutTasks = #"{"access_token":"a","refresh_token":"r","expires_in":3600,"scope":"openid email"}"#
+        let withoutRefresh = #"{"access_token":"a","expires_in":3600}"#
+        let complete = #"{"access_token":"a","refresh_token":"r","expires_in":3600}"#
+        let cases = [
+            (withoutTasks, #"{"email":"third@example.com","sub":"333"}"#),
+            (withoutRefresh, #"{"email":"third@example.com","sub":"333"}"#),
+            (complete, #"{"email":"third@example.com"}"#),
+        ]
+        for (tokens, profile) in cases {
+            let shared = try twoAccountKeychain()
+            respondToSignIn(tokens: tokens, profile: profile)
+            let auth = GoogleAuthService(
+                keychain: shared, session: MockURLProtocol.mockSession(), webAuthenticator: makeAuthenticator()
+            )
+
+            do {
+                _ = try await auth.signInAnotherAccount()
+                XCTFail("Expected a refusal of \(tokens) \(profile)")
+            } catch is GoogleAuthError {
+                // expected
+            }
+
+            XCTAssertTrue(auth.isSignedIn)
+            XCTAssertEqual(try shared.readString(key: "refresh_token"), "first-refresh")
+        }
+    }
+
+    func testReloadingPicksUpANewSignIn() throws {
+        let shared = try twoAccountKeychain()
+        let auth = GoogleAuthService(keychain: shared, slot: .added("222"))
+        try shared.save(key: "refresh_token.222", string: "renewed")
+
+        auth.reloadCredentials()
+
+        XCTAssertEqual(auth.refreshToken, "renewed")
+    }
 }
 
 @MainActor
