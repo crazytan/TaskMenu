@@ -12,13 +12,13 @@ import WidgetKit
 struct TaskListWidgetProvider: AppIntentTimelineProvider {
     private let store: TaskWidgetSnapshotStore
     private let keychain: any KeychainServiceProtocol
-    private let makeAPI: @Sendable () -> any TasksAPIProtocol
+    private let makeAPI: @Sendable (GoogleCredentialSlot) -> any TasksAPIProtocol
 
     init(
         store: TaskWidgetSnapshotStore = TaskWidgetSnapshotStore(),
         keychain: any KeychainServiceProtocol = KeychainService(accessGroup: SharedConstants.keychainAccessGroup),
-        makeAPI: @escaping @Sendable () -> any TasksAPIProtocol = {
-            GoogleTasksAPI(tokenProvider: WidgetGoogleAccessTokenProvider())
+        makeAPI: @escaping @Sendable (GoogleCredentialSlot) -> any TasksAPIProtocol = {
+            GoogleTasksAPI(tokenProvider: WidgetGoogleAccessTokenProvider(slot: $0))
         }
     ) {
         self.store = store
@@ -68,6 +68,7 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
             let entry = Self.unconfiguredEntry(family: context.family, sortOrder: configuration.sortOrder.sortOrder)
             return Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(30 * 60)))
         }
+        let slot = GoogleAccountStore(keychain: keychain).widgetSlot
         let content = await TaskWidgetTimelineLoader.loadLive(
             listID: list.id,
             listTitle: list.title,
@@ -76,7 +77,8 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
             rowBudget: Self.rowBudget(for: context.family),
             store: store,
             keychain: keychain,
-            api: makeAPI()
+            slot: slot,
+            api: makeAPI(slot)
         )
         let entry = TaskListWidgetEntry(date: Date(), family: context.family, content: content)
         return Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(30 * 60)))

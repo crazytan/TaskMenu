@@ -585,20 +585,23 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         return spacer
     }
 
-    /// The List row: every task list keyed by ID (two lists may share a
+    /// The List row: every task list of the account keyed by ID (two lists may share a
     /// title), built once at load like the rest of the meta rows. Enabled for
     /// top-level tasks when there is somewhere else to go; subtasks travel
     /// with their parent, so theirs stays disabled.
     private func configuredListPopup() -> NSPopUpButton {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        for list in appState.taskLists {
+        // Google can't move a task to another account's list.
+        let destinationIDs = Set(appState.moveDestinationLists(in: pane).map(\.id))
+        let lists = appState.taskLists.filter { $0.id == pane.selectedListId || destinationIDs.contains($0.id) }
+        for list in lists {
             let item = NSMenuItem(title: list.title, action: nil, keyEquivalent: "")
             item.representedObject = list.id
             menu.addItem(item)
         }
         listPopup.menu = menu
-        if let index = appState.taskLists.firstIndex(where: { $0.id == pane.selectedListId }) {
+        if let index = lists.firstIndex(where: { $0.id == pane.selectedListId }) {
             listPopup.selectItem(at: index)
         }
         listPopup.controlSize = .small
@@ -606,7 +609,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         listPopup.action = #selector(listPopupChanged(_:))
         listPopup.setAccessibilityLabel("List")
         let isTopLevel = task.parent == nil
-        listPopup.isEnabled = isTopLevel && appState.taskLists.count > 1
+        listPopup.isEnabled = isTopLevel && lists.count > 1
         listPopup.toolTip = isTopLevel ? "Move to another list" : "Subtasks move with their parent task"
         return listPopup
     }
