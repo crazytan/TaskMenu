@@ -72,6 +72,7 @@ The storage is ready for several accounts, but the app still signs in to one.
 
 - Due-date notifications are list-scoped using `DueDateNotificationService.identifier(forTaskID:listID:)`; `removeNotifications(forListID:)` removes a deleted list's pending and delivered reminders by `identifierPrefix(forListID:)`, including tasks the app never loaded.
 - Notification sync removes stale pending notifications for the active list; delivered notifications are removed only for tasks that are completed, gone, or no longer dated — never for still-incomplete overdue tasks. Sync work is serialized internally (FIFO), and at most 60 requests are scheduled per sync (soonest fire dates first) to stay under the system's 64-pending cap.
+- Under XCTest the default notification center does nothing, so an `AppState` built with its default services never asks for permission. `KeychainService` and the default widget publisher are kept apart the same way.
 - Reminder timing is 9 AM local time for future due dates, or an immediate short interval when today's 9 AM has passed.
 - MetricKit payloads are written under Application Support. Leave upload behavior unimplemented unless privacy and consent are explicitly handled.
 

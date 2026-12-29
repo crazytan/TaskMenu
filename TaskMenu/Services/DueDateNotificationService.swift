@@ -58,14 +58,16 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
     // syncs pick up the remainder as earlier ones fire.
     static let maxScheduledRequestCount = 60
 
-    private let center: any UserNotificationCenterClientProtocol
+    /// Internal (not `private`) so a test can check that the default is never
+    /// the real notification center under XCTest.
+    let center: any UserNotificationCenterClientProtocol
     private let calendar: Calendar
     private let now: @Sendable () -> Date
     private nonisolated(unsafe) let defaults: UserDefaults
     private let serialQueue = SerialTaskQueue()
 
     init(
-        center: any UserNotificationCenterClientProtocol = UserNotificationCenterClient(),
+        center: any UserNotificationCenterClientProtocol = Self.defaultCenter(),
         calendar: Calendar = .current,
         now: @escaping @Sendable () -> Date = Date.init,
         defaults: UserDefaults = .standard
@@ -74,6 +76,14 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
         self.calendar = calendar
         self.now = now
         self.defaults = defaults
+    }
+
+    /// Under XCTest, a center that does nothing, signed host or not: a signed
+    /// one would ask for permission and wait for an answer.
+    private static func defaultCenter() -> any UserNotificationCenterClientProtocol {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+            ? UserNotificationCenterClient()
+            : InertUserNotificationCenterClient()
     }
 
     func syncNotifications(for tasks: [TaskItem], in list: TaskList) async {
@@ -413,7 +423,20 @@ private actor SerialTaskQueue {
     }
 }
 
-private final class UserNotificationCenterClient: @unchecked Sendable, UserNotificationCenterClientProtocol {
+/// Notifications turned off: nothing is asked, scheduled or removed.
+private struct InertUserNotificationCenterClient: UserNotificationCenterClientProtocol {
+    func authorizationStatus() async -> NotificationAuthorizationStatus { .denied }
+    func requestAuthorization() async throws -> Bool { false }
+    func pendingNotificationRequests() async -> [PendingNotificationRequestData] { [] }
+    func deliveredNotificationIdentifiers() async -> [String] { [] }
+    func add(_ request: DueDateNotificationRequestData) async throws {}
+    func removePendingNotificationRequests(withIdentifiers identifiers: [String]) async {}
+    func removeDeliveredNotifications(withIdentifiers identifiers: [String]) async {}
+    func removeAllPendingNotificationRequests() async {}
+    func removeAllDeliveredNotifications() async {}
+}
+
+final class UserNotificationCenterClient: @unchecked Sendable, UserNotificationCenterClientProtocol {
     private let center: UNUserNotificationCenter
 
     init(center: UNUserNotificationCenter = .current()) {
