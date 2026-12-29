@@ -770,14 +770,14 @@ final class TaskListViewTests: XCTestCase {
         let menu = header.overflowMenu()
         #if DEBUG
         // Debug builds add the Force Offline switch; Release and AppStore do not.
-        let expected = ["Settings…", "Sign out", "Force Offline", "Quit"]
+        let expected = ["Settings…", "Support TaskMenu…", "Sign out", "Force Offline", "Quit"]
         #else
-        let expected = ["Settings…", "Sign out", "Quit"]
+        let expected = ["Settings…", "Support TaskMenu…", "Sign out", "Quit"]
         #endif
         XCTAssertEqual(menu.items.map(\.title), expected)
 
         header.isDemoMode = true
-        XCTAssertEqual(header.overflowMenu().items[1].title, "Exit demo")
+        XCTAssertEqual(header.overflowMenu().items[2].title, "Exit demo")
     }
 
     @MainActor

@@ -74,3 +74,30 @@ final class InMemoryKeychainService: KeychainServiceProtocol, @unchecked Sendabl
         storage.removeAll()
     }
 }
+
+/// Two signed-in accounts, both with expired access tokens: "111" in the first
+/// slot and "222" added later.
+func twoAccountKeychain() throws -> InMemoryKeychainService {
+    let keychain = InMemoryKeychainService(accessGroup: "shared-group")
+    let expired = String(Date(timeIntervalSince1970: 0).timeIntervalSince1970)
+    try keychain.save(key: "refresh_token", string: "first-refresh")
+    try keychain.save(key: "access_token", string: "first-access")
+    try keychain.save(key: "token_expiration", string: expired)
+    try keychain.save(
+        key: "account_profile",
+        data: JSONEncoder().encode(GoogleAccountProfile(email: "first@example.com", sub: "111"))
+    )
+    try keychain.save(key: "refresh_token.222", string: "second-refresh")
+    try keychain.save(key: "access_token.222", string: "second-access")
+    try keychain.save(key: "token_expiration.222", string: expired)
+    let list = GoogleAccountList(
+        accounts: [
+            GoogleAccount(id: "111", email: "first@example.com"),
+            GoogleAccount(id: "222", email: "second@example.com"),
+        ],
+        defaultAccountID: "111",
+        firstSlotAccountID: "111"
+    )
+    try keychain.save(key: "accounts", data: JSONEncoder().encode(list))
+    return keychain
+}

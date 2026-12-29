@@ -9,6 +9,9 @@ final class TaskListAppKitViewController: NSViewController {
     private let appState: AppState
     private let pane: TaskListPane
     private let onOpenSettings: () -> Void
+    private let onOpenSupport: () -> Void
+    /// The one-time thank-you card, while it is on screen.
+    private var supportCardView: SupportCardView?
     private let onRequestClose: () -> Void
     private let appStateObserver = TaskMenuAppStateObserver()
 
@@ -68,13 +71,14 @@ final class TaskListAppKitViewController: NSViewController {
     /// Whether to skip slide motion. Tests replace it; the app follows the
     /// Reduce Motion accessibility setting.
     var prefersReducedMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
-    /// Runs one navigation slide: applies `changes` (through `animator()`
-    /// proxies) over `duration` and calls `completion` when it ends. Tests
-    /// replace it to finish slides on demand instead of waiting on Core
-    /// Animation.
+    /// Runs one navigation slide: applies `changes` over `duration` and calls
+    /// `completion` when it ends. `changes(true)` goes through `animator()`
+    /// proxies, which only move while the screen is drawing; `changes(false)`
+    /// moves at once. Tests replace this to finish slides on demand, so they
+    /// also pass with the screen locked.
     var runDetailSlide: @MainActor (
         _ duration: TimeInterval,
-        _ changes: @escaping @MainActor () -> Void,
+        _ changes: @escaping @MainActor (_ animated: Bool) -> Void,
         _ completion: @escaping @MainActor () -> Void
     ) -> Void = TaskListAppKitViewController.animateDetailSlide
     private var hasPresentedCaptureDetail = false
@@ -90,11 +94,13 @@ final class TaskListAppKitViewController: NSViewController {
         appState: AppState,
         pane: TaskListPane,
         onOpenSettings: @escaping () -> Void,
+        onOpenSupport: @escaping () -> Void = {},
         onRequestClose: @escaping () -> Void
     ) {
         self.appState = appState
         self.pane = pane
         self.onOpenSettings = onOpenSettings
+        self.onOpenSupport = onOpenSupport
         self.onRequestClose = onRequestClose
         super.init(nibName: nil, bundle: nil)
     }
@@ -154,6 +160,7 @@ final class TaskListAppKitViewController: NSViewController {
             self?.selectList(listID)
         }
         headerView.onOpenSettings = onOpenSettings
+        headerView.onOpenSupport = onOpenSupport
         headerView.onRefresh = { [appState, pane] in
             Task {
                 await appState.refreshTasks(in: pane)
@@ -519,9 +526,9 @@ final class TaskListAppKitViewController: NSViewController {
         containerView.layoutSubtreeIfNeeded()
         isTransitioningDetail = true
         let parallaxOffset = -width * Self.listParallaxFactor
-        runDetailSlide(Self.detailTransitionDuration, {
-            front?.animator().constant = push ? 0 : width
-            back?.animator().constant = push ? parallaxOffset : 0
+        runDetailSlide(Self.detailTransitionDuration, { animated in
+            (animated ? front?.animator() : front)?.constant = push ? 0 : width
+            (animated ? back?.animator() : back)?.constant = push ? parallaxOffset : 0
         }, { [weak self] in
             completion()
             self?.isTransitioningDetail = false
@@ -543,13 +550,13 @@ final class TaskListAppKitViewController: NSViewController {
     /// completion hops back to the main actor.
     private static func animateDetailSlide(
         duration: TimeInterval,
-        changes: @escaping @MainActor () -> Void,
+        changes: @escaping @MainActor (_ animated: Bool) -> Void,
         completion: @escaping @MainActor () -> Void
     ) {
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = duration
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            changes()
+            changes(true)
         }, completionHandler: {
             Task { @MainActor in completion() }
         })
@@ -820,8 +827,34 @@ final class TaskListAppKitViewController: NSViewController {
         presentTaskDetail(for: task)
     }
 
+    /// Between the list and the add-task field, which stays where it is.
+    private func renderSupportCard() {
+        // With two lists, one card is enough.
+        let isShown = pane.id == .primary && appState.showsSupportCard
+        guard isShown != (supportCardView != nil) else { return }
+        if let supportCardView {
+            listPageView.removeArrangedSubview(supportCardView)
+            supportCardView.removeFromSuperview()
+            self.supportCardView = nil
+            return
+        }
+        let card = SupportCardView()
+        card.onLeaveTip = { [weak self] in
+            self?.appState.dismissSupportCard()
+            self?.onOpenSupport()
+        }
+        card.onDecline = { [weak self] in
+            self?.appState.dismissSupportCard()
+        }
+        let index = listPageView.arrangedSubviews.firstIndex(of: contentView).map { $0 + 1 }
+        listPageView.insertArrangedSubview(card, at: index ?? 0)
+        card.widthAnchor.constraint(equalTo: listPageView.widthAnchor).isActive = true
+        supportCardView = card
+    }
+
     private func renderListScreen() {
         presentTaskDetailForCaptureIfNeeded()
+        renderSupportCard()
         let listTitle = appState.selectedList(in: pane)?.title ?? "Tasks"
         // A list deleted or switched away from elsewhere (the other pane, a
         // refresh) takes its pending rename or question with it.
@@ -906,6 +939,7 @@ final class TaskListAppKitViewController: NSViewController {
             _ = appState.markdownNotesEnabled
             // Row markers clear as Google confirms each queued edit.
             _ = appState.pendingEdits
+            _ = appState.showsSupportCard
             #if DEBUG
             _ = appState.forcesOffline
             #endif

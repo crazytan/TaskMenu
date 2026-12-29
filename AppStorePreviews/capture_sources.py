@@ -6,16 +6,22 @@ no demo banner, and never a real Google account's tasks. The app prints the
 window it wants captured, so this grabs that exact window rather than trying to
 find it in a screenshot of the whole display.
 
-Run from the repository root after building Debug:
+Run from the repository root after building the App Store configuration:
 
     python3 AppStorePreviews/capture_sources.py
+
+`--app <path>` captures another build, for trying out a layout, and naming
+screens (`list task`) captures only those.
 """
 
 from __future__ import annotations
 
+import argparse
 import re
+import os
 import subprocess
 import sys
+import signal
 import tempfile
 import time
 from pathlib import Path
@@ -34,8 +40,7 @@ DESCRIPTOR = re.compile(
 
 def built_app() -> Path:
     # Capture from the App Store configuration so the shots match the shipping
-    # Mac App Store build: APP_STORE_BUILD compiles the donation section out of
-    # Settings, so a Debug capture would show controls
+    # Mac App Store build: a Debug capture has a Force Offline item and other text
     # the listing's build does not have (App Review rejects that under 2.3.3).
     settings = subprocess.run(
         [
@@ -54,30 +59,37 @@ def built_app() -> Path:
     raise SystemExit("Could not resolve BUILT_PRODUCTS_DIR; build the App Store scheme first.")
 
 
-def capture(app: Path, screen: str, destination: Path) -> None:
-    subprocess.run(["pkill", "-f", "TaskMenu/Contents/MacOS"], capture_output=True)
-    time.sleep(1)
-    process = subprocess.Popen(
-        [str(app / "Contents/MacOS/TaskMenu"), "--testing-window", "--capture", screen],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
+def require_unlocked_screen() -> None:
+    session = subprocess.run(["ioreg", "-n", "Root", "-d1", "-a"], capture_output=True, text=True).stdout
+    if re.search(r"<key>CGSSessionScreenIsLocked</key>\s*<true/>", session):
+        raise SystemExit("The screen is locked, and macOS doesn't capture windows then. Unlock it and re-run.")
+
+
+def grab_window(
+    app: Path, arguments: list[str], background: bool = False, settle: float = 3, fixed_width: bool = True
+) -> tuple[Image.Image, int]:
+    """Launch the testing window with these arguments and return a picture of
+    the window it announces, with its title bar height in pixels. Pass
+    `fixed_width=False` for a window that widens after it is announced."""
+    log = Path(tempfile.mkdtemp()) / "stdout.txt"
+    log.touch()
+    arguments = ["--testing-window", "--solid", *arguments]
+    # `open` lets the app come to the front, so its switches and selected
+    # segment are drawn in the accent color, unless it is told not to (-g).
+    subprocess.run(
+        ["open", "-n", *(["-g"] if background else []), "--stdout", str(log), str(app), "--args", *arguments],
+        check=True,
     )
     try:
         descriptor = None
         deadline = time.time() + 20
-        while time.time() < deadline:
-            line = process.stdout.readline()
-            if not line:
-                break
-            descriptor = DESCRIPTOR.search(line)
-            if descriptor:
-                break
+        while time.time() < deadline and not descriptor:
+            time.sleep(0.2)
+            descriptor = DESCRIPTOR.search(log.read_text())
         if not descriptor:
-            raise SystemExit(f"App did not report a capture window for '{screen}'.")
+            raise SystemExit(f"App did not report a capture window for '{' '.join(arguments)}'.")
 
         window_number = int(descriptor.group("window"))
-        titlebar = int(descriptor.group("titlebar"))
         scale = int(descriptor.group("scale"))
         expected_width = int(descriptor.group("width")) * scale
         if scale < 2:
@@ -86,42 +98,59 @@ def capture(app: Path, screen: str, destination: Path) -> None:
                 "screenshots. Move it to the Retina display and re-run."
             )
         # Let the seeded tasks land and the detail push finish animating.
-        time.sleep(3)
+        time.sleep(settle)
 
         # screencapture refuses to write dotfiles, so keep the scratch name plain.
         with tempfile.TemporaryDirectory() as scratch:
-            raw = Path(scratch) / f"raw-{screen}.png"
+            raw = Path(scratch) / "raw.png"
             # -o drops the drop shadow, so the crop is the window rect exactly.
             subprocess.run(
                 ["screencapture", "-x", "-o", f"-l{window_number}", str(raw)],
                 check=True,
             )
-            image = Image.open(raw).convert("RGB")
-            if image.width != expected_width:
+            # Keep the alpha: the window's rounded corners are transparent,
+            # and dropping it paints them black.
+            image = Image.open(raw).convert("RGBA")
+            if fixed_width and image.width != expected_width:
                 raise SystemExit(
                     f"Captured {image.width}px wide but the window is "
                     f"{expected_width}px at {scale}x; refusing to ship a rescaled shot."
                 )
-            if screen == "settings":
-                # Its tabs live in the title bar, so keep the whole window,
-                # with the transparent corners macOS gave it.
-                Image.open(raw).convert("RGBA").save(destination)
-            else:
-                image.crop((0, titlebar, image.width, image.height)).save(destination)
+            return image, int(descriptor.group("titlebar"))
     finally:
-        process.terminate()
+        # Only the copy launched here: same binary, same arguments.
+        command = re.escape(f"{app}/Contents/MacOS/TaskMenu {' '.join(arguments)}")
+        for pid in subprocess.run(
+            ["pgrep", "-f", f"^{command}$"], capture_output=True, text=True,
+        ).stdout.split():
+            os.kill(int(pid), signal.SIGTERM)
 
-    size = Image.open(destination).size
-    print(f"wrote {destination.relative_to(ROOT.parent)} ({size[0]}x{size[1]})")
+
+def capture(app: Path, screen: str, destination: Path) -> None:
+    # The list stays in the background, which keeps a blinking caret out of its
+    # add-task field.
+    image, titlebar = grab_window(app, ["--capture", screen], background=screen == "list")
+    # Settings has its tabs in the title bar, so keep the whole window, with the
+    # transparent corners macOS gave it.
+    if screen != "settings":
+        image = image.crop((0, titlebar, image.width, image.height))
+    image.save(destination)
+    print(f"wrote {destination.relative_to(ROOT.parent)} ({image.width}x{image.height})")
 
 
 def main() -> None:
-    app = built_app()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("screens", nargs="*", metavar="screen")
+    parser.add_argument("--app", type=Path)
+    options = parser.parse_args()
+    app = (options.app or built_app()).resolve()
     if not (app / "Contents/MacOS/TaskMenu").exists():
-        raise SystemExit(f"No built app at {app}; build the Debug scheme first.")
+        raise SystemExit(f"No built app at {app}; build the App Store scheme first.")
+    require_unlocked_screen()
     SOURCES.mkdir(exist_ok=True)
     for index, screen in enumerate(SCREENS, start=1):
-        capture(app, screen, SOURCES / f"{index:02d}-{screen}.png")
+        if not options.screens or screen in options.screens:
+            capture(app, screen, SOURCES / f"{index:02d}-{screen}.png")
 
 
 if __name__ == "__main__":

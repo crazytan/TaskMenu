@@ -61,6 +61,10 @@ enum Constants {
         /// Last list each pane showed, restored on launch when it still exists.
         static let primarySelectedListIdKey = "primarySelectedListId"
         static let secondarySelectedListIdKey = "secondarySelectedListId"
+        /// The one-time thank-you card (`SupportCard`).
+        static let supportCardFirstUseKey = "supportCardFirstUse"
+        static let supportCardCompletionsKey = "supportCardCompletions"
+        static let supportCardAnsweredKey = "supportCardAnswered"
     }
 
     enum Notifications {

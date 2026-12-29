@@ -51,6 +51,8 @@ enum TaskWidgetTimelineLoader {
     ///   - keychain: the shared-access-group Keychain, used only to clear
     ///     credentials on a definitive auth rejection; never read directly
     ///     here — token handling belongs to `api`'s injected token provider.
+    ///   - slot: the account `api` signs in with, the one whose credentials a
+    ///     rejection clears.
     ///   - api: the Google Tasks client for this one request. Production
     ///     passes `GoogleTasksAPI(tokenProvider: WidgetGoogleAccessTokenProvider())`;
     ///     tests pass a fake conforming to `TasksAPIProtocol`.
@@ -62,6 +64,7 @@ enum TaskWidgetTimelineLoader {
         rowBudget: Int,
         store: TaskWidgetSnapshotStore,
         keychain: any KeychainServiceProtocol,
+        slot: GoogleCredentialSlot = .first,
         api: any TasksAPIProtocol,
         now: Date = Date(),
         calendar: Calendar = .current
@@ -103,9 +106,9 @@ enum TaskWidgetTimelineLoader {
             return TaskWidgetEntryContent(status: .live, listID: listID, listTitle: resolvedTitle, sortOrder: sortOrder, projection: projection)
         } catch APIError.unauthorized {
             // Definitive rejection (or no valid refresh token at all): clear
-            // both the shared credentials and every cached task title so
+            // both this account's credentials and every cached task title so
             // nothing private survives in the widget.
-            try? keychain.deleteAll()
+            try? GoogleAccountStore(keychain: keychain).clearCredentials(in: slot)
             try? store.clear()
             return TaskWidgetEntryContent(status: .signedOut, listID: listID, listTitle: listTitle, sortOrder: sortOrder, projection: nil)
         } catch APIError.serverError(404, _) {

@@ -72,6 +72,13 @@ enum TaskMenuApp {
         return CaptureScreen(rawValue: arguments[flagIndex + 1])
     }
 
+    /// Whether to print the descriptor of the window to capture. `--capture`
+    /// always does. `--announce-window` does it for any other testing-window
+    /// state, which is how `AppStorePreviews/screenshot_tour.py` finds it.
+    static func announcesWindow(arguments: [String]) -> Bool {
+        captureScreen(arguments: arguments) != nil || arguments.contains("--announce-window")
+    }
+
     /// `--testing-window --settings <pane>` also opens Settings on that pane
     /// ("general", "tasks", "account" or "about").
     static func settingsPane(arguments: [String]) -> SettingsPane? {
@@ -208,6 +215,10 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         if let queueAPI, let queueNetwork {
             testingWindowNetworkToggle = TestingWindowNetworkToggle(api: queueAPI, monitor: queueNetwork)
         }
+        if arguments.contains("--support-card") {
+            userDefaults.set(Date.distantPast, forKey: Constants.UserDefaults.supportCardFirstUseKey)
+            userDefaults.set(SupportCard.requiredCompletions, forKey: Constants.UserDefaults.supportCardCompletionsKey)
+        }
         if arguments.contains("--sort-due-date") {
             state.taskSortOrder = .dueDate
         }
@@ -321,6 +332,18 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
     private var statusBarController: StatusBarController?
     private var testingWindowController: TestingWindowController?
     private var settingsWindowController: SettingsWindowController?
+    private var supportWindowController: SupportWindowController?
+    #if !DIRECT_DOWNLOAD_BUILD
+    private lazy var tipJar: TipJar = {
+        let jar = TipJar(
+            seller: TaskMenuApp.currentUIMode == .testingWindow
+                ? TestingWindowTipSeller(arguments: CommandLine.arguments)
+                : StoreKitTipSeller()
+        )
+        jar.onTip = { [appState] in appState.dismissSupportCard() }
+        return jar
+    }()
+    #endif
     private let metricKitService = MetricKitService()
 
     /// Buffers a widget deep link that arrives before `statusBarController`
@@ -442,6 +465,10 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         switch uiMode {
         case .menuBar:
             metricKitService.start()
+            #if !DIRECT_DOWNLOAD_BUILD
+            // Listens for tips that complete outside the Support window.
+            _ = tipJar
+            #endif
             statusBarController = StatusBarController(appState: appState)
             #if DIRECT_DOWNLOAD_BUILD
             // Creating the service starts Sparkle's daily check.
@@ -466,8 +493,12 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
                 showSettingsWindow(nil)
                 settingsWindowController?.select(settingsPane ?? .general)
             }
-            if TaskMenuApp.captureScreen != nil {
-                let captureWindow = TaskMenuApp.captureScreen == .settings
+            let showsSupport = CommandLine.arguments.contains("--support")
+            if showsSupport { showSupportWindow(nil) }
+            if TaskMenuApp.announcesWindow(arguments: CommandLine.arguments) {
+                let captureWindow = showsSupport
+                    ? supportWindowController?.window
+                    : TaskMenuApp.captureScreen == .settings || settingsPane != nil
                     ? settingsWindowController?.window
                     : testingWindowController?.window
                 if let captureWindow {
@@ -492,7 +523,55 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
 
         settingsWindowController?.showSettings()
     }
+
+    /// The Support window, from the "…" menu, the thank-you card or Settings.
+    @objc func showSupportWindow(_ sender: Any?) {
+        if supportWindowController == nil {
+            #if DIRECT_DOWNLOAD_BUILD
+            supportWindowController = SupportWindowController { [appState] in appState.dismissSupportCard() }
+            #else
+            supportWindowController = SupportWindowController(tipJar: tipJar)
+            #endif
+        }
+
+        supportWindowController?.showSupport()
+    }
 }
+
+#if !DIRECT_DOWNLOAD_BUILD
+/// Tips for testing-window launches, without the App Store. `--tips <outcome>`
+/// picks what happens: `offline` (no prices), or what a tip does (`pending`,
+/// `fails`, `cancelled`); otherwise a tip goes through.
+@MainActor
+private final class TestingWindowTipSeller: TipSelling {
+    var onTipCompleted: (() -> Void)?
+    private let outcome: String?
+
+    init(arguments: [String]) {
+        outcome = arguments.firstIndex(of: "--tips")
+            .flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
+    }
+
+    func offers() async throws -> [TipOffer] {
+        if outcome == "offline" { throw TipError.offline }
+        return [
+            TipOffer(id: "small", name: "Small Tip", price: "$2.99"),
+            TipOffer(id: "nice", name: "Nice Tip", price: "$4.99"),
+            TipOffer(id: "big", name: "Big Tip", price: "$9.99")
+        ]
+    }
+
+    func buy(_ offerID: String, in window: NSWindow?) async throws -> TipPurchaseResult {
+        try await Task.sleep(for: .milliseconds(700))
+        switch outcome {
+        case "pending": return .pending
+        case "cancelled": return .cancelled
+        case "fails": throw TipError.offline
+        default: return .completed
+        }
+    }
+}
+#endif
 
 /// Login-item stand-in for testing-window launches: the Settings switch flips
 /// an in-memory status instead of registering the build with

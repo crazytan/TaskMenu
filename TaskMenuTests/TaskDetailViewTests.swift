@@ -895,19 +895,11 @@ final class TaskDetailViewTests: XCTestCase {
                     }
                 }
                 check("start")
-                NSAnimationContext.runAnimationGroup { context in
-                    context.duration = 0
-                    changes()
-                }
-                // `animator()` applies even a zero-length change on a later
-                // run loop pass.
-                let constants = { self.constraintConstants(in: sliding.view) }
-                let before = constants()
-                let deadline = Date().addingTimeInterval(2)
-                while constants() == before, Date() < deadline {
-                    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-                }
-                XCTAssertNotEqual(constants(), before, "\(step): the slide moved")
+                // Not animated: a locked screen draws nothing, so an
+                // animation would never move there.
+                let before = self.constraintConstants(in: sliding.view)
+                changes(false)
+                XCTAssertNotEqual(self.constraintConstants(in: sliding.view), before, "\(step): the slide moved")
                 check("end")
                 checkedSlides += 1
                 completion()

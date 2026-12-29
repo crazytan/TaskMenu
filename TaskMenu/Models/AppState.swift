@@ -819,6 +819,9 @@ final class AppState {
     @ObservationIgnored private var takenWidgetCompletions: [UUID: String] = [:]
     /// Reports network path changes; nil means "always online".
     private let networkMonitor: (any NetworkPathMonitoring)?
+    /// The one-time thank-you card. Demo mode neither counts toward it nor
+    /// shows it.
+    private let supportCard: SupportCard
 
     /// In-memory cache of visible tasks keyed by task list.
     private var taskCacheByListID: [String: [TaskItem]] = [:]
@@ -876,6 +879,7 @@ final class AppState {
         self.pendingEditStore = pendingEditStore
         self.widgetPendingCompletions = widgetPendingCompletions
         self.networkMonitor = networkMonitor
+        self.supportCard = SupportCard(userDefaults: userDefaults)
         self.menuBarCountRefreshInterval = menuBarCountRefreshInterval
         self.currentAppVersion = currentAppVersion
         let trimmedBuildCommit = currentBuildCommit?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -926,6 +930,24 @@ final class AppState {
         networkMonitor?.start { [weak self] isSatisfied in
             self?.networkPathChanged(isSatisfied: isSatisfied)
         }
+    }
+
+    var showsSupportCard: Bool { isSignedIn && !isDemoMode && supportCard.isShown }
+
+    /// The popover is opening, the only time the card may appear.
+    func updateSupportCard() {
+        guard isSignedIn, !isDemoMode else { return }
+        supportCard.popoverOpened(at: currentDate())
+    }
+
+    /// The card was answered, or a tip was left without it.
+    func dismissSupportCard() {
+        supportCard.answer()
+    }
+
+    private func countForSupportCard(isCompleted: Bool) {
+        guard !isDemoMode else { return }
+        supportCard.taskToggled(isCompleted: isCompleted)
     }
 
     private var signInTask: Task<Void, Never>?
@@ -1054,10 +1076,13 @@ final class AppState {
     }
 
     func refreshGoogleAccountProfileIfNeeded() async {
-        guard isSignedIn, !isDemoMode, googleAccountProfile == nil else { return }
+        guard isSignedIn, !isDemoMode,
+              googleAccountProfile == nil || authService.needsAccountIdentification else { return }
         let generation = sessionGeneration
         await authService.refreshAccountProfile()
-        guard generation == sessionGeneration, isSignedIn else { return }
+        // If Google refused the sign-in, the profile is gone from the service.
+        // Keep the email: the sign-out that follows saves unsent edits under it.
+        guard generation == sessionGeneration, isSignedIn, authService.isSignedIn else { return }
         googleAccountProfile = authService.accountProfile
         widgetSnapshotPublisher.setAccountKey(TaskWidgetAccountKey.make(email: googleAccountProfile?.email))
         let hasClaimedEdits = claimKeptEdits()
@@ -1929,6 +1954,8 @@ final class AppState {
             }
         }
 
+        countForSupportCard(isCompleted: updated.isCompleted)
+
         if shouldQueueEdit(to: listId, changing: [original.id] + cascadedChildren.map(\.id)) {
             queueEdit(.update(listID: listId, before: original, after: updated))
             for (child, completedChild) in zip(cascadedChildren, completedChildren) {
@@ -1979,6 +2006,7 @@ final class AppState {
             // cascaded child updates. Only the status field is rewound, and
             // only while it still holds the optimistic value, so edits
             // committed while the request was in flight survive the revert.
+            countForSupportCard(isCompleted: original.isCompleted)
             commitTaskChange(to: listId) { tasks in
                 revertOptimisticCompletion(from: updated, to: original, in: &tasks)
                 for (child, completedChild) in zip(cascadedChildren, completedChildren) {

@@ -58,18 +58,6 @@ curl -fsS "https://itunes.apple.com/lookup?id=6763780237&country=us" |
    version shown in App Store Connect. Never guess it: Step 2 depends on it. Also
    ask whether a version is already waiting for review there.
 
-6. Check that CI passed on the commit being released, `origin/main`:
-
-```bash
-git fetch origin main
-gh run list --workflow ci.yml --commit "$(git rev-parse origin/main)"
-```
-
-   Wait for a queued run. Read a failed one (`gh run view {id}`) before going on:
-   a test failure blocks the release, while "The job was not acquired by Runner"
-   means GitHub had no free Mac and needs `gh run rerun {id}`. Never go on with a
-   failure you can't explain.
-
 If validation fails, explain the specific problem and ask for a corrected
 version. Do not proceed until validation passes.
 
@@ -103,7 +91,7 @@ git log --no-merges --format='%h %s' "v{previous}..HEAD" -- TaskMenu TaskMenuWid
      fixes to features App Store users never had, and anything a later version
      replaced. Use the current names for things.
    - Leave out what the App Store build doesn't have: update checks and alerts,
-     "Skip This Version", the donation link, the DMG and Homebrew.
+     "Skip This Version", Buy Me a Coffee, the DMG and Homebrew.
    - Write plain text, since App Store Connect shows Markdown literally. The
      limit is 4,000 characters (`wc -m`); aim for well under half of that.
    - Don't name other companies' products, such as the apps that app links open.
@@ -261,6 +249,8 @@ values must never be uploaded to the App Store.
 Do this on every release, even when the docs look current. Cloudflare Pages
 publishes `docs/` as soon as `main` is pushed, so text and images about
 unreleased features wait on a branch. If there is such a branch, merge it now.
+For the first release after 1.9.0, that is `support-window-site`; see "The first
+release with tips" in `docs/RELEASING.md`.
 
 1. List what changed since the last release: the new `CHANGELOG.md` section, plus
    what already changed in the docs.
@@ -285,9 +275,17 @@ git diff "v{previous}" -- README.md docs/index.html docs/support.html docs/priva
 grep -niE "unreleased|source builds?|coming soon|not yet|upcoming" README.md docs/*.html
 ```
 
-5. Look at every image in `docs/assets/` and `screenshots/` next to the current
-   app, launched with `--testing-window` (see `AGENTS.md`). List the UI changes
-   since each image was made:
+5. Take the screenshot tour of the App Store build made above. It opens every
+   main screen on made-up tasks and takes a little over a minute. The Mac must be
+   unlocked, and the windows can come to the front:
+
+```bash
+python3 AppStorePreviews/screenshot_tour.py
+```
+
+   Look at each picture in `build/screenshot-tour/` for layout faults, cut-off text
+   and old wording, in light and dark. Then compare every image in `docs/assets/`
+   and `screenshots/` with it. List the UI changes since each image was made:
 
 ```bash
 for image in docs/assets/task-*.png screenshots/*.png; do
@@ -309,8 +307,8 @@ grep -ohE 'https?://[^]"<>) ]+' README.md docs/*.html | sort -u | grep -v 'img.s
 
    Some sites refuse scripts; open those in a browser before calling them broken.
 7. Show the user a short table: each changelog entry, where the docs mention it,
-   and what you changed or why nothing was needed. Add any new screenshots. Wait
-   for approval.
+   and what you changed or why nothing was needed. Add the tour's
+   `contact-sheet.png` and any new screenshots. Wait for approval.
 
 ### App Store preview images
 
@@ -339,7 +337,8 @@ The images are gitignored. Only a copy change is committed, with the release.
 
 ## Step 6: Commit, Tag, and Push
 
-Only reach this step after build and tests pass.
+Only reach this step after build and tests pass. Item 3 tests again, on the
+commit itself.
 
 1. Stage only release files:
 
@@ -354,13 +353,52 @@ git add project.yml CHANGELOG.md TaskMenu.xcodeproj AppStorePreviews/generate_pr
 git commit -m "Release v{version}"
 ```
 
-3. Create an annotated tag:
+3. Test that exact commit. Pushes to `main` don't run the checks on GitHub, so this
+   run is what clears the release. `git status --short` must print nothing first:
+
+```bash
+git status --short
+git rev-parse HEAD
+
+python3 scripts/test_app_store_connect.py
+python3 scripts/test_generate_appcast.py
+./scripts/verify_update_signature.swift --self-test
+
+xcodegen generate
+xcodegen generate --spec project-direct.yml
+for project in TaskMenu TaskMenuDirect; do
+  xcodebuild test \
+    -project "$project.xcodeproj" \
+    -scheme TaskMenu \
+    -configuration Debug \
+    -destination "platform=macOS" \
+    CODE_SIGN_IDENTITY="" \
+    CODE_SIGNING_REQUIRED=NO \
+    CODE_SIGN_STYLE=Manual \
+    DEVELOPMENT_TEAM="" || { echo "$project FAILED"; break; }
+done
+```
+
+   Both projects must end in `** TEST SUCCEEDED **`, and `git status --short` must
+   still print nothing. If anything fails, stop. A fix is a new commit, which needs
+   this whole step again. Tell the user the commit and the test counts.
+
+   To check on GitHub as well, push `main` without the tag, which also publishes
+   the website, then run the same checks there. They can wait a long time for a
+   Mac, and "The job was not acquired by Runner" means GitHub had none free:
+
+```bash
+gh workflow run ci.yml --ref main
+gh run list --workflow ci.yml --commit "$(git rev-parse HEAD)"
+```
+
+4. Create an annotated tag:
 
 ```bash
 git tag -a "v{version}" -m "TaskMenu v{version}"
 ```
 
-4. Push main and the tag:
+5. Push main and the tag:
 
 ```bash
 git push origin main "v{version}"
@@ -453,7 +491,8 @@ release with Sparkle" in `docs/RELEASING.md` for the cask changes.
 
 Installed direct-download copies only see the release once it is in the update
 feed. Run this on the user's Mac, which holds the update signing key, from
-`main` with the release commit. macOS may ask the user to allow access to the key.
+`main` with the release commit. macOS asks the user to allow `sign_update` to use
+the key, so they have to be at the Mac; Allow, not Always Allow, keeps it asking.
 
 ```bash
 scripts/stage_appcast.sh "{version}"
@@ -479,21 +518,25 @@ scripts/stage_appcast.sh --check-live
 
 ## Step 8: Update the Mac App Store
 
-This runs on the user's Mac, which has Xcode signed in to their developer account
-and the real `Config.xcconfig`. A problem here doesn't undo the DMG release:
+This runs on the user's Mac, which has the signing certificates and profiles, the
+App Store Connect API key and the real `Config.xcconfig`. A problem here doesn't undo the DMG release:
 report it and keep Step 7 going.
 
 | Part | Who |
 | --- | --- |
-| Archive, check, preview images, What's New text | Claude |
-| Upload the build | Claude, after the user's yes, using the account signed in to Xcode |
-| Certificates, profiles, agreements, sign-in | User |
-| Fill in the version in App Store Connect | User, with the text and images Claude prepared |
+| Archive, check, preview images, What's New, description, review notes | Claude |
+| Upload the build | Claude, after the user's yes, with the API key |
+| Keychain prompts, certificates, profiles, agreements, sign-in | User |
+| Fill in the version draft in App Store Connect, attach the build | Claude, with the API key |
+| App Privacy answers, release timing | User |
 | Submit for Review | User |
 
-Never ask for an Apple password, sign-in code or API key. If the user asks Claude
-to fill in App Store Connect in a browser where they are already signed in, do
-that, but leave Submit for Review to them.
+Never ask for an Apple password, sign-in code or API key. `scripts/app_store_connect.py`
+reads the key from a config file on the release Mac that `--config` or
+`APP_STORE_CONNECT_CONFIG` names; its location is private, so it isn't in this
+repository. Never open, print or copy the key. The upload below uses the same config. If no config is set up, give the
+user the text and images to fill in by hand. Never submit a version for review or
+release one, through the API or a browser: that is always the user's step.
 
 ### Archive and check
 
@@ -522,7 +565,8 @@ for key in CFBundleShortVersionString CFBundleVersion GITCommitHash GOOGLE_CLIEN
   plutil -extract "$key" raw "$APP/Contents/Info.plist"
 done
 
-# Must report pass: no Sparkle, no update settings, no donation link.
+# Must report pass: no Sparkle, no update settings, no Buy Me a Coffee link, StoreKit linked, and a widget
+# with a CFBundleDisplayName, without which Apple refuses the upload.
 scripts/verify_app.sh --channel appstore --app "$APP"
 ```
 
@@ -535,36 +579,75 @@ scripts/verify_app.sh --channel appstore --app "$APP"
    uploaded build can't be deleted and its build number can't be used again. An
    earlier yes to the release covers this only if it mentioned the App Store.
 
+   macOS can ask for the login password when `productbuild` signs the installer, so
+   the user has to be at the Mac. If the in-app update isn't signed yet, sign it in
+   the same sitting. An unanswered prompt times out; ask the user and try again.
+
 ```bash
-xcodebuild -exportArchive \
-  -archivePath build/TaskMenu-AppStore.xcarchive \
-  -exportOptionsPlist scripts/AppStoreExportOptions.plist \
-  -exportPath build/app-store-export
+(
+  set -a; . "$APP_STORE_CONNECT_CONFIG"; set +a
+  xcodebuild -exportArchive \
+    -archivePath build/TaskMenu-AppStore.xcarchive \
+    -exportOptionsPlist scripts/AppStoreExportOptions.plist \
+    -exportPath build/app-store-export \
+    -allowProvisioningUpdates \
+    -authenticationKeyPath "$APP_STORE_CONNECT_KEY_PATH" \
+    -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" \
+    -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID"
+)
 ```
 
-   If it fails on sign-in, certificates or provisioning profiles, don't add
-   `-allowProvisioningUpdates`. Run `open build/TaskMenu-AppStore.xcarchive` and
-   ask the user to choose Distribute App -> App Store Connect in the Organizer,
-   which can create what is missing. If it fails on the build number, see
-   "Uploading another build" below.
+   The options file signs manually, with the certificates and the two App Store
+   profiles it names. Don't switch it to automatic: the API key isn't allowed to use
+   cloud signing, and it fails with "Cloud signing permission error". If a
+   certificate or profile is missing or expired, stop and follow "Mac App Store
+   signing" in `docs/RELEASING.md`. If it fails on the build number, see "Uploading
+   another build" below.
 
 ### Fill in and submit
 
-4. Apple takes a few minutes or more to process the build, then emails the user.
-   Give the user this list, with the What's New text and the image folder:
-   - Open TaskMenu in [App Store Connect](https://appstoreconnect.apple.com/apps/6763780237)
-     and add a macOS version `{version}`.
-   - Paste the What's New text.
-   - If the images were redone, replace the screenshots with the three
-     `2880x1800` PNGs in `AppStorePreviews/`.
-   - Update the description if it uses old names or misses a major feature. Offer
-     the new wording.
-   - Update the App Privacy answers and review notes if the release changed what
-     data the app handles or how a reviewer signs in. The review notes should
-     mention "Explore the Demo", which needs no Google account.
-   - Select build `{build}`, choose how it is released after approval, then click
-     Add for Review and Submit for Review.
-5. Report the App Store version as submitted, not released. It is live when the
+If `docs/RELEASING.md` still has a section "The first release with tips", follow it
+too. It has a sandbox purchase to do before the upload, which needs the user, and the
+three tips must go into the same submission as the version.
+
+The draft can be filled in before the build is uploaded.
+
+4. Put the approved files in one folder, such as `scratch/app-store/{version}/`:
+   `whats-new.txt`, `description.txt`, `review-notes.txt` and the three `2880x1800`
+   PNGs from `AppStorePreviews/`. Start the description and review notes from the
+   live ones, which `backup` saves:
+
+```bash
+python3 scripts/app_store_connect.py status
+python3 scripts/app_store_connect.py backup --out scratch/app-store/backups
+```
+
+   - Update the description if it uses old names or misses a major feature.
+   - Keep the parts of the review notes that are still true, and correct the rest:
+     how to use "Explore the Demo" without a Google account, why there is no demo
+     account, the guideline 4.8 argument, and how to quit.
+   - Show the user any wording they haven't approved yet.
+5. See what would change, then apply it. `--apply` saves a backup, creates the
+   version if needed, replaces the text and screenshots, and reads them back. It
+   stops if another version is in progress; ask the user then.
+
+```bash
+python3 scripts/app_store_connect.py fill --version {version} --from scratch/app-store/{version}
+python3 scripts/app_store_connect.py fill --version {version} --from scratch/app-store/{version} --apply
+```
+
+6. Apple takes a few minutes or more to process an uploaded build. Then attach it:
+
+```bash
+python3 scripts/app_store_connect.py attach-build --version {version} --build {build} --apply
+```
+
+7. Ask the user to open TaskMenu in
+   [App Store Connect](https://appstoreconnect.apple.com/apps/6763780237), look
+   through the draft, check how it is released after approval, then click Add for
+   Review and Submit for Review. Tell them if the release changed what data the app
+   handles, since the App Privacy answers then need updating too.
+8. Report the App Store version as submitted, not released. It is live when the
    Step 1 lookup shows `{version}`.
 
 ### If App Review rejects it

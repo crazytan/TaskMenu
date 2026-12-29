@@ -305,6 +305,29 @@ final class AppStateSignOutWithQueueTests: OfflineEditTestCase {
         XCTAssertEqual(writes, [])
     }
 
+    /// Opening Settings asks Google which account this is, which can be the
+    /// request that finds the session revoked.
+    func testARejectedProfileRequestKeepsTheOwnerOfUnsentEdits() async throws {
+        saveProfile("me@example.com")
+        try keychain.save(key: Constants.Keychain.expirationKey, string: "0")
+        MockURLProtocol.requestHandler = { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!
+            return (response, Data(#"{"error":"invalid_grant"}"#.utf8))
+        }
+        let state = await makeOfflineState()
+        try await queueTwoEdits(in: state)
+
+        await state.refreshGoogleAccountProfileIfNeeded()
+        XCTAssertEqual(state.googleAccountProfile?.email, "me@example.com")
+        await api.failWrite(startingWith: "update t2", with: APIError.unauthorized)
+        await goOnline(state)
+
+        XCTAssertFalse(state.isSignedIn)
+        XCTAssertEqual(editStore.snapshot?.accountEmail, "me@example.com")
+        await state.completeSignIn(profile: GoogleAccountProfile(email: "someone.else@example.com"))
+        XCTAssertEqual(state.otherAccountEdits?.count, 2)
+    }
+
     // MARK: Another account signs in while edits wait
 
     private let someoneElse = GoogleAccountProfile(email: "someone.else@example.com")
