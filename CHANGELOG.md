@@ -16,8 +16,8 @@
 
 ### Fixed
 - Signing out while TaskMenu is still asking Google for your account's email no longer leaves that email in the Keychain.
-- Signing out while TaskMenu is renewing its access to Google no longer leaves a token in the Keychain.
 - The widget has the display name the Mac App Store requires. The App Store build of 1.9.0 already includes this.
+- Signing out while TaskMenu is renewing its access to Google no longer leaves a token in the Keychain.
 
 ## v1.9.0 (2026-12-28)
 
