@@ -96,4 +96,5 @@ xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenu \
 - Mark test classes `@MainActor` when they touch `AppState`, `GoogleAuthService`, AppKit, or other main-actor helpers.
 - Keychain tests must use unique service names or the in-memory XCTest path to avoid cross-test contamination.
 - The default widget publisher isolation test must pass with signed and unsigned hosts; a resolved App Group identifier is valid, but the publisher's store must remain container-less under XCTest.
+- The `StoreKitTipSellerTests` need a signed test host. Apple's local test store refuses an unsigned one, and StoreKit then waits for an App Store sign-in. CI signs ad hoc with `.github/ci.entitlements`, which leaves out the App Group and keychain group because they need a provisioning profile.
 - When changing source file membership, regenerate with `xcodegen generate` before running tests.
