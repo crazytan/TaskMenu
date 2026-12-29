@@ -65,6 +65,19 @@ The App Store half writes three PNGs at `2880x1800`, plus resized copies in:
 All exported images are RGB PNGs sized for Apple's accepted macOS screenshot
 requirements.
 
+## Screenshot tour
+
+```bash
+python3 AppStorePreviews/screenshot_tour.py
+```
+
+Photographs every main screen, not only the three in the listing, so a release can
+be looked through in one go: sign-in, demo, task editor, lists, offline states and
+each Settings tab, some of them in dark too. It uses the same capture code on
+made-up tasks, and writes one PNG per screen plus `contact-sheet.png` to
+`build/screenshot-tour/`, which is gitignored. Name screens to take only those, and
+add one by extending `TOUR` in the script.
+
 ## Copy rules
 
 Headline and subhead copy must not name another company's product. App Review
@@ -73,7 +86,7 @@ keep brand names out of the preview text and the App Store subtitle alike.
 
 ## Dependencies
 
-Both scripts need Pillow:
+The scripts need Pillow:
 
 ```bash
 python3 -m pip install Pillow

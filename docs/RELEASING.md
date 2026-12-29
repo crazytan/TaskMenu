@@ -159,7 +159,7 @@ xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenu \
   -destination "platform=macOS"
 ```
 
-5. Check `README.md`, the website and the screenshots against everything that changed since the last release, and against the app itself. The `release` skill has the steps. The website publishes as soon as `docs/` reaches `main`, so keep text and images about unreleased features on a branch until now.
+5. Check `README.md`, the website and the screenshots against everything that changed since the last release, and against the app itself. The `release` skill has the steps, starting with `python3 AppStorePreviews/screenshot_tour.py`, which photographs every main screen on made-up tasks. The website publishes as soon as `docs/` reaches `main`, so keep text and images about unreleased features on a branch until now.
 6. Check that CI passed on the commit you are releasing, then commit and push to `main`.
 7. Create and push the release tag. Never move or reuse a pushed tag; fix a bad release with a new patch version:
 

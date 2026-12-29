@@ -285,9 +285,17 @@ git diff "v{previous}" -- README.md docs/index.html docs/support.html docs/priva
 grep -niE "unreleased|source builds?|coming soon|not yet|upcoming" README.md docs/*.html
 ```
 
-5. Look at every image in `docs/assets/` and `screenshots/` next to the current
-   app, launched with `--testing-window` (see `AGENTS.md`). List the UI changes
-   since each image was made:
+5. Take the screenshot tour of the App Store build made above. It opens every
+   main screen on made-up tasks and takes a little over a minute. The Mac must be
+   unlocked, and the windows can come to the front:
+
+```bash
+python3 AppStorePreviews/screenshot_tour.py
+```
+
+   Look at each picture in `build/screenshot-tour/` for layout faults, cut-off text
+   and old wording, in light and dark. Then compare every image in `docs/assets/`
+   and `screenshots/` with it. List the UI changes since each image was made:
 
 ```bash
 for image in docs/assets/task-*.png screenshots/*.png; do
@@ -309,8 +317,8 @@ grep -ohE 'https?://[^]"<>) ]+' README.md docs/*.html | sort -u | grep -v 'img.s
 
    Some sites refuse scripts; open those in a browser before calling them broken.
 7. Show the user a short table: each changelog entry, where the docs mention it,
-   and what you changed or why nothing was needed. Add any new screenshots. Wait
-   for approval.
+   and what you changed or why nothing was needed. Add the tour's
+   `contact-sheet.png` and any new screenshots. Wait for approval.
 
 ### App Store preview images
 

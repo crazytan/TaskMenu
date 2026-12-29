@@ -72,6 +72,13 @@ enum TaskMenuApp {
         return CaptureScreen(rawValue: arguments[flagIndex + 1])
     }
 
+    /// Whether to print the descriptor of the window to capture. `--capture`
+    /// always does. `--announce-window` does it for any other testing-window
+    /// state, which is how `AppStorePreviews/screenshot_tour.py` finds it.
+    static func announcesWindow(arguments: [String]) -> Bool {
+        captureScreen(arguments: arguments) != nil || arguments.contains("--announce-window")
+    }
+
     /// `--testing-window --settings <pane>` also opens Settings on that pane
     /// ("general", "tasks", "account" or "about").
     static func settingsPane(arguments: [String]) -> SettingsPane? {
@@ -456,8 +463,8 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
                 showSettingsWindow(nil)
                 settingsWindowController?.select(settingsPane ?? .general)
             }
-            if TaskMenuApp.captureScreen != nil {
-                let captureWindow = TaskMenuApp.captureScreen == .settings
+            if TaskMenuApp.announcesWindow(arguments: CommandLine.arguments) {
+                let captureWindow = TaskMenuApp.captureScreen == .settings || settingsPane != nil
                     ? settingsWindowController?.window
                     : testingWindowController?.window
                 if let captureWindow {
