@@ -86,7 +86,8 @@ around it:
   files in `scratch/issue-11-desktop-widget/CONTRACT.md`'s "Target
   membership" section: `TaskItem.swift`, `TaskList.swift`,
   `TaskSortOrder.swift`, `TaskOrdering.swift`, `DateFormatting.swift`,
-  `SharedConstants.swift`, `KeychainService.swift`, `TasksAPIProtocol.swift`,
+  `SharedConstants.swift`, `GoogleAccountList.swift`,
+  `GoogleAccountStore.swift`, `KeychainService.swift`, `TasksAPIProtocol.swift`,
   `GoogleTasksAPI.swift`, `AccessTokenProviding.swift`,
   `GoogleTokenRefresher.swift`, `WidgetGoogleAccessTokenProvider.swift` — all
   already declared in `project.yml`'s `TaskMenuWidget` target sources.

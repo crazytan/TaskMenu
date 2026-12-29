@@ -1022,7 +1022,8 @@ final class AppState {
     }
 
     func refreshGoogleAccountProfileIfNeeded() async {
-        guard isSignedIn, !isDemoMode, googleAccountProfile == nil else { return }
+        guard isSignedIn, !isDemoMode,
+              googleAccountProfile == nil || authService.needsAccountIdentification else { return }
         let generation = sessionGeneration
         await authService.refreshAccountProfile()
         guard generation == sessionGeneration, isSignedIn else { return }

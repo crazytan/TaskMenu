@@ -209,6 +209,22 @@ final class CompleteTaskIntentTests: XCTestCase {
         XCTAssertTrue(store.read().lists.isEmpty)
     }
 
+    func testAuthFailureOfOneAccountKeepsTheOthers() async throws {
+        let store = makeStore()
+        seedSignedInList(store, tasks: [TaskWidgetTaskSnapshot(id: "t1", title: "Buy milk", position: "1")])
+        let keychain = try twoAccountKeychain()
+        let api = FakeTasksAPI()
+        api.setTaskCompletedResults["t1"] = .failure(APIError.unauthorized)
+
+        _ = await TaskWidgetCompletionCoordinator.complete(
+            listID: "list-1", taskID: "t1", store: store, keychain: keychain, slot: .added("222"), api: api
+        )
+
+        XCTAssertNil(try keychain.readString(key: "refresh_token.222"))
+        XCTAssertEqual(try keychain.readString(key: "refresh_token"), "first-refresh")
+        XCTAssertEqual(try GoogleAccountStore(keychain: keychain).accountList().accounts.map(\.id), ["111", "222"])
+    }
+
     func testTaskNotInCachedListRefusesToMutate() async {
         let store = makeStore()
         seedSignedInList(store, tasks: [TaskWidgetTaskSnapshot(id: "t1", title: "Buy milk", position: "1")])

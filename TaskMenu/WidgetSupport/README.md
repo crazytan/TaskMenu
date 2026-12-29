@@ -131,10 +131,10 @@ Consequences:
 - Every type here must be `Codable` (where persisted) and `Sendable`, and
   must compile clean under `SWIFT_STRICT_CONCURRENCY: complete`.
 - Keep dependencies limited to Foundation, plus the specific existing files
-  the CONTRACT allow-lists for the widget target: the models `TaskItem`,
-  `TaskList`, `TaskSortOrder`, `TaskOrdering`, `DateFormatting`,
+  the CONTRACT allow-lists for the widget target: the models `GoogleAccountList`,
+  `TaskItem`, `TaskList`, `TaskSortOrder`, `TaskOrdering`, `DateFormatting`,
   `SharedConstants`, and — now that the Slice 2 token-provider refactor has
-  landed — the services `KeychainService.swift` (`KeychainServiceProtocol`),
+  landed — the services `GoogleAccountStore.swift`, `KeychainService.swift` (`KeychainServiceProtocol`),
   `TasksAPIProtocol.swift` (`TasksAPIProtocol`, `APIError`),
   `GoogleTasksAPI.swift`, `AccessTokenProviding.swift`,
   `GoogleTokenRefresher.swift`, and `WidgetGoogleAccessTokenProvider.swift`.
