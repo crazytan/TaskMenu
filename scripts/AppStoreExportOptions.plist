@@ -9,7 +9,18 @@
 	<key>teamID</key>
 	<string>V82M9YX8BR</string>
 	<key>signingStyle</key>
-	<string>automatic</string>
+	<string>manual</string>
+	<key>signingCertificate</key>
+	<string>Apple Distribution</string>
+	<key>installerSigningCertificate</key>
+	<string>3rd Party Mac Developer Installer</string>
+	<key>provisioningProfiles</key>
+	<dict>
+		<key>dev.crazytan.TaskMenu</key>
+		<string>TaskMenu Mac App Store 2026-09-27</string>
+		<key>dev.crazytan.TaskMenu.Widget</key>
+		<string>TaskMenu Widget Mac App Store 2026-09-27</string>
+	</dict>
 	<key>uploadSymbols</key>
 	<true/>
 	<key>manageAppVersionAndBuildNumber</key>

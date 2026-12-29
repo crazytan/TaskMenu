@@ -461,7 +461,8 @@ release with Sparkle" in `docs/RELEASING.md` for the cask changes.
 
 Installed direct-download copies only see the release once it is in the update
 feed. Run this on the user's Mac, which holds the update signing key, from
-`main` with the release commit. macOS may ask the user to allow access to the key.
+`main` with the release commit. macOS asks the user to allow `sign_update` to use
+the key, so they have to be at the Mac; Allow, not Always Allow, keeps it asking.
 
 ```bash
 scripts/stage_appcast.sh "{version}"
@@ -487,15 +488,15 @@ scripts/stage_appcast.sh --check-live
 
 ## Step 8: Update the Mac App Store
 
-This runs on the user's Mac, which has Xcode signed in to their developer account
-and the real `Config.xcconfig`. A problem here doesn't undo the DMG release:
+This runs on the user's Mac, which has the signing certificates and profiles, the
+App Store Connect API key and the real `Config.xcconfig`. A problem here doesn't undo the DMG release:
 report it and keep Step 7 going.
 
 | Part | Who |
 | --- | --- |
 | Archive, check, preview images, What's New, description, review notes | Claude |
-| Upload the build | Claude, after the user's yes, using the account signed in to Xcode |
-| Certificates, profiles, agreements, sign-in | User |
+| Upload the build | Claude, after the user's yes, with the API key |
+| Keychain prompts, certificates, profiles, agreements, sign-in | User |
 | Fill in the version draft in App Store Connect, attach the build | Claude, with the API key |
 | App Privacy answers, release timing | User |
 | Submit for Review | User |
@@ -503,7 +504,7 @@ report it and keep Step 7 going.
 Never ask for an Apple password, sign-in code or API key. `scripts/app_store_connect.py`
 reads the key from a config file on the release Mac that `--config` or
 `APP_STORE_CONNECT_CONFIG` names; its location is private, so it isn't in this
-repository. Never open, print or copy the key. If no config is set up, give the
+repository. Never open, print or copy the key. The upload below uses the same config. If no config is set up, give the
 user the text and images to fill in by hand. Never submit a version for review or
 release one, through the API or a browser: that is always the user's step.
 
@@ -534,7 +535,8 @@ for key in CFBundleShortVersionString CFBundleVersion GITCommitHash GOOGLE_CLIEN
   plutil -extract "$key" raw "$APP/Contents/Info.plist"
 done
 
-# Must report pass: no Sparkle, no update settings, no donation link.
+# Must report pass: no Sparkle, no update settings, no donation link, and a widget
+# with a CFBundleDisplayName, without which Apple refuses the upload.
 scripts/verify_app.sh --channel appstore --app "$APP"
 ```
 
@@ -547,18 +549,30 @@ scripts/verify_app.sh --channel appstore --app "$APP"
    uploaded build can't be deleted and its build number can't be used again. An
    earlier yes to the release covers this only if it mentioned the App Store.
 
+   macOS can ask for the login password when `productbuild` signs the installer, so
+   the user has to be at the Mac. If the in-app update isn't signed yet, sign it in
+   the same sitting. An unanswered prompt times out; ask the user and try again.
+
 ```bash
-xcodebuild -exportArchive \
-  -archivePath build/TaskMenu-AppStore.xcarchive \
-  -exportOptionsPlist scripts/AppStoreExportOptions.plist \
-  -exportPath build/app-store-export
+(
+  set -a; . "$APP_STORE_CONNECT_CONFIG"; set +a
+  xcodebuild -exportArchive \
+    -archivePath build/TaskMenu-AppStore.xcarchive \
+    -exportOptionsPlist scripts/AppStoreExportOptions.plist \
+    -exportPath build/app-store-export \
+    -allowProvisioningUpdates \
+    -authenticationKeyPath "$APP_STORE_CONNECT_KEY_PATH" \
+    -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" \
+    -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID"
+)
 ```
 
-   If it fails on sign-in, certificates or provisioning profiles, don't add
-   `-allowProvisioningUpdates`. Run `open build/TaskMenu-AppStore.xcarchive` and
-   ask the user to choose Distribute App -> App Store Connect in the Organizer,
-   which can create what is missing. If it fails on the build number, see
-   "Uploading another build" below.
+   The options file signs manually, with the certificates and the two App Store
+   profiles it names. Don't switch it to automatic: the API key isn't allowed to use
+   cloud signing, and it fails with "Cloud signing permission error". If a
+   certificate or profile is missing or expired, stop and follow "Mac App Store
+   signing" in `docs/RELEASING.md`. If it fails on the build number, see "Uploading
+   another build" below.
 
 ### Fill in and submit
 

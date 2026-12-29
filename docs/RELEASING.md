@@ -16,7 +16,7 @@ The widget's App Group and shared Keychain access group entitlements make a prov
 No profiles for 'dev.crazytan.TaskMenu' were found
 ```
 
-This is a one-time portal action **only the Apple Developer account owner can perform** (Certificates, Identifiers & Profiles at [developer.apple.com/account/resources](https://developer.apple.com/account/resources/identifiers/list)). No agent, script, or CI job in this repository registers portal identifiers or runs `xcodebuild -allowProvisioningUpdates`; see `scratch/issue-11-desktop-widget/OWNER-ACTIONS.md` for the full handoff. Register, in this order:
+This is a one-time portal action **only the Apple Developer account owner can perform** (Certificates, Identifiers & Profiles at [developer.apple.com/account/resources](https://developer.apple.com/account/resources/identifiers/list)). No agent, script, or CI job in this repository registers portal identifiers, and only the App Store upload runs `xcodebuild -allowProvisioningUpdates`, with manual signing; see `scratch/issue-11-desktop-widget/OWNER-ACTIONS.md` for the full handoff. Register, in this order:
 
 1. **App Group**: `group.dev.crazytan.TaskMenu.shared` (Identifiers → App Groups).
 2. **App ID** `dev.crazytan.TaskMenu` (the main app): enable **App Groups** (assign the group above) and **Keychain Sharing**.
@@ -309,13 +309,33 @@ Archive with the dedicated scheme:
 xcodebuild archive -project TaskMenu.xcodeproj -scheme "TaskMenu (App Store)" -configuration AppStore -destination "platform=macOS" -archivePath build/TaskMenu-AppStore.xcarchive
 ```
 
-Then upload the archive, either through Xcode's Organizer (Distribute App -> App Store Connect) or from the command line with the account signed in to Xcode:
+Then upload the archive. `APP_STORE_CONNECT_CONFIG` names the API key config described under "Filling in the App Store version" below:
 
 ```bash
-xcodebuild -exportArchive -archivePath build/TaskMenu-AppStore.xcarchive -exportOptionsPlist scripts/AppStoreExportOptions.plist -exportPath build/app-store-export
+(
+  set -a; . "$APP_STORE_CONNECT_CONFIG"; set +a
+  xcodebuild -exportArchive -archivePath build/TaskMenu-AppStore.xcarchive \
+    -exportOptionsPlist scripts/AppStoreExportOptions.plist -exportPath build/app-store-export \
+    -allowProvisioningUpdates -authenticationKeyPath "$APP_STORE_CONNECT_KEY_PATH" \
+    -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID"
+)
 ```
 
-This command uploads the build straight away, and an uploaded build number can't be used again. Use the Organizer when a certificate or profile is missing, since it can create them. Both apply the Mac App Distribution signing and the App Store provisioning profile — the App Store provisioning profile from "One-time Apple Developer portal setup" above, which must carry the App Group and Keychain Sharing capabilities for both `dev.crazytan.TaskMenu` and `dev.crazytan.TaskMenu.Widget` or the archive step fails the same way the Developer ID path does. Before uploading, run the "Verifying the embedded widget extension" checks above against this archive's `.app` too.
+This command uploads the build straight away, and an uploaded build number can't be used again. Before uploading, run the "Verifying the embedded widget extension" checks above against this archive's `.app` too.
+
+### Mac App Store signing
+
+`scripts/AppStoreExportOptions.plist` signs manually with what is installed on the release Mac:
+
+- the **Apple Distribution** certificate, for the app and widget
+- the **3rd Party Mac Developer Installer** certificate, for the package
+- the Mac App Store profiles **TaskMenu Mac App Store 2026-09-27** and **TaskMenu Widget Mac App Store 2026-09-27**, which carry the App Group and Keychain Sharing capabilities and expire on 2027-04-16
+
+Automatic signing doesn't work here: the API key isn't allowed to use cloud signing, and the export fails with "Cloud signing permission error". After renewing a profile, install it and update its name in the options file.
+
+Someone has to be at the Mac during a release, because macOS can ask for the login password when `productbuild` signs the App Store package, and asks again when `sign_update` signs the in-app update.
+
+Apple refuses an upload whose widget has no `CFBundleDisplayName`, so `scripts/verify_app.sh` checks for it.
 
 To confirm the gating held before uploading, check the archived app. It must report `pass`:
 
