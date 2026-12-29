@@ -167,7 +167,6 @@ final class TaskListAppKitViewController: NSViewController {
             }
         }
         headerView.isDemoMode = appState.isDemoMode
-        headerView.makeTextSizeItem = { [appState] in TextSizeMenuItem.make(appState: appState) }
         headerView.onSignOut = { [appState] in
             guard appState.requiresSignOutConfirmation else {
                 appState.signOut()

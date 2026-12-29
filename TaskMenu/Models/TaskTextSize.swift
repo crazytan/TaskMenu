@@ -27,7 +27,7 @@ enum TaskTextSize {
         return steps.last { $0 < current }
     }
 
-    /// "115%", for the menu.
+    /// "115%", for Settings.
     static func percentLabel(_ scale: Double) -> String {
         "\(Int((snapped(scale) * 100).rounded()))%"
     }

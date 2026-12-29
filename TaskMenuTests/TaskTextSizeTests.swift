@@ -3,7 +3,7 @@ import XCTest
 @testable import TaskMenu
 
 /// The text size of the task lists and editor: its steps, how it is saved,
-/// what grows with it, the menu and shortcuts, and what a change must keep.
+/// what grows with it, the Settings row and shortcuts, and what a change must keep.
 @MainActor
 final class TaskTextSizeTests: XCTestCase {
     private var userDefaults: UserDefaults!
@@ -357,34 +357,37 @@ final class TaskTextSizeTests: XCTestCase {
         }
     }
 
-    // MARK: - Menu and shortcuts
+    // MARK: - Settings and shortcuts
 
-    func testTheMenuShowsTheSizeAndChangesIt() throws {
+    func testTheSettingsRowShowsTheSizeAndChangesIt() async throws {
         let state = makeState()
-        let submenu = try XCTUnwrap(TextSizeMenuItem.make(appState: state).submenu)
-        XCTAssertEqual(
-            submenu.items.map { $0.isSeparatorItem ? "-" : $0.title },
-            ["Bigger", "Smaller", "Default Size", "-", "Now 100%"]
-        )
-        XCTAssertEqual(submenu.items.map(\.isEnabled).prefix(3), [true, true, false])
+        let settings = SettingsWindowController(appState: state)
+        settings.select(.tasks)
+        let window = try XCTUnwrap(settings.window)
+        windows.append(window)
+        let content = try XCTUnwrap(window.contentView)
+        let row = try XCTUnwrap(descendants(SettingsRowView.self, in: content).first { $0.title == "Text size" })
+        let popUp = try XCTUnwrap(descendants(SettingsPopUpButton.self, in: row).first)
+        XCTAssertEqual(popUp.itemTitles, ["80%", "90%", "100%", "115%", "130%", "150%"])
+        XCTAssertEqual(popUp.titleOfSelectedItem, "100%")
 
-        submenu.performActionForItem(at: 0)
-        XCTAssertEqual(state.taskTextScale, 1.15)
+        popUp.selectItem(withTitle: "130%")
+        XCTAssertTrue(popUp.sendAction(popUp.action, to: popUp.target))
+        XCTAssertEqual(state.taskTextScale, 1.3)
+        XCTAssertEqual(makeState().taskTextScale, 1.3)
 
-        state.setTextSize(1.5)
-        let largest = try XCTUnwrap(TextSizeMenuItem.make(appState: state).submenu)
-        XCTAssertEqual(largest.items.map(\.isEnabled).prefix(3), [false, true, true])
-        XCTAssertEqual(largest.items.last?.title, "Now 150%")
+        // A shortcut used in the popover shows in an open Settings window.
+        state.resetTextSize()
+        await settle()
+        XCTAssertEqual(popUp.titleOfSelectedItem, "100%")
     }
 
-    func testThePopoverOffersTheMenuAndAnswersTheShortcuts() async throws {
+    func testThePopoverAnswersTheShortcuts() async throws {
         let state = makeState()
         state.isSignedIn = true
         state.hasCompletedInitialTaskLoad = true
         let popover = TaskPopoverViewController(appState: state, onRequestClose: {}, clearsWindowBackground: false)
         host(popover)
-        let header = try XCTUnwrap(descendants(TaskListHeaderView.self, in: popover.view).first)
-        XCTAssertEqual(header.overflowMenu().items.prefix(2).map(\.title), ["Settings…", "Text Size"])
 
         // As from ⌘+ with the caret in the filter field.
         let list = try XCTUnwrap(popover.children.first)

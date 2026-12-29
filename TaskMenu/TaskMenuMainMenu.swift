@@ -125,9 +125,9 @@ enum TaskMenuMainMenu {
         return menu
     }
 
-    /// Text size of the task lists and editor. The popover's "…" menu lists
-    /// the same commands. `TaskPopoverViewController` answers them, so they do
-    /// nothing in Settings.
+    /// Text size of the task lists and editor, also in Settings > Tasks.
+    /// `TaskPopoverViewController` answers these, so they do nothing while
+    /// Settings is in front.
     private static func makeViewMenu() -> NSMenu {
         let menu = NSMenu(title: "View")
 

@@ -273,6 +273,16 @@ private final class TasksSettingsViewController: SettingsPaneViewController {
                     isOn: { [appState] in appState.reduceTransparency },
                     onChange: { [appState] in appState.reduceTransparency = $0 }
                 ),
+                popUpRow(
+                    "Text size",
+                    detail: "For tasks and the task editor. Press ⌘+, ⌘− or ⌘0 in the popover to change it there.",
+                    options: TaskTextSize.steps.map(TaskTextSize.percentLabel),
+                    selectedIndex: { [appState] in TaskTextSize.steps.firstIndex(of: appState.taskTextScale) },
+                    onChange: { [appState] index in
+                        guard TaskTextSize.steps.indices.contains(index) else { return }
+                        appState.setTextSize(TaskTextSize.steps[index])
+                    }
+                ),
                 popoverSizeRow()
             ]),
             SettingsSectionView(title: "Notes", rows: [

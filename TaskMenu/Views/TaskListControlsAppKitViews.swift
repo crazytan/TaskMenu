@@ -28,9 +28,6 @@ final class TaskListHeaderView: NSView {
     var onRequestDeleteList: (() -> Void)?
     /// Retitles the sign-out item, which leaves the demo instead.
     var isDemoMode = false
-    /// Builds the "…" menu's Text Size item, fresh each time so it shows the
-    /// current size.
-    var makeTextSizeItem: (() -> NSMenuItem)?
     /// Selected state of the two-column layout button.
     var isSideBySideEnabled = false {
         didSet { updateLayoutButton() }
@@ -566,9 +563,6 @@ final class TaskListHeaderView: NSView {
         menu.addItem(ClosureMenuItem(title: "Settings…") { [weak self] in
             self?.onOpenSettings?()
         })
-        if let makeTextSizeItem {
-            menu.addItem(makeTextSizeItem())
-        }
         menu.addItem(ClosureMenuItem(title: "Support TaskMenu…") { [weak self] in
             self?.onOpenSupport?()
         })
