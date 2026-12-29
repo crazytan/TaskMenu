@@ -14,6 +14,7 @@
 - Sign-ins are now stored per account, in preparation for several Google accounts. Nothing changes on screen, and you stay signed in.
 
 ### Fixed
+- Signing out while TaskMenu is still asking Google for your account's email no longer leaves that email in the Keychain.
 - The widget has the display name the Mac App Store requires. The App Store build of 1.9.0 already includes this.
 
 ## v1.9.0 (2026-12-28)

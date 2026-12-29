@@ -1026,7 +1026,9 @@ final class AppState {
               googleAccountProfile == nil || authService.needsAccountIdentification else { return }
         let generation = sessionGeneration
         await authService.refreshAccountProfile()
-        guard generation == sessionGeneration, isSignedIn else { return }
+        // If Google refused the sign-in, the profile is gone from the service.
+        // Keep the email: the sign-out that follows saves unsent edits under it.
+        guard generation == sessionGeneration, isSignedIn, authService.isSignedIn else { return }
         googleAccountProfile = authService.accountProfile
         widgetSnapshotPublisher.setAccountKey(TaskWidgetAccountKey.make(email: googleAccountProfile?.email))
         let hasClaimedEdits = claimKeptEdits()

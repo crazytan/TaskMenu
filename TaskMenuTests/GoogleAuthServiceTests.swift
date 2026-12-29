@@ -722,6 +722,32 @@ final class GoogleAuthServiceTests: XCTestCase {
         XCTAssertEqual(list.slot(of: "111"), .first)
     }
 
+    func testSigningOutDuringTheProfileRequestLeavesNothingBehind() async throws {
+        try keychain.save(key: "refresh_token", string: "refresh")
+        try keychain.save(key: "access_token", string: "access")
+        try keychain.save(key: "token_expiration", string: String(Date().addingTimeInterval(3600).timeIntervalSince1970))
+        let started = expectation(description: "profile requested")
+        let answer = DispatchSemaphore(value: 0)
+        MockURLProtocol.requestHandler = { request in
+            started.fulfill()
+            _ = answer.wait(timeout: .now() + 10)
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, Data(#"{"email":"tan@example.com","sub":"111"}"#.utf8))
+        }
+        let auth = GoogleAuthService(keychain: keychain, session: MockURLProtocol.mockSession())
+        let request = Task { await auth.refreshAccountProfile() }
+        await fulfillment(of: [started], timeout: 10)
+
+        auth.signOut()
+        answer.signal()
+        await request.value
+
+        XCTAssertNil(auth.accountProfile)
+        for key in ["refresh_token", "access_token", "account_profile", "accounts"] {
+            XCTAssertNil(try keychain.read(key: key), key)
+        }
+    }
+
     func testAddedAccountSignsInFromItsOwnItems() async throws {
         let shared = try twoAccountKeychain()
         respond()

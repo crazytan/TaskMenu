@@ -379,7 +379,10 @@ final class GoogleAuthService: Sendable {
     func refreshAccountProfile() async {
         do {
             let token = try await validAccessToken()
-            accountProfile = try await fetchAccountProfile(accessToken: token)
+            let profile = try await fetchAccountProfile(accessToken: token)
+            // Signed out meanwhile: saving it would put the account back.
+            guard accessToken == token else { return }
+            accountProfile = profile
             saveAccountProfile()
         } catch {
             logger.error("Failed to load Google account profile: \(error.localizedDescription)")
