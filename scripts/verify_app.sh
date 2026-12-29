@@ -54,6 +54,9 @@ linked="$(otool -L "$executable")"
 sparkle_files="$(find "$app/Contents" -iname '*sparkle*' -o -name Autoupdate -o -name Updater.app -o -name Installer.xpc)"
 
 if [[ "$channel" == appstore ]]; then
+  # App Store Connect refuses an upload whose widget has no display name.
+  plutil -extract CFBundleDisplayName raw "$app/Contents/PlugIns/TaskMenuWidget.appex/Contents/Info.plist" >/dev/null 2>&1 ||
+    die "the widget has no CFBundleDisplayName"
   [[ -z "$sparkle_files" ]] || die "Sparkle is in the App Store build"
   ! grep -qi sparkle <<<"$linked" || die "the App Store build links Sparkle"
   for key in SUFeedURL SUPublicEDKey SUEnableInstallerLauncherService SUEnableAutomaticChecks; do
