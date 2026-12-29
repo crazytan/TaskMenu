@@ -1381,9 +1381,6 @@ private final class CompletedGroupCellView: NSTableCellView {
     }
 }
 
-/// Inline "add subtask" row shown under a parent task. Enter creates the
-/// subtask and keeps the field open for the next one; an empty Enter or Escape
-/// closes it.
 /// What the inline subtask field holds while its row is reloaded at another
 /// text size. No selection means it did not have focus.
 private struct SubtaskComposerDraft {
@@ -1391,6 +1388,9 @@ private struct SubtaskComposerDraft {
     let selection: NSRange?
 }
 
+/// Inline "add subtask" row shown under a parent task. Enter creates the
+/// subtask and keeps the field open for the next one; an empty Enter or Escape
+/// closes it.
 @MainActor
 private final class SubtaskComposerCellView: NSTableCellView {
     var onCommit: ((String) -> Void)?
