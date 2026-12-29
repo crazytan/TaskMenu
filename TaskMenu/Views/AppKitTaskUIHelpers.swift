@@ -10,6 +10,11 @@ enum TaskMenuMetrics {
     /// Popover width while two panes are shown: two panes plus the divider.
     static var sideBySidePopoverWidth: CGFloat { popoverWidth * 2 + paneDividerWidth }
     static let signedInPopoverHeight: CGFloat = 480
+    /// The signed-in popover's size until it is dragged, and the least it
+    /// can be dragged to.
+    static func minimumPopoverSize(sideBySide: Bool) -> NSSize {
+        NSSize(width: sideBySide ? sideBySidePopoverWidth : popoverWidth, height: signedInPopoverHeight)
+    }
     static let signedOutPopoverHeight: CGFloat = 324
     static let loadingPopoverHeight: CGFloat = 180
     static let errorStripHeight: CGFloat = 34

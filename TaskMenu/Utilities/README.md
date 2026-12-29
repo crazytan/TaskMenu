@@ -19,6 +19,7 @@ Utilities are shared low-level helpers. Keep this folder dependency-light and av
 - `menuBarCounterModeKey` stores `MenuBarCounterMode.rawValue` (`off` / `openTasks` / `dueToday`); unknown values fall back to Off.
 - `reduceTransparencyKey` stores the solid popover background preference (off by default).
 - `sideBySideListsEnabledKey` backs the two-pane popover preference (`AppState.sideBySideListsEnabled`, off by default); covered in `SideBySidePanesTests`.
+- `popoverSizeKey` and `sideBySidePopoverSizeKey` hold the size the user dragged the popover to, as `[width, height]`, for one and for two panes, with the same height in both; covered in `PopoverResizingTests`.
 - `primarySelectedListIdKey` and `secondarySelectedListIdKey` remember the list each pane showed. They are restored in `AppState.init` and validated by `reconcilePaneSelections()` once the account's lists load, so an id for a deleted list is dropped rather than shown.
 
 ## Date Formatting

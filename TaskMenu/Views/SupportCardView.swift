@@ -6,12 +6,20 @@ import AppKit
 final class SupportCardView: NSView {
     var onLeaveTip: (() -> Void)?
     var onDecline: (() -> Void)?
+    private let message = TaskMenuAppKit.label(
+        "TaskMenu is free and open source. If it helps you, you can leave a tip.",
+        font: .systemFont(ofSize: 15),
+        lines: 0
+    )
 
     init() {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        // Without this the pane would shrink around the card's text.
-        widthAnchor.constraint(equalToConstant: TaskMenuMetrics.popoverWidth).isActive = true
+        // Without this the pane would shrink around the card's text. A
+        // minimum, so that the card doesn't hold a bigger popover back.
+        let minimumWidth = widthAnchor.constraint(greaterThanOrEqualToConstant: TaskMenuMetrics.popoverWidth)
+        minimumWidth.priority = .defaultHigh
+        minimumWidth.isActive = true
 
         // The list scrolls under this line, like under the header's.
         let separator = TaskMenuAppKit.separator()
@@ -39,13 +47,7 @@ final class SupportCardView: NSView {
         heart.setContentHuggingPriority(.required, for: .horizontal)
         heart.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        let message = TaskMenuAppKit.label(
-            "TaskMenu is free and open source. If it helps you, you can leave a tip.",
-            font: .systemFont(ofSize: 15),
-            lines: 0
-        )
-        // The pane is 320 wide; what the card's margins and the heart leave.
-        message.preferredMaxLayoutWidth = 222
+        message.preferredMaxLayoutWidth = Self.messageWidth(in: TaskMenuMetrics.popoverWidth)
         message.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let top = NSStackView(views: [heart, message])
@@ -78,6 +80,15 @@ final class SupportCardView: NSView {
         // The list gives up the room, not the card.
         setContentHuggingPriority(.required, for: .vertical)
         setContentCompressionResistancePriority(.required, for: .vertical)
+    }
+
+    /// What the card's margins and the heart leave for the text.
+    private static func messageWidth(in width: CGFloat) -> CGFloat { width - 98 }
+
+    override func layout() {
+        let width = Self.messageWidth(in: max(bounds.width, TaskMenuMetrics.popoverWidth))
+        if message.preferredMaxLayoutWidth != width { message.preferredMaxLayoutWidth = width }
+        super.layout()
     }
 
     @available(*, unavailable)

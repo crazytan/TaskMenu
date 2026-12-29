@@ -108,6 +108,23 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertEqual(makeState().menuBarCounterMode, .dueToday)
     }
 
+    func testResetBringsBackThePopoverSizes() async throws {
+        controller.select(.tasks)
+        let button = try control(SettingsButton.self, titled: "Reset popover size")
+        XCTAssertFalse(button.isEnabled)
+        appState.setPopoverSize(CGSize(width: 500, height: 600), sideBySide: false)
+        appState.setPopoverSize(CGSize(width: 900, height: 600), sideBySide: true)
+        await waitUntil("there is a size to reset") { button.isEnabled }
+
+        button.performClick(nil)
+        await waitUntil("nothing is left to reset") { !button.isEnabled }
+        for state in [try XCTUnwrap(appState), makeState()] {
+            XCTAssertFalse(state.hasCustomPopoverSize)
+            XCTAssertNil(state.popoverSize(sideBySide: false))
+            XCTAssertNil(state.popoverSize(sideBySide: true))
+        }
+    }
+
     /// Rebuilding the rows on a change would drop keyboard focus and the
     /// VoiceOver cursor every time a setting is flipped.
     func testChangingASettingKeepsTheSameControls() async throws {

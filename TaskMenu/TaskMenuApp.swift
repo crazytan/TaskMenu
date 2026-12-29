@@ -238,6 +238,16 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         if arguments.contains("--side-by-side") {
             state.sideBySideListsEnabled = true
         }
+        // `--popover-size 480x640` opens as if it had been dragged to that.
+        if let flagIndex = arguments.firstIndex(of: "--popover-size"), arguments.indices.contains(flagIndex + 1) {
+            let sides = arguments[flagIndex + 1].split(separator: "x").compactMap { Double($0) }
+            if sides.count == 2 {
+                state.setPopoverSize(
+                    CGSize(width: sides[0], height: sides[1]),
+                    sideBySide: state.sideBySideListsEnabled
+                )
+            }
+        }
         // `--list <id>` switches to that seeded list (e.g. `seeded-due-dates`)
         // once the first load lands, so screenshots need no clicking, and
         // `--secondary-list <id>` does the same for the second pane. The

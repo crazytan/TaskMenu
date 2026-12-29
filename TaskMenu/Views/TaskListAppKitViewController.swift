@@ -848,6 +848,7 @@ final class TaskListAppKitViewController: NSViewController {
         }
         let index = listPageView.arrangedSubviews.firstIndex(of: contentView).map { $0 + 1 }
         listPageView.insertArrangedSubview(card, at: index ?? 0)
+        card.widthAnchor.constraint(equalTo: listPageView.widthAnchor).isActive = true
         supportCardView = card
     }
 
