@@ -174,6 +174,25 @@ final class SupportCardTests: XCTestCase {
         XCTAssertEqual(cards(in: pane.view).first?.frame.width, TaskMenuMetrics.popoverWidth)
     }
 
+    func testTheCardFollowsABiggerPopover() throws {
+        makeDue()
+        let state = makeState(now: days(30))
+        state.isSignedIn = true
+        state.hasCompletedInitialTaskLoad = true
+        state.setPopoverSize(CGSize(width: 520, height: 640), sideBySide: false)
+        state.updateSupportCard()
+        let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
+        popover.view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(popover.view.frame.width, 520, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(cards(in: popover.view).first).frame.width, 520, accuracy: 0.5)
+        for width in [420, 320] as [CGFloat] {
+            state.setPopoverSize(CGSize(width: width, height: 640), sideBySide: false)
+            popover.fitToScreen()
+            popover.view.layoutSubtreeIfNeeded()
+            XCTAssertEqual(try XCTUnwrap(cards(in: popover.view).first).frame.width, width, accuracy: 0.5)
+        }
+    }
+
     func testOnlyTheFirstPaneShowsTheCard() {
         makeDue()
         let state = makeState(now: days(30))

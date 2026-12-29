@@ -77,15 +77,27 @@ actor WidgetGoogleAccessTokenProvider: AccessTokenProviding {
     private func performRefresh(refreshToken: String) async throws -> String {
         do {
             let result = try await refresher.refresh(refreshToken: refreshToken)
+            try requireCurrent(refreshToken)
             persist(result: result)
             return result.accessToken
         } catch GoogleTokenRefresherError.definitiveRejection {
+            try requireCurrent(refreshToken)
             // Only this account: the others' sign-ins are still good.
             try? GoogleAccountStore(keychain: keychain).clearCredentials(in: slot)
             throw APIError.unauthorized
         } catch GoogleTokenRefresherError.transient(let apiError) {
             throw apiError
         }
+    }
+
+    /// Throws when TaskMenu signed out, or signed in again, while Google was
+    /// answering: the answer belongs to a sign-in that is gone.
+    private func requireCurrent(_ refreshToken: String) throws {
+        let stored = try keychain.readString(key: GoogleAccountStore.key(SharedConstants.Keychain.refreshTokenKey, in: slot))
+        guard let stored, !stored.isEmpty else { throw APIError.unauthorized }
+        // `.unauthorized` would delete the new sign-in, and a network error
+        // would queue the tap as if offline.
+        guard stored == refreshToken else { throw CancellationError() }
     }
 
     private func persist(result: GoogleTokenRefresherResult) {

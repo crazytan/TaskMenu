@@ -2,6 +2,12 @@ import XCTest
 @testable import TaskMenu
 
 final class DueDateNotificationServiceTests: XCTestCase {
+    /// Many tests build an `AppState` with its default services. In a signed
+    /// test host the real center asks for permission, and nobody answers.
+    func testDefaultServiceNeverReachesTheRealNotificationCenterUnderXCTest() {
+        XCTAssertFalse(DueDateNotificationService().center is UserNotificationCenterClient)
+    }
+
     func testSyncSchedulesFutureDueTaskAtNineAM() async {
         let center = TestUserNotificationCenterClient(authorizationStatus: .authorized)
         var calendar = Calendar(identifier: .gregorian)

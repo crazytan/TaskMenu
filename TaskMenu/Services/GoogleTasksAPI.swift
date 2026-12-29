@@ -287,10 +287,19 @@ extension URLSession {
     /// Wi-Fi with no internet, a dead VPN) the refresh button spun for a
     /// minute or more per request. 15 s is an idle limit between bytes, not
     /// a cap on the whole request, so slow but working connections are fine.
-    static let googleAPI: URLSession = {
-        let configuration = URLSessionConfiguration.default
+    ///
+    /// It keeps no answers on disk: `URLSessionConfiguration.default` saved
+    /// them, tasks included, where signing out didn't reach them.
+    static let googleAPI: URLSession = makeGoogleAPI()
+
+    /// `oldCache` is where earlier versions left Google's answers.
+    static func makeGoogleAPI(emptying oldCache: URLCache = .shared) -> URLSession {
+        oldCache.removeAllCachedResponses()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 15
         configuration.waitsForConnectivity = false
         return URLSession(configuration: configuration)
-    }()
+    }
 }

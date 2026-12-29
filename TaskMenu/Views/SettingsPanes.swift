@@ -272,7 +272,8 @@ private final class TasksSettingsViewController: SettingsPaneViewController {
                     detail: "Uses a solid background behind your tasks.",
                     isOn: { [appState] in appState.reduceTransparency },
                     onChange: { [appState] in appState.reduceTransparency = $0 }
-                )
+                ),
+                popoverSizeRow()
             ]),
             SettingsSectionView(title: "Notes", rows: [
                 switchRow(
@@ -289,6 +290,16 @@ private final class TasksSettingsViewController: SettingsPaneViewController {
                 )
             ])
         ]
+    }
+
+    private func popoverSizeRow() -> SettingsRowView {
+        let title = "Popover size"
+        let detail = "Drag the sides, the bottom or a bottom corner to make it bigger."
+        let button = SettingsButton(title: "Reset") { [appState] in appState.resetPopoverSizes() }
+        button.setAccessibilityLabel("Reset popover size")
+        button.setAccessibilityHelp(detail)
+        onRefresh { [appState] in button.isEnabled = appState.hasCustomPopoverSize }
+        return SettingsRowView(title: title, detail: detail, control: button)
     }
 }
 

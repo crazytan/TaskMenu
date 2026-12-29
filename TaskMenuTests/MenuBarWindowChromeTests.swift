@@ -150,6 +150,18 @@ final class MenuBarWindowChromeTests: XCTestCase {
         ))
     }
 
+    /// A press meant for an edge, to drag it, may land a little outside it.
+    func testAPressJustOutsideAnEdgeCountsAsMissingIt() {
+        let content = NSRect(x: 100, y: 200, width: 320, height: 480)
+        for (x, y) in [(98, 400), (422, 400), (250, 198), (98, 198), (422, 198)] as [(CGFloat, CGFloat)] {
+            XCTAssertTrue(PopoverClickHandling.justMissesAnEdge(NSPoint(x: x, y: y), of: content), "\(x), \(y)")
+        }
+        // 10 pt away, above the top, where there is no edge to drag, and inside.
+        for (x, y) in [(90, 400), (430, 400), (250, 190), (250, 682), (250, 400)] as [(CGFloat, CGFloat)] {
+            XCTAssertFalse(PopoverClickHandling.justMissesAnEdge(NSPoint(x: x, y: y), of: content), "\(x), \(y)")
+        }
+    }
+
     func testStatusItemClickRoutingShowsContextMenuForRightAndControlClicks() {
         XCTAssertTrue(StatusItemClickRouting.shouldShowContextMenu(
             eventType: .rightMouseUp,

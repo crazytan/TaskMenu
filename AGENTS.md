@@ -91,6 +91,7 @@ any issues early (e.g., macOS permission issues).
 - Adding `--signed-out` starts on the sign-in screen instead of a seeded signed-in state, which is how to reach the "Explore the Demo" button and exercise demo mode.
 - Adding `--demo` opens directly in demo mode on the realistic sample lists (Today/Work/Personal). This is the state the App Store preview sources are captured from.
 - Adding `--side-by-side` starts with the two-pane layout on; `--secondary-list <id>` picks the right pane's seeded list.
+- Adding `--popover-size <width>x<height>` (e.g. `--popover-size 480x640`) opens at that size, as if the popover's edges had been dragged; 320x480 (641x480 with two lists) is the smallest. The window's edges can be dragged like the popover's.
 - Adding `--list <id>` (e.g. `--list seeded-due-dates`) switches to that seeded list after the first load, and `--sort-due-date` (or `--sort-last-modified`) starts with the list sorted by due date (or last modified), and `--sort-reversed` reverses it, so sort screenshots need no clicking. The "Due Dates" list's roots carry varied `updated` times so "Last modified" visibly reorders it, and fake edits stamp `updated` like Google does.
 - Adding `--solid` turns on Reduce transparency, so a screenshot isn't tinted by the wallpaper, and `--dark` shows the dark look without changing the Mac's setting. Both work with `--capture`.
 - Adding `--announce-window` prints the window's number for `screencapture -l`. `python3 AppStorePreviews/screenshot_tour.py` uses it to photograph every main screen in one go.

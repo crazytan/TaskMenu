@@ -21,6 +21,7 @@ private enum TaskDetailViewMetrics {
     /// Above the notes' wanted height (745) and under the labels' compression
     /// resistance (750).
     static let metaRowPreferredHeightPriority = NSLayoutConstraint.Priority(rawValue: 747)
+    /// At the popover's usual width.
     static var contentWidth: CGFloat {
         TaskMenuMetrics.popoverWidth - horizontalInset * 2
     }
@@ -153,6 +154,35 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         rootStack.addArrangedSubview(header())
         rootStack.addArrangedSubview(TaskMenuAppKit.separator())
         rootStack.addArrangedSubview(content())
+        // The stack's `.width` alignment gives way to the rows' own widths.
+        for row in rootStack.arrangedSubviews {
+            row.widthAnchor.constraint(equalTo: rootStack.widthAnchor).isActive = true
+        }
+        // The usual width where nothing else sets it.
+        let usualWidth = rootStack.widthAnchor.constraint(equalToConstant: TaskMenuMetrics.popoverWidth)
+        usualWidth.priority = .defaultLow
+        usualWidth.isActive = true
+    }
+
+    /// The fields follow the popover's width through constraints; what the
+    /// scroll views hold has frames, and follows here.
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        // Else the scroll views still have the width of the pass before.
+        rootStack.arrangedSubviews.forEach { $0.layoutSubtreeIfNeeded() }
+        if let scrollView = notesTextView.enclosingScrollView,
+           abs(notesTextView.frame.width - scrollView.contentSize.width) > 0.5 {
+            notesTextView.setFrameSize(NSSize(width: scrollView.contentSize.width, height: notesTextView.frame.height))
+            if notesMode == .view { fitNotesHeightToRenderedText() }
+        }
+        if abs(subtaskDocumentView.frame.width - subtaskDocumentWidth) > 0.5 {
+            updateSubtaskScrollMetrics()
+        }
+    }
+
+    private var subtaskDocumentWidth: CGFloat {
+        let width = subtaskScrollView.contentSize.width
+        return width > 0 ? width : TaskDetailViewMetrics.contentWidth
     }
 
     override func viewDidLoad() {
@@ -355,7 +385,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         let inset = notesTextView.textContainerInset
         let padding = notesTextView.textContainer?.lineFragmentPadding ?? 5
         // Bezel border (1 pt each side) and the text container's insets.
-        let textWidth = TaskDetailViewMetrics.contentWidth - 2 - inset.width * 2 - padding * 2
+        let boxWidth = notesTextView.enclosingScrollView?.frame.width ?? 0
+        let textWidth = (boxWidth > 0 ? boxWidth : TaskDetailViewMetrics.contentWidth) - 2 - inset.width * 2 - padding * 2
         let bounds = storage.boundingRect(
             with: NSSize(width: textWidth, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading]
@@ -394,9 +425,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         )
 
         configureTitleField()
-        stack.addArrangedSubview(titleField)
-        stack.addArrangedSubview(notesFieldContainer())
-        stack.addArrangedSubview(metaGroup())
+        var fields: [NSView] = [titleField, notesFieldContainer(), metaGroup()]
+        fields.forEach(stack.addArrangedSubview)
 
         if task.parent == nil {
             let subtasksLabel = TaskMenuAppKit.label(
@@ -406,7 +436,9 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             )
             textScaleUpdates.append { subtasksLabel.font = .boldSystemFont(ofSize: 11 * $0) }
             stack.addArrangedSubview(subtasksLabel)
-            stack.addArrangedSubview(subtaskSection())
+            let subtasks = subtaskSection()
+            stack.addArrangedSubview(subtasks)
+            fields.append(subtasks)
         }
 
         // The spacer is empty, so a gap above it would only take height the
@@ -414,7 +446,10 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         if let lastRow = stack.arrangedSubviews.last {
             stack.setCustomSpacing(0, after: lastRow)
         }
-        stack.addArrangedSubview(detailContentSpacer())
+        let spacer = detailContentSpacer()
+        stack.addArrangedSubview(spacer)
+        fields.append(spacer)
+        NSLayoutConstraint.activate(fields.map { $0.widthAnchor.constraint(equalTo: stack.widthAnchor) })
 
         // Fills the editor when nothing else sets its height. In the popover
         // the pane's height wins, so a wrapped title or a strip above the
@@ -435,7 +470,6 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         // Grows with the title, so it keeps its own height over the stack's.
         titleField.setContentHuggingPriority(.required, for: .vertical)
         titleField.setContentCompressionResistancePriority(.required, for: .vertical)
-        titleField.widthAnchor.constraint(equalToConstant: TaskDetailViewMetrics.contentWidth).isActive = true
     }
 
     private func notesFieldContainer() -> NSView {
@@ -457,6 +491,10 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         notesTextView.textContainerInset = NSSize(width: 6, height: 5)
         notesTextView.backgroundColor = .textBackgroundColor
         notesTextView.setAccessibilityLabel("Notes")
+        notesTextView.isVerticallyResizable = true
+        notesTextView.isHorizontallyResizable = false
+        notesTextView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        notesTextView.textContainer?.widthTracksTextView = true
         TaskLinkText.applyLinks(to: notesTextView, appResolver: linkOpener.appResolver)
         scrollView.documentView = notesTextView
 
@@ -473,7 +511,6 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         let height = scrollView.heightAnchor.constraint(equalToConstant: TaskDetailViewMetrics.notesMinHeight)
         height.priority = NSLayoutConstraint.Priority(rawValue: 745)
         NSLayoutConstraint.activate([
-            scrollView.widthAnchor.constraint(equalToConstant: TaskDetailViewMetrics.contentWidth),
             scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: TaskDetailViewMetrics.notesMinHeight),
             scrollView.heightAnchor.constraint(lessThanOrEqualToConstant: TaskDetailViewMetrics.notesMaxHeight),
             height
@@ -489,7 +526,6 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         group.spacing = 0
         group.setContentHuggingPriority(.required, for: .vertical)
         group.setContentCompressionResistancePriority(.required, for: .vertical)
-        group.widthAnchor.constraint(equalToConstant: TaskDetailViewMetrics.contentWidth).isActive = true
 
         group.addArrangedSubview(metaRow(label: "Scheduled", control: dueDateField.controls))
         group.addArrangedSubview(TaskMenuAppKit.separator())
@@ -544,7 +580,6 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         spacer.setContentHuggingPriority(.defaultLow, for: .vertical)
         spacer.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         spacer.translatesAutoresizingMaskIntoConstraints = false
-        spacer.widthAnchor.constraint(equalToConstant: TaskDetailViewMetrics.contentWidth).isActive = true
         // Short of height, the subtask list gives way, not this (it would go negative).
         spacer.heightAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
         return spacer
@@ -640,7 +675,6 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         subtaskScrollMinHeightConstraint = minHeightConstraint
         subtaskScrollMaxHeightConstraint = maxHeightConstraint
         NSLayoutConstraint.activate([
-            subtaskScrollView.widthAnchor.constraint(equalToConstant: TaskDetailViewMetrics.contentWidth),
             heightConstraint,
             minHeightConstraint,
             maxHeightConstraint
@@ -658,16 +692,21 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
 
         if addRow.superview == nil {
-            subtaskListStack.insertArrangedSubview(addRow, at: 0)
+            insertSubtaskRow(addRow, at: 0)
         }
 
         // The add row leads the section, so existing subtasks start below it.
         var index = 1
         for child in subtasksWithCompletedLast(appState.subtasks(of: task.id, in: pane)) {
-            subtaskListStack.insertArrangedSubview(subtaskRow(for: child), at: index)
+            insertSubtaskRow(subtaskRow(for: child), at: index)
             index += 1
         }
         updateSubtaskScrollMetrics()
+    }
+
+    private func insertSubtaskRow(_ row: NSView, at index: Int) {
+        subtaskListStack.insertArrangedSubview(row, at: index)
+        row.widthAnchor.constraint(equalTo: subtaskListStack.widthAnchor).isActive = true
     }
 
     private func updateSubtaskScrollMetrics() {
@@ -692,7 +731,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         subtaskDocumentView.frame = NSRect(
             x: 0,
             y: 0,
-            width: TaskDetailViewMetrics.contentWidth,
+            width: subtaskDocumentWidth,
             height: documentHeight
         )
         // The scroller stays on and hides itself (`autohidesScrollers`)
@@ -841,7 +880,6 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             insets: NSEdgeInsets(top: 5, left: 8, bottom: 5, right: 8)
         )
         container.heightAnchor.constraint(equalToConstant: subtaskRowHeight).isActive = true
-        container.widthAnchor.constraint(equalToConstant: TaskDetailViewMetrics.contentWidth).isActive = true
         return container
     }
 
@@ -1340,7 +1378,6 @@ final class TaskDetailSubtaskRow: NSView {
             }
         ])
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: TaskDetailViewMetrics.contentWidth),
             heightAnchor.constraint(equalToConstant: (TaskDetailViewMetrics.subtaskRowHeight * textScale).rounded())
         ])
 

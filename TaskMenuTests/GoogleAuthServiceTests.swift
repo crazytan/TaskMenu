@@ -748,6 +748,30 @@ final class GoogleAuthServiceTests: XCTestCase {
         }
     }
 
+    func testSigningOutDuringATokenRefreshLeavesNothingBehind() async throws {
+        try keychain.save(key: "refresh_token", string: "refresh")
+        let started = expectation(description: "refresh requested")
+        let answer = DispatchSemaphore(value: 0)
+        MockURLProtocol.requestHandler = { request in
+            started.fulfill()
+            _ = answer.wait(timeout: .now() + 10)
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, Data(#"{"access_token":"late","expires_in":3600,"refresh_token":"late"}"#.utf8))
+        }
+        let auth = GoogleAuthService(keychain: keychain, session: MockURLProtocol.mockSession())
+        let refresh = Task { try await auth.validAccessToken() }
+        await fulfillment(of: [started], timeout: 10)
+
+        auth.signOut()
+        answer.signal()
+        _ = await refresh.result
+
+        XCTAssertFalse(auth.isSignedIn)
+        for key in ["refresh_token", "access_token", "token_expiration"] {
+            XCTAssertNil(try keychain.read(key: key), key)
+        }
+    }
+
     func testAddedAccountSignsInFromItsOwnItems() async throws {
         let shared = try twoAccountKeychain()
         respond()
@@ -769,8 +793,12 @@ final class GoogleAuthServiceTests: XCTestCase {
             let shared = try twoAccountKeychain()
             // Unsigned builds keep both locations in the login keychain.
             let auth = GoogleAuthService(
-                keychain: shared, legacyKeychain: shared, slot: slot, session: MockURLProtocol.mockSession()
+                keychain: shared, legacyKeychain: shared, slot: slot,
+                migration: KeychainMigration(legacyKeychain: shared, sharedKeychain: nil),
+                session: MockURLProtocol.mockSession()
             )
+            XCTAssertTrue(auth.isSignedIn)
+            XCTAssertNotNil(try shared.readString(key: gone))
             respond(status: 400)
 
             _ = try? await auth.validAccessToken()

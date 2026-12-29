@@ -13,6 +13,7 @@ on:
 jobs:
   build-and-test:
     runs-on: macos-26
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
@@ -32,15 +33,20 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
+      # Signed ad hoc, because Apple's local StoreKit test store refuses an
+      # unsigned app, and the tip tests then wait for an App Store sign-in.
+      # Both steps use the same signing, so the app is built only once.
       - name: Build
-        run: xcodebuild build -project TaskMenu.xcodeproj -scheme TaskMenu -destination "platform=macOS" CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
+        run: xcodebuild build -project TaskMenu.xcodeproj -scheme TaskMenu -destination "platform=macOS" CODE_SIGN_IDENTITY="-" CODE_SIGN_ENTITLEMENTS=.github/ci.entitlements CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
 
+      # A test still running after 2 minutes is stopped and fails.
       - name: Test
-        run: xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenu -destination "platform=macOS" CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
+        run: xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenu -destination "platform=macOS" -test-timeouts-enabled YES -default-test-execution-time-allowance 120 CODE_SIGN_IDENTITY="-" CODE_SIGN_ENTITLEMENTS=.github/ci.entitlements CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
 
   # The build that ships in the DMG, with Sparkle linked.
   direct-download:
     runs-on: macos-26
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
@@ -64,4 +70,4 @@ jobs:
           xcodegen generate --spec project-direct.yml
 
       - name: Test
-        run: xcodebuild test -project TaskMenuDirect.xcodeproj -scheme TaskMenu -destination "platform=macOS" -only-testing:TaskMenuTests/SoftwareUpdateServiceTests -only-testing:TaskMenuTests/DistributionChannelTests CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
+        run: xcodebuild test -project TaskMenuDirect.xcodeproj -scheme TaskMenu -destination "platform=macOS" -only-testing:TaskMenuTests/SoftwareUpdateServiceTests -only-testing:TaskMenuTests/DistributionChannelTests -test-timeouts-enabled YES -default-test-execution-time-allowance 120 CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
