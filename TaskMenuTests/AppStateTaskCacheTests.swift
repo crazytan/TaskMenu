@@ -530,6 +530,40 @@ final class AppStateTaskCacheTests: XCTestCase {
         XCTAssertFalse(configuration.waitsForConnectivity)
     }
 
+    /// Signing out can't reach the system's cache, so Google's answers must
+    /// not go there, and what earlier versions left has to go.
+    func testGoogleAnswersAreNotKeptInTheSystemCache() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TaskMenu.URLCache.\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // A new cache object has nothing in memory: it answers from the disk.
+        func onDisk(_ request: URLRequest) -> Bool {
+            URLCache(memoryCapacity: 1_000_000, diskCapacity: 10_000_000, directory: directory)
+                .cachedResponse(for: request) != nil
+        }
+        // Both saving and emptying finish in the background.
+        func waitUntil(_ condition: () -> Bool) async throws -> Bool {
+            for _ in 0..<100 where !condition() {
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            return condition()
+        }
+        let oldCache = URLCache(memoryCapacity: 1_000_000, diskCapacity: 10_000_000, directory: directory)
+        let request = URLRequest(url: try XCTUnwrap(URL(string: "https://tasks.googleapis.com/tasks/v1/users/@me/lists")))
+        let response = try XCTUnwrap(HTTPURLResponse(
+            url: try XCTUnwrap(request.url), statusCode: 200, httpVersion: nil, headerFields: nil
+        ))
+        oldCache.storeCachedResponse(CachedURLResponse(response: response, data: Data("tasks".utf8)), for: request)
+        let wasSaved = try await waitUntil { onDisk(request) }
+        XCTAssertTrue(wasSaved)
+
+        let session = URLSession.makeGoogleAPI(emptying: oldCache)
+
+        XCTAssertNil(session.configuration.urlCache)
+        let isGone = try await waitUntil { !onDisk(request) }
+        XCTAssertTrue(isGone)
+    }
+
     /// (3) A restored list that isn't fetched again keeps its own save time,
     /// and offline it says that older time.
     func testAListNotFetchedAgainKeepsItsSaveTime() async {
