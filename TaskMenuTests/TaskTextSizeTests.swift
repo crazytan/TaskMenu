@@ -155,6 +155,60 @@ final class TaskTextSizeTests: XCTestCase {
         XCTAssertEqual(resized.currentEditor()?.selectedRange, NSRange(location: 4, length: 0))
     }
 
+    /// Near the bottom of a long list, taller rows push the field out of view,
+    /// where its row isn't rebuilt. It is scrolled back, with its text and caret,
+    /// however many steps are taken at once.
+    func testAChangeKeepsTheInlineSubtaskFieldInViewInALongList() async throws {
+        let (state, content, window, outline) = try await longListWithInlineSubtaskField()
+        let composerRow = Self.longListParentRow + 1
+
+        for _ in 0..<2 {
+            state.increaseTextSize()
+            render(content, state, addingSubtaskParentID: Self.longListParentID)
+            window.layoutIfNeeded()
+        }
+        await settle()
+
+        XCTAssertTrue(outline.visibleRect.contains(outline.rect(ofRow: composerRow)))
+        let field = try XCTUnwrap(descendants(TaskMenuTextField.self, in: outline).first)
+        XCTAssertEqual(field.stringValue, "Half a subt")
+        XCTAssertEqual(field.currentEditor()?.selectedRange, NSRange(location: 4, length: 0))
+    }
+
+    /// Two changes in a row with no layout between, so the first one's row was
+    /// never built.
+    func testTwoChangesBeforeTheRowIsRebuiltKeepTheTypedText() async throws {
+        let (state, content, window, outline) = try await longListWithInlineSubtaskField()
+
+        for _ in 0..<2 {
+            state.increaseTextSize()
+            render(content, state, addingSubtaskParentID: Self.longListParentID)
+        }
+        window.layoutIfNeeded()
+        await settle()
+
+        let field = try XCTUnwrap(descendants(TaskMenuTextField.self, in: outline).first)
+        XCTAssertEqual(field.stringValue, "Half a subt")
+    }
+
+    func testTypedTextNeverShowsUnderAnotherTask() async throws {
+        let (state, content, window, outline) = try await longListWithInlineSubtaskField()
+
+        state.increaseTextSize()
+        render(content, state, addingSubtaskParentID: Self.longListParentID)
+        // Straight to another task's field, then closed and opened again.
+        for parentID in ["t0", nil, Self.longListParentID] as [String?] {
+            render(content, state, addingSubtaskParentID: parentID)
+            guard let parentID else { continue }
+            let row = (parentID == "t0" ? 0 : Self.longListParentRow) + 1
+            outline.scrollRowToVisible(row)
+            window.layoutIfNeeded()
+            await settle()
+            let field = try XCTUnwrap(descendants(TaskMenuTextField.self, in: outline).first)
+            XCTAssertEqual(field.stringValue, "", parentID)
+        }
+    }
+
     /// With the inline field left open, typing goes on where it was.
     func testAChangeDoesNotMoveFocusToTheInlineSubtaskField() async throws {
         let state = makeState()
@@ -360,6 +414,33 @@ final class TaskTextSizeTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    private static let longListParentRow = 11
+    private static let longListParentID = "t11"
+
+    /// 40 tasks in a 320 x 480 list, with "Half a subt" typed in the inline
+    /// field of the lowest task that shows its field without scrolling.
+    private func longListWithInlineSubtaskField() async throws -> (
+        AppState, TaskListContentView, NSWindow, NSOutlineView
+    ) {
+        let state = makeState()
+        state.tasks = (0..<40).map {
+            makeTask(id: "t\($0)", title: "Task \($0)", position: String(format: "%03d", $0))
+        }
+        let content = makeHostedContentView()
+        let window = try XCTUnwrap(content.window)
+        window.orderFront(nil)
+        render(content, state, addingSubtaskParentID: Self.longListParentID)
+        window.layoutIfNeeded()
+        await settle()
+        let outline = try XCTUnwrap(descendants(NSOutlineView.self, in: content).first)
+        XCTAssertTrue(outline.visibleRect.contains(outline.rect(ofRow: Self.longListParentRow + 1)))
+        let field = try XCTUnwrap(descendants(TaskMenuTextField.self, in: outline).first)
+        field.stringValue = "Half a subt"
+        XCTAssertTrue(window.makeFirstResponder(field))
+        field.currentEditor()?.selectedRange = NSRange(location: 4, length: 0)
+        return (state, content, window, outline)
+    }
 
     private func makeState() -> AppState {
         AppState(

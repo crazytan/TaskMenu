@@ -92,8 +92,9 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     private var formatsMarkdownPreviews = true
     /// The rows' text size, `AppState.taskTextScale` at render time.
     private var textScale: CGFloat = 1
-    /// What was typed in the inline subtask field, kept while a change of text
-    /// size reloads its row.
+    /// What was typed in the inline subtask field, from a change of text size
+    /// until its row is built again. The row can be out of view by then, so
+    /// this may wait through several renders; it goes when the field closes.
     private var subtaskDraft: SubtaskComposerDraft?
     /// Identifies the list/search/sort context of the last render; a context
     /// switch (different list, search keystroke, sort or reverse change)
@@ -150,6 +151,9 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         let newCollapsedTaskIDs = isSearching ? [] : pane.collapsedTaskIDs
         self.expandedCompletedSubtaskParentIDs = expandedCompletedSubtaskParentIDs
         self.addingSubtaskParentID = addingSubtaskParentID
+        if subtaskDraft?.parentID != addingSubtaskParentID {
+            subtaskDraft = nil
+        }
         moveDestinationLists = appState.taskLists.filter { $0.id != pane.selectedListId }
         notesPreviewMaxLines = appState.notesPreviewEnabled ? 1 : 0
         formatsMarkdownPreviews = appState.markdownNotesEnabled
@@ -188,7 +192,10 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             // The shortcuts work mid-typing and with a row selected, so a new
             // text size keeps both.
             let selectedTaskID = changesTextSize ? self.selectedTaskID : nil
-            subtaskDraft = changesTextSize ? subtaskComposerCell?.draft : nil
+            // With the field's row out of view, an earlier draft still stands.
+            if changesTextSize, let draft = subtaskComposerCell?.draft, draft.parentID == addingSubtaskParentID {
+                subtaskDraft = draft
+            }
             collapsedTaskIDs = newCollapsedTaskIDs
             rebuildNodes(appState: appState, pane: pane, showCompleted: showCompleted)
             outlineView.reloadData()
@@ -198,6 +205,9 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                 if row >= 0 {
                     outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
                 }
+            }
+            if changesTextSize {
+                scrollSubtaskComposerToVisible()
             }
         }
         updateEmptyState(appState: appState, pane: pane)
@@ -218,6 +228,17 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             }
         }
         return nil
+    }
+
+    /// Taller rows above the inline subtask field push it down, out of view
+    /// when it was near the bottom.
+    private func scrollSubtaskComposerToVisible() {
+        for row in 0..<outlineView.numberOfRows {
+            if case .subtaskComposer? = (outlineView.item(atRow: row) as? TaskOutlineNode)?.kind {
+                outlineView.scrollRowToVisible(row)
+                return
+            }
+        }
     }
 
     /// After a Move command, re-selects the moved row at its new place, and
@@ -1120,13 +1141,15 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             }
             return row
         case .subtaskComposer(let parentID, let indentLevel):
+            let draft = subtaskDraft?.parentID == parentID ? subtaskDraft : nil
+            subtaskDraft = nil
             let row = SubtaskComposerCellView(
+                parentID: parentID,
                 indentLevel: indentLevel,
-                draft: subtaskDraft,
+                draft: draft,
                 textScale: textScale
             )
-            let takesFocus = subtaskDraft.map { $0.selection != nil } ?? true
-            subtaskDraft = nil
+            let takesFocus = draft.map { $0.selection != nil } ?? true
             row.onCommit = { [weak self] title in
                 self?.onAddSubtask?(title, parentID)
             }
@@ -1384,6 +1407,8 @@ private final class CompletedGroupCellView: NSTableCellView {
 /// What the inline subtask field holds while its row is reloaded at another
 /// text size. No selection means it did not have focus.
 private struct SubtaskComposerDraft {
+    /// The task the subtask is for: the text must not show under another one.
+    let parentID: String
     let text: String
     let selection: NSRange?
 }
@@ -1398,6 +1423,7 @@ private final class SubtaskComposerCellView: NSTableCellView {
 
     private let field = TaskMenuTextField(placeholder: "Add subtask")
 
+    private let parentID: String
     private let textScale: CGFloat
 
     /// The selection to restore the first time the field takes focus.
@@ -1408,12 +1434,14 @@ private final class SubtaskComposerCellView: NSTableCellView {
     var draft: SubtaskComposerDraft {
         let editor = field.currentEditor()
         return SubtaskComposerDraft(
+            parentID: parentID,
             text: editor?.string ?? field.stringValue,
             selection: editor?.selectedRange ?? pendingSelection
         )
     }
 
-    init(indentLevel: Int, draft: SubtaskComposerDraft? = nil, textScale: CGFloat = 1) {
+    init(parentID: String, indentLevel: Int, draft: SubtaskComposerDraft? = nil, textScale: CGFloat = 1) {
+        self.parentID = parentID
         pendingSelection = draft?.selection
         self.textScale = textScale
         super.init(frame: .zero)
