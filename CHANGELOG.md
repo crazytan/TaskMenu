@@ -7,6 +7,9 @@
 
 ## Unreleased
 
+### Fixed
+- The widget has the display name the Mac App Store requires. The App Store build of 1.9.0 already includes this.
+
 ## v1.9.0 (2026-12-28)
 
 ### Added
