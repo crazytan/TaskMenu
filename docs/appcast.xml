@@ -1,0 +1,38 @@
+<?xml version='1.0' encoding='utf-8'?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <title>TaskMenu</title>
+    <link>https://taskmenu.crazytan.dev/</link>
+    <description>Updates for the direct download of TaskMenu.</description>
+    <language>en</language>
+    <item>
+      <title>1.9.0</title>
+      <sparkle:version>4</sparkle:version>
+      <sparkle:shortVersionString>1.9.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.4</sparkle:minimumSystemVersion>
+      <description sparkle:format="markdown">### Added
+- **Work offline** — add, edit, complete, reorder, move and delete tasks with no connection, and create lists. Changes show at once, are kept if you quit, and are sent to Google when you're back online. Each waiting task is marked, and a strip under the list says how many are waiting. Completing a task in the widget works offline too. Renaming and deleting a list still need a connection.
+- **Review conflicting changes** — if a task was also changed or deleted on another device, TaskMenu asks before sending yours. Choose Keep Mine or Keep Google's for each one. Keep Mine sends only what you changed.
+- **Deadlines** — set the day a task has to be done by, next to the day it is scheduled for. Task rows show it with a flag, in orange when it is today or tomorrow and in red once it has passed. Sorting, reminders and the menu bar count still follow the scheduled date. Google doesn't allow deadlines on repeating tasks.
+- **Markdown in notes** — bold, italic, headings, lists, checklists, links, quotes and code show formatted, with a View / Edit switch in the task editor. The list shows checklist progress. Notes are saved to Google exactly as you type them, and you can turn formatting off in Settings.
+
+### Changed
+- **Updates install themselves** in the direct download and Homebrew versions, from this release on. TaskMenu shows what's new, then downloads, installs and relaunches for you, or does it on its own if you choose. If you turned off automatic update checks, they stay off. The App Store still updates its own version.
+- **"Due date" is now "Scheduled"**, to tell the day you plan to do a task from its deadline.
+- **New Settings window** with General, Tasks, Account and About tabs. Your settings are kept. Two lists side by side is now turned on and off only with the button beside Refresh.
+- **Rename List… and Delete List…** moved from the "…" menu to the list picker.
+- **Delete Task** is now a trash button beside Done in the task editor, and asks first.
+- Signing out with unsynced changes asks first, and offers to sync them before signing out.
+- Questions, such as deleting a list or opening an app link, now appear inside the popover instead of in a separate window.
+
+### Fixed
+- With two lists side by side, opening or closing a task slides within its own list instead of across the other one.
+- Text fields, the date panel and Settings boxes have a light outline again instead of a near-black one.
+- A list with no open tasks no longer shows two lines above its completed tasks.
+
+Thanks to @nijaba, who contributed offline editing, deadlines, Markdown notes, and the new list menu and in-popover questions.
+</description>
+      <enclosure url="https://github.com/crazytan/TaskMenu/releases/download/v1.9.0/TaskMenu-1.9.0.dmg" type="application/octet-stream" sparkle:edSignature="jcwMqSEvumhxU82y118WrijjnyXn17Mfgfog4PB4LUbgQ7c4nIrNIfU8dg+ZMN/gNiZQKdrPXH5Bqg22kHWDAw==" length="3665045" />
+    </item>
+  </channel>
+</rss>

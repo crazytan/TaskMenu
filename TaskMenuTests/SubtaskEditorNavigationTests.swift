@@ -702,10 +702,7 @@ private final class ManualSlides {
 
     init(on list: TaskListAppKitViewController) {
         list.runDetailSlide = { [unowned self] _, changes, completion in
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0
-                changes()
-            }
+            changes(false)
             pending.append(completion)
         }
     }

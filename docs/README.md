@@ -6,9 +6,11 @@ homepage dependency-free and preserve the existing public routes.
 - `index.html` — product homepage, real app tour, download and installation.
 - `styles.css` — responsive homepage layout and accessible interaction styles.
 - `tokens.css` — homepage color, typography, spacing, and motion tokens.
-- `assets/` — app icon and content-only app screenshots captured with
-  `--testing-window --capture list|task`; preserve transparency when cropping
-  the reported titlebar, and never use a real account's tasks. `assets/fonts/`
+- `assets/` — app icon and framed app screenshots. `task-list.png` and
+  `task-detail.png` are generated, along with the README's `screenshots/`, by
+  `AppStorePreviews/capture_sources.py list task` and then
+  `AppStorePreviews/generate_previews.py --web`; don't edit them by hand, and
+  never use a real account's tasks. `assets/fonts/`
   contains self-hosted Geist and Bricolage Grotesque with their OFL licenses.
 - `privacy.html`, `terms.html`, `support.html` — existing policy/support pages.
 - `appcast.xml` — the update feed that direct-download copies read, once the first

@@ -3,17 +3,18 @@ name: CI
 permissions:
   contents: read
 
+# Pushes to main don't run this, because GitHub is often short of Macs. To check
+# main or any other branch: gh workflow run ci.yml --ref <branch>
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   build-and-test:
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Create Config.xcconfig with dummy values
         run: |
@@ -41,10 +42,11 @@ jobs:
   direct-download:
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Test the update scripts
+      - name: Test the release scripts
         run: |
+          python3 scripts/test_app_store_connect.py
           python3 scripts/test_generate_appcast.py
           ./scripts/verify_update_signature.swift --self-test
 

@@ -42,6 +42,13 @@ final class TaskMenuAppTests: XCTestCase {
         }
     }
 
+    func testWindowIsAnnouncedForCapturesAndOnRequest() {
+        XCTAssertFalse(TaskMenuApp.announcesWindow(arguments: ["TaskMenu", "--testing-window"]))
+        XCTAssertFalse(TaskMenuApp.announcesWindow(arguments: ["TaskMenu", "--capture", "nope"]))
+        XCTAssertTrue(TaskMenuApp.announcesWindow(arguments: ["TaskMenu", "--capture", "list"]))
+        XCTAssertTrue(TaskMenuApp.announcesWindow(arguments: ["TaskMenu", "--announce-window"]))
+    }
+
     func testCaptureScreenIsNilForUnknownOrMissingValue() {
         XCTAssertNil(TaskMenuApp.captureScreen(arguments: ["TaskMenu", "--capture", "nope"]))
         XCTAssertNil(TaskMenuApp.captureScreen(arguments: ["TaskMenu", "--capture"]))
