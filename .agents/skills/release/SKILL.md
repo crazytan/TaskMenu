@@ -58,18 +58,6 @@ curl -fsS "https://itunes.apple.com/lookup?id=6763780237&country=us" |
    version shown in App Store Connect. Never guess it: Step 2 depends on it. Also
    ask whether a version is already waiting for review there.
 
-6. Check that CI passed on the commit being released, `origin/main`:
-
-```bash
-git fetch origin main
-gh run list --workflow ci.yml --commit "$(git rev-parse origin/main)"
-```
-
-   Wait for a queued run. Read a failed one (`gh run view {id}`) before going on:
-   a test failure blocks the release, while "The job was not acquired by Runner"
-   means GitHub had no free Mac and needs `gh run rerun {id}`. Never go on with a
-   failure you can't explain.
-
 If validation fails, explain the specific problem and ask for a corrected
 version. Do not proceed until validation passes.
 
@@ -347,7 +335,8 @@ The images are gitignored. Only a copy change is committed, with the release.
 
 ## Step 6: Commit, Tag, and Push
 
-Only reach this step after build and tests pass.
+Only reach this step after build and tests pass. Item 3 tests again, on the
+commit itself.
 
 1. Stage only release files:
 
@@ -362,13 +351,52 @@ git add project.yml CHANGELOG.md TaskMenu.xcodeproj AppStorePreviews/generate_pr
 git commit -m "Release v{version}"
 ```
 
-3. Create an annotated tag:
+3. Test that exact commit. Pushes to `main` don't run the checks on GitHub, so this
+   run is what clears the release. `git status --short` must print nothing first:
+
+```bash
+git status --short
+git rev-parse HEAD
+
+python3 scripts/test_app_store_connect.py
+python3 scripts/test_generate_appcast.py
+./scripts/verify_update_signature.swift --self-test
+
+xcodegen generate
+xcodegen generate --spec project-direct.yml
+for project in TaskMenu TaskMenuDirect; do
+  xcodebuild test \
+    -project "$project.xcodeproj" \
+    -scheme TaskMenu \
+    -configuration Debug \
+    -destination "platform=macOS" \
+    CODE_SIGN_IDENTITY="" \
+    CODE_SIGNING_REQUIRED=NO \
+    CODE_SIGN_STYLE=Manual \
+    DEVELOPMENT_TEAM="" || { echo "$project FAILED"; break; }
+done
+```
+
+   Both projects must end in `** TEST SUCCEEDED **`, and `git status --short` must
+   still print nothing. If anything fails, stop. A fix is a new commit, which needs
+   this whole step again. Tell the user the commit and the test counts.
+
+   To check on GitHub as well, push `main` without the tag, which also publishes
+   the website, then run the same checks there. They can wait a long time for a
+   Mac, and "The job was not acquired by Runner" means GitHub had none free:
+
+```bash
+gh workflow run ci.yml --ref main
+gh run list --workflow ci.yml --commit "$(git rev-parse HEAD)"
+```
+
+4. Create an annotated tag:
 
 ```bash
 git tag -a "v{version}" -m "TaskMenu v{version}"
 ```
 
-4. Push main and the tag:
+5. Push main and the tag:
 
 ```bash
 git push origin main "v{version}"

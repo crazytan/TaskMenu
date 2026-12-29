@@ -160,8 +160,20 @@ xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenu \
 ```
 
 5. Check `README.md`, the website and the screenshots against everything that changed since the last release, and against the app itself. The `release` skill has the steps, starting with `python3 AppStorePreviews/screenshot_tour.py`, which photographs every main screen on made-up tasks. The website publishes as soon as `docs/` reaches `main`, so keep text and images about unreleased features on a branch until now.
-6. Check that CI passed on the commit you are releasing, then commit and push to `main`.
-7. Create and push the release tag. Never move or reuse a pushed tag; fix a bad release with a new patch version:
+6. Commit, then run the full tests of both projects on that exact commit, with nothing uncommitted. Pushes to `main` don't run the checks on GitHub, so this run is what clears the release:
+
+```bash
+xcodegen generate
+xcodegen generate --spec project-direct.yml
+xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenu \
+  -configuration Debug -destination "platform=macOS"
+xcodebuild test -project TaskMenuDirect.xcodeproj -scheme TaskMenu \
+  -configuration Debug -destination "platform=macOS"
+```
+
+To run the checks on GitHub too, push `main` and then use `gh workflow run ci.yml --ref main`. Pushing `main` publishes the website.
+
+7. Push `main`, then create and push the release tag. Never move or reuse a pushed tag; fix a bad release with a new patch version:
 
 ```bash
 git tag -a vX.Y.Z -m "TaskMenu vX.Y.Z"
