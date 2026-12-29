@@ -13,9 +13,9 @@ xcodebuild build -project TaskMenu.xcodeproj -scheme "TaskMenu (App Store)" \
 python3 AppStorePreviews/capture_sources.py
 ```
 
-The captures come from the **App Store** configuration on purpose: `APP_STORE_BUILD`
-compiles the donation section out of Settings, and `TaskMenu.xcodeproj` has no updater, so a Debug
-capture would show controls the shipping Mac App Store build does not have. App
+The captures come from the **App Store** configuration on purpose: only
+`APP_STORE_BUILD` says in Settings that the App Store delivers updates, and a Debug build has a Force
+Offline item, so a Debug capture would not match the shipping Mac App Store build. App
 Review rejects screenshots that don't match the current build (guideline 2.3.3).
 
 This launches the app once per screen with `--testing-window --capture <screen>`

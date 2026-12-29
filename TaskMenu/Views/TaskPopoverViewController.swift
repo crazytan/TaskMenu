@@ -99,6 +99,7 @@ final class TaskPopoverViewController: NSViewController {
     override func viewWillAppear() {
         super.viewWillAppear()
         isOnScreen = true
+        appState.updateSupportCard()
         askAboutOtherAccountEdits()
     }
 
@@ -214,6 +215,9 @@ final class TaskPopoverViewController: NSViewController {
                     pane: pane,
                     onOpenSettings: { [weak self] in
                         self?.openSettings()
+                    },
+                    onOpenSupport: { [weak self] in
+                        self?.openSupport()
                     },
                     onRequestClose: { [weak self] in
                         self?.onRequestClose()
@@ -668,6 +672,12 @@ final class TaskPopoverViewController: NSViewController {
     private func openSettings() {
         NSApp.activate(ignoringOtherApps: true)
         NSApp.sendAction(#selector(TaskMenuAppDelegate.showSettingsWindow(_:)), to: NSApp.delegate, from: nil)
+        onRequestClose()
+    }
+
+    private func openSupport() {
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.sendAction(#selector(TaskMenuAppDelegate.showSupportWindow(_:)), to: NSApp.delegate, from: nil)
         onRequestClose()
     }
 

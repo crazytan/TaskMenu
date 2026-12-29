@@ -107,8 +107,9 @@ each folder it touches. Look for:
   ranges, unusual URLs, unsafe link schemes.
 - **Focus and keyboard:** Return, Escape, drafts surviving a card or menu, and
   side-by-side panes.
-- **Both variants:** updates stay behind `DIRECT_DOWNLOAD_BUILD` and donation links
-  stay out of `AppStore`. `TaskMenu.xcodeproj` must not link Sparkle.
+- **Both variants:** updates and the Buy Me a
+  Coffee link stay behind `DIRECT_DOWNLOAD_BUILD`, and In-App Purchase stays out of it.
+  `TaskMenu.xcodeproj` must not link Sparkle.
 - **Repo rules:** strict concurrency, tests, folder READMEs, `CHANGELOG.md`, and
   a generated project that matches `project.yml`.
 - **Privacy:** new files, network calls, entitlements or data shared with the

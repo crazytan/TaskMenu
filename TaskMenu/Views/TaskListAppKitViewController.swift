@@ -9,6 +9,9 @@ final class TaskListAppKitViewController: NSViewController {
     private let appState: AppState
     private let pane: TaskListPane
     private let onOpenSettings: () -> Void
+    private let onOpenSupport: () -> Void
+    /// The one-time thank-you card, while it is on screen.
+    private var supportCardView: SupportCardView?
     private let onRequestClose: () -> Void
     private let appStateObserver = TaskMenuAppStateObserver()
 
@@ -90,11 +93,13 @@ final class TaskListAppKitViewController: NSViewController {
         appState: AppState,
         pane: TaskListPane,
         onOpenSettings: @escaping () -> Void,
+        onOpenSupport: @escaping () -> Void = {},
         onRequestClose: @escaping () -> Void
     ) {
         self.appState = appState
         self.pane = pane
         self.onOpenSettings = onOpenSettings
+        self.onOpenSupport = onOpenSupport
         self.onRequestClose = onRequestClose
         super.init(nibName: nil, bundle: nil)
     }
@@ -154,6 +159,7 @@ final class TaskListAppKitViewController: NSViewController {
             self?.selectList(listID)
         }
         headerView.onOpenSettings = onOpenSettings
+        headerView.onOpenSupport = onOpenSupport
         headerView.onRefresh = { [appState, pane] in
             Task {
                 await appState.refreshTasks(in: pane)
@@ -820,8 +826,33 @@ final class TaskListAppKitViewController: NSViewController {
         presentTaskDetail(for: task)
     }
 
+    /// Between the list and the add-task field, which stays where it is.
+    private func renderSupportCard() {
+        // With two lists, one card is enough.
+        let isShown = pane.id == .primary && appState.showsSupportCard
+        guard isShown != (supportCardView != nil) else { return }
+        if let supportCardView {
+            listPageView.removeArrangedSubview(supportCardView)
+            supportCardView.removeFromSuperview()
+            self.supportCardView = nil
+            return
+        }
+        let card = SupportCardView()
+        card.onLeaveTip = { [weak self] in
+            self?.appState.dismissSupportCard()
+            self?.onOpenSupport()
+        }
+        card.onDecline = { [weak self] in
+            self?.appState.dismissSupportCard()
+        }
+        let index = listPageView.arrangedSubviews.firstIndex(of: contentView).map { $0 + 1 }
+        listPageView.insertArrangedSubview(card, at: index ?? 0)
+        supportCardView = card
+    }
+
     private func renderListScreen() {
         presentTaskDetailForCaptureIfNeeded()
+        renderSupportCard()
         let listTitle = appState.selectedList(in: pane)?.title ?? "Tasks"
         // A list deleted or switched away from elsewhere (the other pane, a
         // refresh) takes its pending rename or question with it.
@@ -906,6 +937,7 @@ final class TaskListAppKitViewController: NSViewController {
             _ = appState.markdownNotesEnabled
             // Row markers clear as Google confirms each queued edit.
             _ = appState.pendingEdits
+            _ = appState.showsSupportCard
             #if DEBUG
             _ = appState.forcesOffline
             #endif

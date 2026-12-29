@@ -355,30 +355,28 @@ private final class AccountSettingsViewController: SettingsPaneViewController {
 
 @MainActor
 private final class AboutSettingsViewController: SettingsPaneViewController {
-    #if !APP_STORE_BUILD
-    private let coffeeURL = URL(string: "https://buymeacoffee.com/crazytan")!
-    #endif
     private let discordURL = URL(string: "https://discord.gg/2QaR8xVJJm")!
     private let githubURL = URL(string: "https://github.com/crazytan/TaskMenu")!
     private let supportURL = URL(string: "https://taskmenu.crazytan.dev/support")!
     private let privacyURL = URL(string: "https://taskmenu.crazytan.dev/privacy")!
 
     override func makeSections() -> [NSView] {
-        var sections: [NSView] = [identityView()]
-        // Guideline 3.1.1: donations must use In-App Purchase, so Mac App
-        // Store builds drop this section.
-        #if !APP_STORE_BUILD
-        sections.append(SettingsSectionView(rows: [
-            SettingsRowView(
-                title: "Support TaskMenu",
-                detail: "TaskMenu is free and open source, built with help from its contributors. Tips help keep it going.",
-                control: SettingsButton(title: "Buy Me a Coffee") { [coffeeURL] in
-                    NSWorkspace.shared.open(coffeeURL)
-                }
-            )
-        ]))
-        #endif
-        return sections
+        [
+            identityView(),
+            SettingsSectionView(rows: [
+                SettingsRowView(
+                    title: "Support TaskMenu",
+                    detail: "TaskMenu is free and open source, built with help from its contributors. Tips help keep it going.",
+                    control: SettingsButton(title: "Leave a Tip…") {
+                        NSApp.sendAction(
+                            #selector(TaskMenuAppDelegate.showSupportWindow(_:)),
+                            to: NSApp.delegate,
+                            from: nil
+                        )
+                    }
+                )
+            ])
+        ]
     }
 
     private func identityView() -> NSView {

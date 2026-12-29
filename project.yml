@@ -30,9 +30,9 @@ settings:
   configs:
     Release:
       SWIFT_OPTIMIZATION_LEVEL: "-Osize"
-    # Compiles out the donation link (guideline 3.1.1). In-app updates are not
-    # in this spec at all (guideline 2.4.5(vii)): project-direct.yml adds them
-    # for the DMG.
+    # In-app updates and the Buy Me a Coffee link are not in this spec at all
+    # (guidelines 2.4.5(vii) and 3.1.1): project-direct.yml adds them for the
+    # DMG, and takes out the In-App Purchase tips.
     AppStore:
       SWIFT_OPTIMIZATION_LEVEL: "-Osize"
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) APP_STORE_BUILD"
@@ -144,6 +144,9 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.crazytan.TaskMenuTests
+        # Apple's StoreKitTest headers use a type deprecated since macOS 15.
+        # Swift warnings are still errors.
+        OTHER_SWIFT_FLAGS: "$(inherited) -Xcc -Wno-deprecated-declarations"
         GENERATE_INFOPLIST_FILE: YES
         BUNDLE_LOADER: "$(TEST_HOST)"
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/TaskMenu.app/Contents/MacOS/TaskMenu"

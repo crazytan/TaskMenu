@@ -311,9 +311,9 @@ When the `APP_STORE_CONNECT_*` variables are set, the script notarizes the DMG, 
 The Mac App Store gets a different binary from the DMG. Two App Review guidelines require it:
 
 - **2.4.5(vii)** - the Mac App Store delivers its own updates, so the app must not ship a second update path. `TaskMenu.xcodeproj` does not link Sparkle, and all update code is behind `DIRECT_DOWNLOAD_BUILD`, which only `project-direct.yml` defines.
-- **3.1.1** - donations must go through In-App Purchase, so the "Buy Me a Coffee" link is compiled out too.
+- **3.1.1** - tips must go through In-App Purchase, so the Support window sells three consumable tips instead of linking to Buy Me a Coffee. See "Tips" below.
 
-The donation link is gated on `APP_STORE_BUILD`, which only the `AppStore` configuration defines. XcodeGen links a package for every configuration of a target, so updates need a second project instead: always archive for the App Store from `TaskMenu.xcodeproj`. Building the `AppStore` configuration from `TaskMenuDirect.xcodeproj` is a compile error. `TaskMenuWidget` compiles unconditionally in all three configurations (`Debug`, `Release`, `AppStore`) and is unaffected by `APP_STORE_BUILD` — the widget ships to Mac App Store users exactly as it does in the DMG.
+The Buy Me a Coffee link is behind `DIRECT_DOWNLOAD_BUILD` too, and the StoreKit code is compiled out of the direct download. XcodeGen links a package for every configuration of a target, so updates need a second project instead: always archive for the App Store from `TaskMenu.xcodeproj`. Building the `AppStore` configuration from `TaskMenuDirect.xcodeproj` is a compile error. `TaskMenuWidget` compiles unconditionally in all three configurations (`Debug`, `Release`, `AppStore`) and is unaffected by `APP_STORE_BUILD` — the widget ships to Mac App Store users exactly as it does in the DMG.
 
 Archive with the dedicated scheme:
 
@@ -354,6 +354,23 @@ To confirm the gating held before uploading, check the archived app. It must rep
 ```bash
 scripts/verify_app.sh --channel appstore --app build/TaskMenu-AppStore.xcarchive/Products/Applications/TaskMenu.app
 ```
+
+### Tips
+
+The Mac App Store version sells three consumable tips. They unlock nothing.
+
+| Name | Product id | US price |
+| --- | --- | --- |
+| Small Tip | `dev.crazytan.TaskMenu.tip.small` | $2.99 |
+| Nice Tip | `dev.crazytan.TaskMenu.tip.nice` | $4.99 |
+| Big Tip | `dev.crazytan.TaskMenu.tip.big` | $9.99 |
+
+They were created in App Store Connect on 2026-12-28, with review notes and a review image, and are waiting to be submitted. A product id can never be used again, even after its tip is deleted. The ids also appear in `StoreKitTipSeller.swift` and `TaskMenuTests/Fixtures/Tips.storekit`.
+
+- **First release with tips:** Apple reviews an app's first consumable only [together with a new app version](https://developer.apple.com/help/app-store-connect/manage-submissions-to-app-review/submit-an-in-app-purchase/). Add all three tips and the version to the same draft submission before clicking Submit for Review. Otherwise the new version ships with a Support window that can't load any tips.
+- Say in the version's review notes where the tips are: the "…" menu > Support TaskMenu…, also in the demo.
+- Selling needs an active Paid Apps Agreement, under [Business](https://appstoreconnect.apple.com/business). Only the account holder can accept it.
+- The App Privacy answers don't change: Apple handles the purchase, and TaskMenu sends nothing about it to the developer.
 
 ### Filling in the App Store version
 

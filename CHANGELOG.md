@@ -7,6 +7,9 @@
 
 ## Unreleased
 
+### Added
+- **Support TaskMenu** — a window for leaving a tip, in the "…" menu and in Settings › About. The Mac App Store version now has tips too, as three one-time In-App Purchases. The direct download and Homebrew versions open Buy Me a Coffee. Tips unlock nothing. After 50 completed tasks and two weeks, a card under the list mentions it once and never returns after you answer. The count stays on your Mac.
+
 ### Fixed
 - The widget has the display name the Mac App Store requires. The App Store build of 1.9.0 already includes this.
 

@@ -66,9 +66,11 @@ if [[ "$channel" == appstore ]]; then
     || die "the App Store build has a temporary-exception entitlement"
   text="$(strings -a "$executable")"
   ! grep -Eq 'SPUStandardUpdater|appcast\.xml|api\.github\.com|buymeacoffee|Automatically check for updates' <<<"$text" \
-    || die "the App Store build contains update or donation code"
+    || die "the App Store build contains update code or the Buy Me a Coffee link"
+  grep -q StoreKit.framework <<<"$linked" || die "the App Store build does not link StoreKit, so it can't sell tips"
 else
   grep -q Sparkle.framework <<<"$linked" || die "the app does not link Sparkle"
+  ! grep -q StoreKit.framework <<<"$linked" || die "the direct download links StoreKit"
   [[ "$(info SUFeedURL)" == https://* ]] || die "SUFeedURL is not an https URL"
   key_length="$(info SUPublicEDKey | base64 -D 2>/dev/null | wc -c | tr -d ' ')" || key_length=0
   [[ "$key_length" == 32 ]] \

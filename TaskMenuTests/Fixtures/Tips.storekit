@@ -1,0 +1,57 @@
+{
+  "identifier": "5D0C1B7A",
+  "nonRenewingSubscriptions": [],
+  "products": [
+    {
+      "displayPrice": "2.99",
+      "familyShareable": false,
+      "internalID": "tip.small",
+      "localizations": [
+        {
+          "description": "A tip to support TaskMenu",
+          "displayName": "Small Tip",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "dev.crazytan.TaskMenu.tip.small",
+      "referenceName": "Small Tip",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "4.99",
+      "familyShareable": false,
+      "internalID": "tip.nice",
+      "localizations": [
+        {
+          "description": "A tip to support TaskMenu",
+          "displayName": "Nice Tip",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "dev.crazytan.TaskMenu.tip.nice",
+      "referenceName": "Nice Tip",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "9.99",
+      "familyShareable": false,
+      "internalID": "tip.big",
+      "localizations": [
+        {
+          "description": "A tip to support TaskMenu",
+          "displayName": "Big Tip",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "dev.crazytan.TaskMenu.tip.big",
+      "referenceName": "Big Tip",
+      "type": "Consumable"
+    }
+  ],
+  "settings": {},
+  "subscriptionGroups": [],
+  "version": {
+    "major": 4,
+    "minor": 0
+  }
+}

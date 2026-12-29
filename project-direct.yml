@@ -3,7 +3,8 @@
 #   xcodegen generate --spec project-direct.yml   ->  TaskMenuDirect.xcodeproj
 #
 # It is project.yml with one difference: the app links Sparkle and compiles with
-# DIRECT_DOWNLOAD_BUILD, which turns on in-app updates.
+# DIRECT_DOWNLOAD_BUILD, which turns on in-app updates and replaces the In-App
+# Purchase tips with the Buy Me a Coffee link.
 #
 # XcodeGen links a package for every configuration of a target, so one project
 # cannot link Sparkle for Release and leave it out of AppStore. Two specs keep

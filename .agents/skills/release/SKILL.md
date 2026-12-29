@@ -91,7 +91,7 @@ git log --no-merges --format='%h %s' "v{previous}..HEAD" -- TaskMenu TaskMenuWid
      fixes to features App Store users never had, and anything a later version
      replaced. Use the current names for things.
    - Leave out what the App Store build doesn't have: update checks and alerts,
-     "Skip This Version", the donation link, the DMG and Homebrew.
+     "Skip This Version", Buy Me a Coffee, the DMG and Homebrew.
    - Write plain text, since App Store Connect shows Markdown literally. The
      limit is 4,000 characters (`wc -m`); aim for well under half of that.
    - Don't name other companies' products, such as the apps that app links open.
@@ -563,7 +563,7 @@ for key in CFBundleShortVersionString CFBundleVersion GITCommitHash GOOGLE_CLIEN
   plutil -extract "$key" raw "$APP/Contents/Info.plist"
 done
 
-# Must report pass: no Sparkle, no update settings, no donation link, and a widget
+# Must report pass: no Sparkle, no update settings, no Buy Me a Coffee link, StoreKit linked, and a widget
 # with a CFBundleDisplayName, without which Apple refuses the upload.
 scripts/verify_app.sh --channel appstore --app "$APP"
 ```

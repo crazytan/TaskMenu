@@ -40,8 +40,7 @@ DESCRIPTOR = re.compile(
 
 def built_app() -> Path:
     # Capture from the App Store configuration so the shots match the shipping
-    # Mac App Store build: APP_STORE_BUILD compiles the donation section out of
-    # Settings, so a Debug capture would show controls
+    # Mac App Store build: a Debug capture has a Force Offline item and other text
     # the listing's build does not have (App Review rejects that under 2.3.3).
     settings = subprocess.run(
         [
