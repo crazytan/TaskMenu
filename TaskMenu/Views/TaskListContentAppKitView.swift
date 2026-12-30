@@ -967,16 +967,22 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         guard !resizedRows.isEmpty else { return }
 
         // In a scrolled list, the row at the top stays there while the rows
-        // above it change height.
+        // above it change height. Near the end, shorter rows may no longer
+        // fill the view below it, so the list stops at its end instead.
         let visible = outlineView.visibleRect
-        let topRow = visible.minY > 0 ? outlineView.rows(in: visible).location : 0
+        let topRow = outlineView.rows(in: visible).location
         let topOffset = visible.minY - outlineView.rect(ofRow: topRow).minY
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0
             outlineView.noteHeightOfRows(withIndexesChanged: resizedRows)
         }
-        if topRow > 0 {
-            restoreScrollOffset(NSPoint(x: visible.minX, y: outlineView.rect(ofRow: topRow).minY + topOffset))
+        if visible.minY > 0 {
+            // Brings the list's own height up to date with its rows.
+            outlineView.tile()
+            let clipView = scrollView.contentView
+            var target = clipView.bounds
+            target.origin = NSPoint(x: visible.minX, y: outlineView.rect(ofRow: topRow).minY + topOffset)
+            restoreScrollOffset(clipView.constrainBoundsRect(target).origin)
         }
     }
 
