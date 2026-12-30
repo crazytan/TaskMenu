@@ -23,6 +23,7 @@
 - Switching between one and two lists side by side keeps what you typed in the add-task fields, and any task you have open.
 - Dates and links are readable on a selected task: they turn white on the blue instead of staying red, orange or blue.
 - Making the popover wide and narrow again no longer shortens dates to a letter or two. A long title is cut off instead.
+- Clicking the menu bar icon again right after closing the popover opens it. That click used to be lost while the popover was still fading out.
 
 ## v1.9.0 (2026-12-28)
 
