@@ -2,7 +2,7 @@ import AppIntents
 import Foundation
 import WidgetKit
 
-/// Interactive widget button intent: completes one task (cascading to its
+/// Interactive widget circle intent: completes one task (cascading to its
 /// open direct children when it is a parent) without launching TaskMenu.
 /// `listID`/`taskID`/`taskTitle` are stable, persisted system state —
 /// treated as untrusted input, never as file paths/URLs, and never used
@@ -55,7 +55,7 @@ struct CompleteTaskIntent: AppIntent {
 
         // Only after the coordinated write actually commits something.
         if outcome.sharedStateChanged {
-            WidgetCenter.shared.reloadTimelines(ofKind: TaskWidgetConstants.widgetKind)
+            Self.reloadWidgets()
             TaskWidgetChangeSignal().post()
         }
 
@@ -64,8 +64,16 @@ struct CompleteTaskIntent: AppIntent {
             // Queued: TaskMenu sends it when the Mac is back online.
             return .result()
         case .partialFailure, .transientFailure, .authFailure, .taskNotInList:
+            // The circle ticked on the click: a reload shows it open again.
+            if !outcome.sharedStateChanged {
+                Self.reloadWidgets()
+            }
             throw CompleteTaskIntentError.notCompleted
         }
+    }
+
+    private static func reloadWidgets() {
+        WidgetCenter.shared.reloadTimelines(ofKind: TaskWidgetConstants.widgetKind)
     }
 }
 

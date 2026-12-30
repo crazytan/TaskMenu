@@ -29,8 +29,9 @@ enum TaskWidgetCompletionResult: Sendable, Equatable {
 
 /// `complete(...)`'s full result: the outcome plus whether anything was
 /// actually written to the shared snapshot/Keychain. `CompleteTaskIntent`
-/// must only call `WidgetCenter.reloadTimelines`/post the change signal when
-/// `sharedStateChanged` is `true` — never merely based on `result`, since a
+/// must only post the change signal when `sharedStateChanged` is `true` (it
+/// also reloads the widget after a failure, to open the ticked circle again)
+/// — never merely based on `result`, since a
 /// `.partialFailure`'s refetch can itself fail, and a stale-write rejection
 /// inside `store.replaceList` means a "successful" completion sometimes
 /// writes nothing new either.

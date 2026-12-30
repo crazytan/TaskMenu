@@ -3,7 +3,7 @@ import WidgetKit
 
 /// Pure rendering of one `TaskListWidgetEntry`: it reads only `entry` and
 /// builds `Link`s (from `TaskWidgetDeepLink.url(forListID:)`) and
-/// `Button(intent:)`s (backed by `CompleteTaskIntent`) — no file, Keychain,
+/// `Toggle(isOn:intent:)`s (backed by `CompleteTaskIntent`) — no file, Keychain,
 /// or network access anywhere in this file.
 struct TaskListWidgetView: View {
     let entry: TaskListWidgetEntry
@@ -152,7 +152,7 @@ struct TaskListWidgetView: View {
     }
 }
 
-/// One task row: a leading `Button(intent:)` completion control that owns
+/// One task row: a leading `Toggle(isOn:intent:)` completion control that owns
 /// only its own hit region (never the whole row), and a `Link` over the task
 /// text/due badge.
 private struct TaskListWidgetRowView: View {
@@ -162,12 +162,16 @@ private struct TaskListWidgetRowView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
-            Button(intent: CompleteTaskIntent(listID: listID, taskID: row.task.id, taskTitle: row.task.title)) {
-                Image(systemName: "circle")
-                    .font(.system(size: 18))
-                    .foregroundStyle(.secondary)
+            // A toggle, not a button: the system draws it on as soon as it is
+            // clicked, while the intent still runs. Always off here, because
+            // the next entry no longer has the task.
+            Toggle(
+                isOn: false,
+                intent: CompleteTaskIntent(listID: listID, taskID: row.task.id, taskTitle: row.task.title)
+            ) {
+                Text("Complete \(row.task.title)")
             }
-            .buttonStyle(.plain)
+            .toggleStyle(CompletionCircleStyle())
             .accessibilityLabel("Complete \(row.task.title)")
 
             textContent
@@ -214,6 +218,16 @@ private struct TaskListWidgetRowView: View {
         case .dueTomorrow: .yellow
         case .dated, .undated: .secondary
         }
+    }
+}
+
+/// The completion circle, filled with a tick when on, as in TaskMenu's lists.
+private struct CompletionCircleStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Image(systemName: configuration.isOn ? "checkmark.circle.fill" : "circle")
+            .font(.system(size: 18))
+            .foregroundStyle(configuration.isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+            .contentShape(Circle())
     }
 }
 
