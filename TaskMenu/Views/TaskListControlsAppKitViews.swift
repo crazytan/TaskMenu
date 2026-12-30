@@ -173,6 +173,12 @@ final class TaskListHeaderView: NSView {
             listPopup.isHidden = isComposing
             newListContainer.isHidden = !isComposing
             newListExpandConstraint?.isActive = isComposing
+            newListField.placeholderString = mode == .newList
+                ? TaskListPickerSection.newListPlaceholder(accountID: newListAccountID, accounts: accounts)
+                : "List name"
+            newListField.toolTip = mode == .newList && accounts.count > 1
+                ? accounts.first { $0.id == newListAccountID }?.email
+                : nil
             if case let .rename(_, originalTitle) = mode {
                 newListField.stringValue = originalTitle
                 newListField.setAccessibilityLabel("List name")
@@ -295,6 +301,8 @@ final class TaskListHeaderView: NSView {
         applyBackgroundColors()
 
         newListField.font = .systemFont(ofSize: 13)
+        newListField.cell?.usesSingleLineMode = true
+        newListField.cell?.lineBreakMode = .byTruncatingTail
         newListField.setAccessibilityLabel("New list name")
         newListField.onCommit = { [weak self] _ in
             self?.commitNewList()
@@ -398,8 +406,12 @@ final class TaskListHeaderView: NSView {
         menu.autoenablesItems = false
 
         let sections = TaskListPickerSection.sections(taskLists: taskLists, accounts: accounts)
-        for (list, header) in sections.flatMap(\.rows) {
-            if let header { menu.addItem(.sectionHeader(title: header)) }
+        for (list, header, headerToolTip) in sections.flatMap(\.rows) {
+            if let header {
+                let item = NSMenuItem.sectionHeader(title: header)
+                item.toolTip = headerToolTip
+                menu.addItem(item)
+            }
             let item = NSMenuItem(title: list.title, action: nil, keyEquivalent: "")
             item.target = self
             item.action = #selector(listMenuItemSelected(_:))
@@ -426,10 +438,11 @@ final class TaskListHeaderView: NSView {
         }
         // `representedObject` is never a list's id, so `listSelectionChanged(_:)` never
         // treats one as a list; they are matched by identity instead.
-        newListMenuItems = TaskListPickerSection.newListItems(accounts: accounts).map { title, accountID in
+        newListMenuItems = TaskListPickerSection.newListItems(accounts: accounts).map { title, accountID, toolTip in
             let item = NSMenuItem(title: title, action: #selector(newListMenuItemSelected(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = accountID.map(NewListAccount.init)
+            item.toolTip = toolTip
             menu.addItem(item)
             return item
         }

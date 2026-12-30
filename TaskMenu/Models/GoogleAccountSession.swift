@@ -36,4 +36,22 @@ struct SignedInAccount: Equatable, Identifiable, Sendable {
     var needsSignIn: Bool
 
     var displayName: String { email ?? "Google Account" }
+    /// For menus, which are as wide as their longest title.
+    var shortName: String { displayName.shortenedInTheMiddle(to: 28) }
+}
+
+extension String {
+    /// Both ends around "…", when it has more than `length` characters.
+    func shortenedInTheMiddle(to length: Int) -> String {
+        guard count > length else { return self }
+        let end = length / 2
+        return prefix(length - end - 1) + "…" + suffix(end)
+    }
+
+    /// The same for each email in a message, and only those.
+    func withEmailsShortened(to length: Int) -> String {
+        split(separator: " ", omittingEmptySubsequences: false)
+            .map { $0.contains("@") ? String($0).shortenedInTheMiddle(to: length) : String($0) }
+            .joined(separator: " ")
+    }
 }
