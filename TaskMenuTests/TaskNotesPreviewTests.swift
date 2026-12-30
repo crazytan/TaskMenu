@@ -157,6 +157,33 @@ final class TaskNotesPreviewTests: XCTestCase {
         }
     }
 
+    /// Measured notes are kept between renders, but not across these changes.
+    func testTurningMarkdownOffOrResizingTextMeasuresAgain() throws {
+        let state = makeState()
+        state.tasks = (1...30).map { count in
+            makeTask(
+                id: "\(count)",
+                notes: String(repeating: "**bold** _word_ ", count: count),
+                position: String(format: "%03d", count)
+            )
+        }
+        let content = makeHostedContentView(width: 580)
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+        let outline = try XCTUnwrap(findOutlineView(in: content))
+        let changes: [(AppState) -> Void] = [{ $0.markdownNotesEnabled = false }, { $0.setTextSize(1.5) }]
+        for change in changes {
+            let before = rowHeights(outline)
+            change(state)
+            content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+            content.layoutSubtreeIfNeeded()
+
+            let fresh = makeHostedContentView(width: 580)
+            fresh.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+            XCTAssertEqual(rowHeights(outline), rowHeights(try XCTUnwrap(findOutlineView(in: fresh))))
+            XCTAssertNotEqual(rowHeights(outline), before)
+        }
+    }
+
     func testAWideListShowsMoreThanTheOneLineLimit() throws {
         let state = makeState()
         state.tasks = [makeTask(id: "long", notes: String(repeating: "word ", count: 300), position: "1")]
