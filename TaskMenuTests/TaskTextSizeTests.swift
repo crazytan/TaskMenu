@@ -191,11 +191,15 @@ final class TaskTextSizeTests: XCTestCase {
         XCTAssertEqual(field.stringValue, "Half a subt")
     }
 
+    /// The new size is drawn first, with the field's row pushed down, and only
+    /// then is another task's field opened.
     func testTypedTextNeverShowsUnderAnotherTask() async throws {
         let (state, content, window, outline) = try await longListWithInlineSubtaskField()
 
-        state.increaseTextSize()
+        state.setTextSize(1.3)
         render(content, state, addingSubtaskParentID: Self.longListParentID)
+        window.layoutIfNeeded()
+        await settle()
         // Straight to another task's field, then closed and opened again.
         for parentID in ["t0", nil, Self.longListParentID] as [String?] {
             render(content, state, addingSubtaskParentID: parentID)
@@ -204,7 +208,9 @@ final class TaskTextSizeTests: XCTestCase {
             outline.scrollRowToVisible(row)
             window.layoutIfNeeded()
             await settle()
-            let field = try XCTUnwrap(descendants(TaskMenuTextField.self, in: outline).first)
+            // The row's own field: the closed one may still be fading out.
+            let cell = try XCTUnwrap(outline.view(atColumn: 0, row: row, makeIfNecessary: true))
+            let field = try XCTUnwrap(descendants(TaskMenuTextField.self, in: cell).first)
             XCTAssertEqual(field.stringValue, "", parentID)
         }
     }
