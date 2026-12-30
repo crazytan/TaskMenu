@@ -1,4 +1,8 @@
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import AuthenticationServices
 import CryptoKit
 import Foundation
@@ -161,8 +165,8 @@ final class GoogleAuthService: Sendable {
     /// The app's pre-widget storage location, only the file-based login
     /// keychain (no data-protection queries). Used as the migration source and,
     /// defensively, cleared alongside `keychain` on sign-out so an old
-    /// token can never resurrect a session.
-    private let legacyKeychain: any KeychainServiceProtocol
+    /// token can never resurrect a session. Nil on iOS, which has none.
+    private let legacyKeychain: (any KeychainServiceProtocol)?
     /// Which account's items this session reads and writes.
     private let slot: GoogleCredentialSlot
     private let accountStore: GoogleAccountStore
@@ -194,6 +198,7 @@ final class GoogleAuthService: Sendable {
     ///     uses the file-based login keychain when no group is resolved.
     ///   - legacyKeychain: The app's legacy (pre-widget) storage location,
     ///     used as the one-time migration source and cleared on sign-out.
+    ///     Nil, the default on iOS, skips both.
     ///   - slot: The account's place in the Keychain. Only the first slot has
     ///     a legacy copy, so only it migrates.
     ///   - migration: Override for tests. Defaults to a real
@@ -201,7 +206,7 @@ final class GoogleAuthService: Sendable {
     ///     `SharedConstants.keychainAccessGroup` is unresolved.
     init(
         keychain: any KeychainServiceProtocol = KeychainService(accessGroup: SharedConstants.keychainAccessGroup),
-        legacyKeychain: any KeychainServiceProtocol = KeychainService(),
+        legacyKeychain: (any KeychainServiceProtocol)? = KeychainService.legacyLoginKeychain,
         slot: GoogleCredentialSlot = .first,
         migration: (any KeychainMigrationCoordinating)? = nil,
         session: URLSession = .googleAPI,
@@ -214,7 +219,7 @@ final class GoogleAuthService: Sendable {
         self.session = session
         self.webAuthenticator = webAuthenticator ?? ASWebAuthenticationSessionAuthenticator()
 
-        if slot == .first {
+        if slot == .first, let legacyKeychain {
             let migrationCoordinator = migration ?? KeychainMigration(
                 legacyKeychain: legacyKeychain,
                 sharedKeychain: SharedConstants.keychainAccessGroup != nil ? keychain : nil
@@ -314,7 +319,7 @@ final class GoogleAuthService: Sendable {
         } catch {
             logger.error("Failed to delete the Keychain items: \(error.localizedDescription)")
         }
-        try? legacyKeychain.deleteAll()
+        try? legacyKeychain?.deleteAll()
     }
 
     /// Ends this account's session after Google refused it. Other accounts,
@@ -328,7 +333,7 @@ final class GoogleAuthService: Sendable {
         }
         // By name, not `deleteAll()`: in unsigned builds this is the location
         // the other accounts are in too.
-        if slot == .first {
+        if slot == .first, let legacyKeychain {
             try? GoogleAccountStore(keychain: legacyKeychain).clearCredentials(in: .first)
         }
     }
@@ -628,6 +633,7 @@ extension GoogleTasksAPI {
 
 @MainActor
 private final class AuthenticationPresentationContextProvider: NSObject, ASWebAuthenticationPresentationContextProviding {
+    #if os(macOS)
     private var fallbackWindow: NSWindow?
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
@@ -648,6 +654,15 @@ private final class AuthenticationPresentationContextProvider: NSObject, ASWebAu
         fallbackWindow = window
         return window
     }
+    #else
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        // The set is unordered: with two iPad windows, take the active one.
+        let all = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scenes = all.filter { $0.activationState == .foregroundActive }
+            + all.filter { $0.activationState != .foregroundActive }
+        return scenes.compactMap(\.keyWindow).first ?? scenes.first.map(UIWindow.init(windowScene:)) ?? UIWindow()
+    }
+    #endif
 }
 
 private func webAuthenticationError(from error: Error) -> Error {

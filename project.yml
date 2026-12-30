@@ -3,6 +3,7 @@ options:
   bundleIdPrefix: dev.crazytan
   deploymentTarget:
     macOS: "14.4"
+    iOS: "17.4"
   xcodeVersion: "26.4"
   generateEmptyDirectories: true
 
@@ -135,6 +136,31 @@ targets:
           - "$(DEVELOPMENT_TEAM).group.dev.crazytan.TaskMenu.shared"
         keychain-access-groups:
           - "$(DEVELOPMENT_TEAM).dev.crazytan.TaskMenu.shared"
+  # Compiles the code an iPhone and iPad app would share, so it keeps building
+  # for iOS. Nothing ships it. New files in these folders are included: list a
+  # Mac-only one under excludes.
+  TaskMenuShared:
+    type: framework
+    platform: iOS
+    sources:
+      - path: TaskMenu/Models
+        excludes: ["README.md", "TipJar.swift"]
+      - path: TaskMenu/Services
+        excludes: ["README.md", "LaunchAtLoginService.swift", "SoftwareUpdateService.swift", "StoreKitTipSeller.swift"]
+      - path: TaskMenu/Utilities
+        excludes: ["README.md"]
+      - path: TaskMenu/WidgetSupport
+        excludes: ["README.md"]
+      - path: TaskMenu/TaskWidgetDeepLinkRouting.swift
+      - path: TaskMenuWidget
+        excludes: ["README.md", "Info.plist", "*.entitlements", "TaskMenuWidgetBundle.swift"]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.crazytan.TaskMenu.Shared
+        # The app's module name, which AppState uses to name a global function.
+        PRODUCT_MODULE_NAME: TaskMenu
+        GENERATE_INFOPLIST_FILE: YES
+        SKIP_INSTALL: YES
   TaskMenuTests:
     type: bundle.unit-test
     platform: macOS
@@ -175,6 +201,11 @@ schemes:
       config: Debug
     archive:
       config: Release
+  # Build only: checks that the shared code still compiles for iOS.
+  TaskMenu (iOS check):
+    build:
+      targets:
+        TaskMenuShared: all
   # Archive with this scheme for Mac App Store uploads.
   TaskMenu (App Store):
     build:

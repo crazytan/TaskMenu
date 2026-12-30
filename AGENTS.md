@@ -7,7 +7,7 @@ Entry point for coding agents working on TaskMenu. Keep this file short and repo
 - Native macOS menu bar app for Google Tasks.
 - Swift 6, AppKit UI, macOS 14.4+, `@Observable`, strict concurrency.
 - XcodeGen build graph targeting Xcode 26.4 project settings: edit `project.yml`, then regenerate `TaskMenu.xcodeproj`.
-- Targets: `TaskMenu` and `TaskMenuTests`.
+- Targets: `TaskMenu`, `TaskMenuWidget` and `TaskMenuTests`, plus `TaskMenuShared`, which only checks that the code outside the Mac UI compiles for iOS. It takes every file in `Models/`, `Services/`, `Utilities/`, `WidgetSupport/` and `TaskMenuWidget/` except those excluded in `project.yml`.
 - Two XcodeGen specs: `project.yml` makes the checked-in `TaskMenu.xcodeproj` (development and the Mac App Store, no updater), and `project-direct.yml` adds Sparkle and `DIRECT_DOWNLOAD_BUILD` and makes the gitignored `TaskMenuDirect.xcodeproj` (the DMG). App Review guideline 2.4.5(vii) forbids an updater in the App Store build, so update code stays behind `#if DIRECT_DOWNLOAD_BUILD`.
 - Configurations: `Debug`, `Release` (direct-download DMG), and `AppStore`. Only `AppStore` defines `APP_STORE_BUILD`.
 - Tips: both versions have the same Support window. `DIRECT_DOWNLOAD_BUILD` makes it link to Buy Me a Coffee; without it, tips are In-App Purchases (guideline 3.1.1) and StoreKit is linked. Changes near updates or tips must keep both variants building; see `docs/RELEASING.md`.
@@ -68,6 +68,10 @@ xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenu \
 xcodebuild build -project TaskMenu.xcodeproj -scheme "TaskMenu (App Store)" \
   -configuration AppStore \
   -destination "platform=macOS"
+
+# The shared code for iOS. Needed when a change touches the folders in TaskMenuShared.
+xcodebuild build -project TaskMenu.xcodeproj -scheme "TaskMenu (iOS check)" \
+  -destination "generic/platform=iOS Simulator" CODE_SIGNING_ALLOWED=NO
 
 # The direct download, with Sparkle. Needed when a change touches updates.
 xcodegen generate --spec project-direct.yml
