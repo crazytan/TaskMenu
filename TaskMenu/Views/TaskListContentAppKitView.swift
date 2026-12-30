@@ -1547,6 +1547,30 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
     private let textScale: CGFloat
     private let appLinkResolver: TaskAppLinkResolver
 
+    /// What keeps a color of its own, with that color: on the blue of a
+    /// selected row it takes the selected text's instead.
+    private var coloredParts: [(color: NSColor, apply: (NSColor) -> Void)] = []
+    /// Titles with links and notes, whose colors AppKit leaves alone there.
+    private var linkedLabels: [(label: NSTextField, text: NSAttributedString)] = []
+
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet {
+            guard backgroundStyle != oldValue else { return }
+            let isOnSelection = backgroundStyle == .emphasized
+            for part in coloredParts {
+                part.apply(isOnSelection ? .alternateSelectedControlTextColor : part.color)
+            }
+            for (label, text) in linkedLabels {
+                label.attributedStringValue = isOnSelection ? TaskLinkText.onSelection(text) : text
+            }
+        }
+    }
+
+    private func setColor(_ color: NSColor, _ apply: @escaping (NSColor) -> Void) {
+        apply(color)
+        coloredParts.append((color, apply))
+    }
+
     init(
         entry: TaskListTaskEntry,
         isFlashing: Bool,
@@ -1623,7 +1647,9 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         ) { [weak self] in
             self?.onToggle?()
         }
-        checkButton.contentTintColor = entry.task.isCompleted ? .controlAccentColor : .secondaryLabelColor
+        setColor(entry.task.isCompleted ? .controlAccentColor : .secondaryLabelColor) { [weak checkButton] in
+            checkButton?.contentTintColor = $0
+        }
         self.checkButton = checkButton
         checkButton.refusesFirstResponder = true
         checkButton.usesPointingHandCursor = true
@@ -1656,6 +1682,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         // VoiceOver each one is also a custom action on the row.
         let links = taskTextLinks(in: entry.task.title, appResolver: appLinkResolver)
         if !links.isEmpty {
+            linkedLabels.append((title, title.attributedStringValue))
             setAccessibilityCustomActions(links.map { link in
                 NSAccessibilityCustomAction(name: "Open \(link.url.absoluteString)") { [weak self] in
                     self?.onOpenLink?(link.url)
@@ -1674,7 +1701,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
             let marker = NSImageView(
                 image: TaskMenuAppKit.symbol(PendingEditPresentation.pendingMarkerSymbol, pointSize: 11 * textScale) ?? NSImage()
             )
-            marker.contentTintColor = .secondaryLabelColor
+            setColor(.secondaryLabelColor) { [weak marker] in marker?.contentTintColor = $0 }
             marker.setAccessibilityLabel(PendingEditPresentation.pendingMarkerLabel)
             marker.toolTip = PendingEditPresentation.pendingMarkerLabel
             marker.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -1718,6 +1745,7 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         paragraph.lineBreakMode = .byTruncatingTail
         styled.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: styled.length))
         label.attributedStringValue = styled
+        linkedLabels.append((label, styled))
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label.toolTip = entry.task.notes?.trimmingCharacters(in: .whitespacesAndNewlines)
         label.setAccessibilityLabel("Notes: \(text.string)")
@@ -1768,12 +1796,15 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
             font: .systemFont(ofSize: 11 * textScale),
             color: color(for: dates.tone)
         )
+        label.identifier = NSUserInterfaceItemIdentifier("rowDate")
+        setColor(color(for: dates.tone)) { [weak label] in label?.textColor = $0 }
         guard let flagTone = dates.flagTone else { return label }
 
         let flag = NSImageView()
         flag.image = NSImage(systemSymbolName: "flag.fill", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 9 * textScale, weight: .regular))
-        flag.contentTintColor = color(for: flagTone)
+        flag.identifier = NSUserInterfaceItemIdentifier("deadlineFlag")
+        setColor(color(for: flagTone)) { [weak flag] in flag?.contentTintColor = $0 }
         // The label speaks for both dates.
         flag.setAccessibilityElement(false)
         flag.toolTip = dates.fullDescription

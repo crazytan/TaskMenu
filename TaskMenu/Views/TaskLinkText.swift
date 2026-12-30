@@ -57,6 +57,16 @@ enum TaskLinkText {
         return attributed
     }
 
+    /// `text` for the blue of a selected row: links in link blue, and the
+    /// notes' grey, would hardly show there.
+    static func onSelection(_ text: NSAttributedString) -> NSAttributedString {
+        let result = NSMutableAttributedString(attributedString: text)
+        result.addAttribute(
+            .foregroundColor, value: NSColor.alternateSelectedControlTextColor, range: NSRange(location: 0, length: result.length)
+        )
+        return result
+    }
+
     /// Marks the links in an editable plain-text view (the task editor's notes)
     /// with `.link`, replacing earlier marks, so they follow edits. `NSTextView`
     /// draws and opens `.link` runs itself; `string` stays the plain text.
