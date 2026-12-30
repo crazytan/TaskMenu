@@ -141,8 +141,71 @@ final class TaskListAppKitViewController: NSViewController {
     /// would steal it.
     override func viewDidAppear() {
         super.viewDidAppear()
-        if pane.id == .primary {
+        let lastFocus = focusWhenHidden
+        focusWhenHidden = nil
+        guard pane.id == .primary || lastFocus != nil else { return }
+        guard lastFocus != nil || openEditor != nil else {
             quickAddView.focusField()
+            return
+        }
+        // Queued like the add field's focus, so a second list that had it
+        // takes it after the first.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, lastFocus?.restore() != true else { return }
+            if let openEditor {
+                // Its root, as when it opens.
+                view.window?.makeFirstResponder(openEditor.view)
+            } else {
+                quickAddView.focusField()
+            }
+        }
+    }
+
+    /// The editor on top, if one is open.
+    private var openEditor: TaskDetailAppKitViewController? { subtaskDetailController ?? detailController }
+
+    /// Where the keyboard was in the editor or the add field as this list
+    /// left the screen (the popover closed, or changed its layout).
+    private var focusWhenHidden: RememberedFocus?
+
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        rememberFocus()
+    }
+
+    /// Also called before the popover changes its layout: taking a list out
+    /// drops its focus before `viewWillDisappear`.
+    func rememberFocus() {
+        // On the list only the first one's add field gets it back.
+        guard openEditor != nil || pane.id == .primary,
+              let focus = RememberedFocus(in: openEditor?.view ?? quickAddView)
+        else { return }
+        focusWhenHidden = focus
+    }
+
+    /// A focused view, with the caret or selection when it is a field.
+    @MainActor
+    private struct RememberedFocus {
+        private weak var view: NSView?
+        private let selection: NSRange?
+
+        /// nil when the focus is elsewhere.
+        init?(in container: NSView) {
+            guard let view = TaskListAppKitViewController.focusedView(in: container) else { return nil }
+            self.view = view
+            selection = (container.window?.firstResponder as? NSTextView)?.selectedRange()
+        }
+
+        /// False when the view is gone or covered.
+        func restore() -> Bool {
+            guard let view, let window = view.window, !view.isHiddenOrHasHiddenAncestor,
+                  window.makeFirstResponder(view)
+            else { return false }
+            if let selection, let text = window.firstResponder as? NSTextView,
+               NSMaxRange(selection) <= (text.string as NSString).length {
+                text.setSelectedRange(selection)
+            }
+            return true
         }
     }
 

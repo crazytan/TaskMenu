@@ -464,6 +464,7 @@ final class PopoverResizingTests: XCTestCase {
         XCTAssertEqual(popover.children.count, 2)
         XCTAssertTrue(popover.children.first === first)
         XCTAssertEqual(try addField(of: first).stringValue, "Buy milk")
+        XCTAssertEqual(try addField(of: first).currentEditor()?.selectedRange, NSRange(location: 8, length: 0), "typing goes on")
         let second = try XCTUnwrap(popover.children.last as? TaskListAppKitViewController)
         second.prefersReducedMotion = { true }
         try addField(of: second).stringValue = "Call Sam"
@@ -503,6 +504,51 @@ final class PopoverResizingTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertFalse(try XCTUnwrap(popover.children.first) === first)
+    }
+
+    /// Opened again with a task open, the keyboard is back in its editor.
+    func testReopeningWithATaskOpenPutsTheKeyboardBackInIt() async throws {
+        let (state, tearDown) = try await makeDemoState()
+        defer { tearDown() }
+        let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
+        let window = show(popover, size: NSSize(width: 320, height: 480))
+        defer { window.close() }
+        window.orderFront(nil)
+        await settle()
+        func reopen() async {
+            window.orderOut(nil)
+            window.contentViewController = nil
+            await settle()
+            window.contentViewController = popover
+            window.orderFront(nil)
+            await settle()
+        }
+        let list = try XCTUnwrap(popover.children.first as? TaskListAppKitViewController)
+        list.prefersReducedMotion = { true }
+        let task = try XCTUnwrap(state.tasks.first { $0.notes?.isEmpty == false && $0.parent == nil && !$0.isCompleted })
+        list.presentTaskDetail(for: task)
+        let editor = try XCTUnwrap(list.detailController)
+        editor.setNotesMode(.edit, focus: true)
+        editor.notesTextView.setSelectedRange(NSRange(location: 3, length: 2))
+        await reopen()
+        XCTAssertTrue(window.firstResponder === editor.notesTextView)
+        XCTAssertEqual(editor.notesTextView.selectedRange(), NSRange(location: 3, length: 2))
+
+        XCTAssertTrue(window.makeFirstResponder(editor.titleField))
+        editor.titleField.currentEditor()?.selectedRange = NSRange(location: 2, length: 0)
+        await reopen()
+        XCTAssertEqual(editor.titleField.currentEditor()?.selectedRange, NSRange(location: 2, length: 0))
+
+        // No field had it: the editor itself, so Escape goes back.
+        window.makeFirstResponder(nil)
+        await reopen()
+        XCTAssertTrue(window.firstResponder === editor.view)
+
+        // On the list it is the add field, as before.
+        editor.cancelOperation(nil)
+        XCTAssertNil(list.detailController)
+        await reopen()
+        XCTAssertNotNil(try addField(of: list).currentEditor())
     }
 
     private func addField(of list: TaskListAppKitViewController) throws -> NSTextField {

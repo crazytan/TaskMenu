@@ -24,6 +24,7 @@
 - Dates and links are readable on a selected task: they turn white on the blue instead of staying red, orange or blue.
 - Making the popover wide and narrow again no longer shortens dates to a letter or two. A long title is cut off instead.
 - Clicking the menu bar icon again right after closing the popover opens it. That click used to be lost while the popover was still fading out.
+- Opening the popover again with a task open puts the keyboard back where it was in that task. Typing used to go into the hidden add-task field.
 
 ## v1.9.0 (2026-12-28)
 

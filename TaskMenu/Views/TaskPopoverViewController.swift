@@ -270,6 +270,7 @@ final class TaskPopoverViewController: NSViewController {
         // The dragged size belongs to the mode that goes away.
         endResizing()
         let keptLists = listsToKeep(for: mode)
+        keptLists.forEach { $0.rememberFocus() }
         currentMode = mode
         if case .signedIn = mode {
             resizeHandles.forEach { $0.isHidden = false }
