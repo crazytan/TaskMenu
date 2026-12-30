@@ -288,7 +288,7 @@ private final class TasksSettingsViewController: SettingsPaneViewController {
             SettingsSectionView(title: "Notes", rows: [
                 switchRow(
                     "Show notes in the task list",
-                    detail: "One line of a task's notes under its title.",
+                    detail: "A task's notes under its title, with more lines in a wide popover.",
                     isOn: { [appState] in appState.notesPreviewEnabled },
                     onChange: { [appState] in appState.notesPreviewEnabled = $0 }
                 ),
