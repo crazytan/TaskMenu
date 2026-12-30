@@ -20,6 +20,9 @@ final class TaskPopoverViewController: NSViewController {
     private let rootStack = NSStackView()
     private var widthConstraint: NSLayoutConstraint?
     private var currentMode: Mode?
+    /// The second list while the popover shows one: it comes back as it was,
+    /// with what is typed in it.
+    private var hiddenSecondList: TaskListAppKitViewController?
     private var signedInContentHeightConstraint: NSLayoutConstraint?
     private var errorSeparator: NSView?
     private var errorStrip: NSView?
@@ -266,13 +269,17 @@ final class TaskPopoverViewController: NSViewController {
     private func render(_ mode: Mode) {
         // The dragged size belongs to the mode that goes away.
         endResizing()
+        let keptLists = listsToKeep(for: mode)
         currentMode = mode
         if case .signedIn = mode {
             resizeHandles.forEach { $0.isHidden = false }
         } else {
             resizeHandles.forEach { $0.isHidden = true }
         }
+        // A list that stays may hold it itself.
+        signedInContentHeightConstraint?.isActive = false
         signedInContentHeightConstraint = nil
+        hiddenSecondList = nil
         signInButton = nil
         signInErrorLabel = nil
         // The stack is emptied below; forget its strips so `updateErrorStrip`
@@ -307,20 +314,9 @@ final class TaskPopoverViewController: NSViewController {
             }
             let panes = isSideBySide ? [appState.primaryPane, appState.secondaryPane] : [appState.primaryPane]
             let controllers = panes.map { pane in
-                TaskListAppKitViewController(
-                    appState: appState,
-                    pane: pane,
-                    onOpenSettings: { [weak self] in
-                        self?.openSettings()
-                    },
-                    onOpenSupport: { [weak self] in
-                        self?.openSupport()
-                    },
-                    onRequestClose: { [weak self] in
-                        self?.onRequestClose()
-                    }
-                )
+                keptLists.first { $0.paneID == pane.id } ?? makeListController(for: pane)
             }
+            hiddenSecondList = keptLists.first { !controllers.contains($0) }
             controllers.forEach(addChild)
             let paneRow = makePaneRow(controllers.map(\.view))
             rootStack.addArrangedSubview(paneRow)
@@ -332,6 +328,33 @@ final class TaskPopoverViewController: NSViewController {
             signedInContentHeightConstraint = heightConstraint
             updateErrorStrip()
         }
+    }
+
+    /// Between one list and two, the lists stay as they are, with their open
+    /// editor and what is typed in them. Anything else, such as signing out,
+    /// makes new ones.
+    private func listsToKeep(for mode: Mode) -> [TaskListAppKitViewController] {
+        guard case let .signedIn(wasDemo, wasSideBySide) = currentMode,
+              case let .signedIn(isDemo, isSideBySide) = mode,
+              wasDemo == isDemo, wasSideBySide != isSideBySide
+        else { return [] }
+        return children.compactMap { $0 as? TaskListAppKitViewController } + [hiddenSecondList].compactMap { $0 }
+    }
+
+    private func makeListController(for pane: TaskListPane) -> TaskListAppKitViewController {
+        TaskListAppKitViewController(
+            appState: appState,
+            pane: pane,
+            onOpenSettings: { [weak self] in
+                self?.openSettings()
+            },
+            onOpenSupport: { [weak self] in
+                self?.openSupport()
+            },
+            onRequestClose: { [weak self] in
+                self?.onRequestClose()
+            }
+        )
     }
 
     /// One pane is used as is. Two panes sit side by side, each with half of

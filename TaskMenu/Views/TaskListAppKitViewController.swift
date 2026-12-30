@@ -34,6 +34,8 @@ final class TaskListAppKitViewController: NSViewController {
     private let listPageView = NSStackView()
     private let headerView = TaskListHeaderView()
 
+    var paneID: TaskListPaneID { pane.id }
+
     // For tests: what the quick-add field, refresh button and rows offer.
     var quickAddPlaceholder: String { quickAddView.placeholder }
     var isQuickAddEnabled: Bool { quickAddView.isFieldEnabled }

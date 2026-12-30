@@ -405,6 +405,99 @@ final class PopoverResizingTests: XCTestCase {
         }
     }
 
+    /// Both lists keep their add field and their open editor, the second one
+    /// also while it is hidden.
+    func testSwitchingBetweenOneAndTwoListsKeepsWhatIsTyped() async throws {
+        let (state, tearDown) = try await makeDemoState()
+        defer { tearDown() }
+        let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
+        let window = show(popover, size: NSSize(width: 320, height: 480))
+        defer { window.close() }
+        window.orderFront(nil)
+        await settle()
+        let first = try XCTUnwrap(popover.children.first as? TaskListAppKitViewController)
+        // Still being typed as the layout changes.
+        let field = try addField(of: first)
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let typing = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        typing.insertText("Buy milk", replacementRange: typing.selectedRange())
+
+        state.sideBySideListsEnabled = true
+        await settle()
+        XCTAssertEqual(popover.children.count, 2)
+        XCTAssertTrue(popover.children.first === first)
+        XCTAssertEqual(try addField(of: first).stringValue, "Buy milk")
+        let second = try XCTUnwrap(popover.children.last as? TaskListAppKitViewController)
+        second.prefersReducedMotion = { true }
+        try addField(of: second).stringValue = "Call Sam"
+        second.presentTaskDetail(for: try XCTUnwrap(state.secondaryPane.tasks.first))
+        let editor = try XCTUnwrap(second.detailController)
+        editor.titleField.stringValue = "Half typed"
+
+        state.sideBySideListsEnabled = false
+        await settle()
+        XCTAssertEqual(popover.children.count, 1)
+        XCTAssertTrue(popover.children.first === first)
+        XCTAssertEqual(first.view.frame.size.width, 320, accuracy: 0.5)
+        XCTAssertEqual(try addField(of: first).stringValue, "Buy milk")
+
+        state.sideBySideListsEnabled = true
+        await settle()
+        XCTAssertTrue(popover.children.last === second)
+        XCTAssertEqual(try addField(of: second).stringValue, "Call Sam")
+        XCTAssertTrue(second.detailController === editor)
+        XCTAssertEqual(editor.titleField.stringValue, "Half typed")
+        XCTAssertEqual(first.view.frame.width, second.view.frame.width, accuracy: 0.5)
+        XCTAssertEqual(first.view.frame.height, second.view.frame.height, accuracy: 0.5)
+    }
+
+    func testLeavingDemoModeKeepsNoList() async throws {
+        let (state, tearDown) = try await makeDemoState()
+        defer { tearDown() }
+        let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
+        let window = show(popover, size: NSSize(width: 320, height: 480))
+        defer { window.close() }
+        let first = try XCTUnwrap(popover.children.first)
+        state.exitDemoMode()
+        await settle()
+        XCTAssertTrue(popover.children.isEmpty)
+        state.enterDemoMode()
+        for _ in 0..<100 where popover.children.isEmpty {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertFalse(try XCTUnwrap(popover.children.first) === first)
+    }
+
+    private func addField(of list: TaskListAppKitViewController) throws -> NSTextField {
+        let add = try XCTUnwrap(Self.descendants(TaskQuickAddView.self, in: list.view).first)
+        return try XCTUnwrap(Self.descendants(TaskMenuTextField.self, in: add).first)
+    }
+
+    private static func descendants<View: NSView>(_ type: View.Type, in view: NSView) -> [View] {
+        [view as? View].compactMap { $0 } + view.subviews.flatMap { descendants(type, in: $0) }
+    }
+
+    private func settle() async {
+        for _ in 0..<50 {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    /// Demo mode's lists and tasks, over defaults of its own.
+    private func makeDemoState() async throws -> (AppState, tearDown: () -> Void) {
+        let (state, tearDown) = try makeState()
+        state.isSignedIn = false
+        state.taskLists = []
+        state.selectedListId = nil
+        state.enterDemoMode()
+        for _ in 0..<100 where state.tasks.isEmpty {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertFalse(state.tasks.isEmpty)
+        return (state, tearDown)
+    }
+
     /// Signed in with one empty list, over defaults of its own.
     private func withState(stored: [String: [Double]] = [:], _ body: (AppState, () -> AppState) throws -> Void) throws {
         let (state, remake, tearDown) = try makeStates(stored: stored)
