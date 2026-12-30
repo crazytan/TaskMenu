@@ -223,6 +223,42 @@ final class TaskListManagementViewTests: XCTestCase {
 
     // MARK: - List picker menu
 
+    private func badges(_ menu: NSMenu) -> [Int?] { menu.items.map { $0.badge?.itemCount } }
+
+    func testPickerShowsOpenTaskCountsButNoZeroOrUnknownOnes() throws {
+        let header = makeHostedHeader()
+        render(header)
+        let menu = try XCTUnwrap(header.listPickerMenu)
+
+        header.openTaskCountOfList = { $0 == "list-default" ? 4 : 0 }
+        menu.delegate?.menuNeedsUpdate?(menu)
+        XCTAssertEqual(badges(menu), [4, nil, nil, nil, nil, nil])
+
+        header.openTaskCountOfList = { $0 == "list-groceries" ? 2 : nil }
+        menu.delegate?.menuNeedsUpdate?(menu)
+        XCTAssertEqual(badges(menu), [nil, 2, nil, nil, nil, nil])
+    }
+
+    func testOpeningThePickerFillsInTheCountsOfListsNotLoadedYet() async throws {
+        let (state, page) = try await makeHostedPage(showing: "demo-today")
+        let menu = try XCTUnwrap(page.listPickerMenu)
+        let work = try XCTUnwrap(menu.items.first { $0.representedObject as? String == "demo-work" })
+        menu.delegate?.menuNeedsUpdate?(menu)
+        XCTAssertNil(work.badge)
+
+        menu.delegate?.menuWillOpen?(menu)
+        for _ in 0..<200 where work.badge == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        let open = try await DemoTasksAPI().listTasks(listId: "demo-work", showCompleted: true, showHidden: true)
+            .filter { !$0.isCompleted }.count
+        XCTAssertGreaterThan(open, 0)
+        XCTAssertEqual(work.badge?.itemCount, open)
+        XCTAssertEqual(state.selectedListId, "demo-today")
+        withExtendedLifetime(page) {}
+    }
+
     func testPickerOffersRenameAndDeleteUnderNewList() throws {
         let header = makeHostedHeader()
         render(header)
