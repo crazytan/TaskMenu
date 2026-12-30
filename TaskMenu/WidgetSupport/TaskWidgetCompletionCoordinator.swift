@@ -56,13 +56,16 @@ enum TaskWidgetCompletionCoordinator {
     ///     makes.
     ///   - slot: the account `api` signs in with. Its credentials, and no other
     ///     account's, are cleared on `.authFailure`.
+    ///   - isOffline: the system says there is no network (see
+    ///     `TaskWidgetNetworkCheck`): queue at once, ask Google nothing.
     static func complete(
         listID: String,
         taskID: String,
         store: TaskWidgetSnapshotStore,
         keychain: any KeychainServiceProtocol,
         slot: GoogleCredentialSlot = .first,
-        api: any TasksAPIProtocol
+        api: any TasksAPIProtocol,
+        isOffline: Bool = false
     ) async -> TaskWidgetCompletionOutcome {
         let snapshot = store.read()
         guard snapshot.authentication == .signedIn else {
@@ -83,7 +86,7 @@ enum TaskWidgetCompletionCoordinator {
 
         // A task TaskMenu created offline has no Google id yet; only the app
         // can send it, so it waits in the queue like an offline tap.
-        if taskID.hasPrefix(Self.temporaryIDPrefix) {
+        if isOffline || taskID.hasPrefix(Self.temporaryIDPrefix) {
             return queue(taskIDs: [taskID] + openChildren.map(\.id), in: cachedList, accountKey: snapshot.accountKey, store: store)
         }
 

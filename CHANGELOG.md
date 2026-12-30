@@ -20,6 +20,7 @@
 - Sign-ins are now stored per account. You stay signed in.
 
 ### Fixed
+- With no connection, completing a task in the desktop widget no longer takes about 7 seconds. The widget checks for a network first instead of waiting for an old connection to fail.
 - Signing out while TaskMenu is still asking Google for your account's email no longer leaves that email in the Keychain.
 - Google's answers, with your tasks in them, are no longer kept in a system cache that signing out didn't empty. Copies left by earlier versions are deleted when TaskMenu starts.
 - The widget has the display name the Mac App Store requires. The App Store build of 1.9.0 already includes this.
