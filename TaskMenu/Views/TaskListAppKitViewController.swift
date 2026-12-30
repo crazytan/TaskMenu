@@ -224,6 +224,8 @@ final class TaskListAppKitViewController: NSViewController {
         headerView.onSelectList = { [weak self] listID in
             self?.selectList(listID)
         }
+        headerView.openTaskCountOfList = { [appState] in appState.openTaskCount(ofListID: $0) }
+        headerView.onRefreshCounts = { [appState] in await appState.refreshPickerCounts() }
         headerView.onOpenSettings = onOpenSettings
         headerView.onOpenSupport = onOpenSupport
         headerView.onRefresh = { [appState, pane] in

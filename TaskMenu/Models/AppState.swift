@@ -810,6 +810,13 @@ final class AppState {
         return taskCacheByListID[listID] ?? []
     }
 
+    /// How many open tasks a list has, subtasks included; nil until it has
+    /// been fetched.
+    func openTaskCount(ofListID listID: String) -> Int? {
+        guard let tasks = taskCacheByListID[listID], !partiallyCachedListIDs.contains(listID) else { return nil }
+        return tasks.filter { !$0.isCompleted }.count
+    }
+
     /// Expands a parent task so its subtasks are visible. Used when a new
     /// subtask row has to be shown under a collapsed parent.
     func expandTask(_ taskID: String) {
@@ -2254,7 +2261,32 @@ final class AppState {
         menuBarCountRefreshTask = nil
     }
 
-    /// Fetches each known list into `taskCacheByListID` for counting. Off the
+    private func refreshMenuBarCounts(includingSelectedList: Bool) async {
+        await fetchQuietly(taskLists.map(\.id), includingSelectedList: includingSelectedList) {
+            menuBarCounterMode != .off
+        }
+    }
+
+    /// The list picker opened: its counts need every list, and with the menu
+    /// bar count off nothing else fetches those not on screen. Lists fetched
+    /// in the last few minutes are left alone.
+    func refreshPickerCounts() async {
+        guard isSignedIn, !isRefreshingPickerCounts, menuBarCountRefreshTask == nil else { return }
+        isRefreshingPickerCounts = true
+        defer { isRefreshingPickerCounts = false }
+        let now = currentDate()
+        let listIDs = taskLists.map(\.id).filter { listID in
+            guard !PendingEditQueue.isTemporaryID(listID) else { return false }
+            guard openTaskCount(ofListID: listID) != nil, let savedAt = taskSavedAtByListID[listID] else { return true }
+            return now.timeIntervalSince(savedAt) > Self.pickerCountLifetime
+        }
+        await fetchQuietly(listIDs, includingSelectedList: false) { true }
+    }
+
+    private static let pickerCountLifetime: TimeInterval = 5 * 60
+    @ObservationIgnored private var isRefreshingPickerCounts = false
+
+    /// Fetches lists into `taskCacheByListID` for counting. Off the
     /// visible load path on purpose: never toggles `isLoading`, never sets
     /// `errorMessage` (failures are skipped), never bumps a pane's
     /// `taskLoadRequestID`, and never calls `handleError` (a background 401
@@ -2266,11 +2298,14 @@ final class AppState {
     /// showing it when the request started with no newer foreground load
     /// since, and the generation is unchanged; then those panes' `tasks` and
     /// the cache entry are replaced. Fetches are sequential on purpose (small
-    /// N, no request burst).
-    private func refreshMenuBarCounts(includingSelectedList: Bool) async {
-        let listIDs = taskLists.map(\.id)
+    /// N, no request burst), and stop once `isWanted` is false.
+    private func fetchQuietly(
+        _ listIDs: [String],
+        includingSelectedList: Bool,
+        while isWanted: @MainActor () -> Bool
+    ) async {
         for listID in listIDs {
-            guard isSignedIn, menuBarCounterMode != .off, !Task.isCancelled else { return }
+            guard isSignedIn, isWanted(), !Task.isCancelled else { return }
             // Fetched lists would overwrite queued edits shown in the caches.
             // Checked before each fetch: an edit may be queued during one.
             guard pendingEdits.isEmpty else { return }
@@ -2285,7 +2320,7 @@ final class AppState {
             // `loadTasks(for:into:)`.
             let requestStartedAt = Date()
             guard let fetched = try? await api.listTasks(listId: listID) else { continue }
-            guard isSignedIn, menuBarCounterMode != .off,
+            guard isSignedIn, isWanted(),
                   taskStateGeneration == generation,
                   taskLists.contains(where: { $0.id == listID })
             else { continue }
