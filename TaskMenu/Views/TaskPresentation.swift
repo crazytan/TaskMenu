@@ -106,9 +106,10 @@ enum TaskRowNotesPreviewLayout {
         return maxLines
     }
 
-    static func rowHeight(previewLines: Int) -> CGFloat {
-        guard previewLines > 0 else { return baseRowHeight }
-        return baseRowHeight - titleOverlap + CGFloat(previewLines) * lineHeight
+    /// The row's height at a text size of `scale`.
+    static func rowHeight(previewLines: Int, scale: CGFloat = 1) -> CGFloat {
+        guard previewLines > 0 else { return (baseRowHeight * scale).rounded() }
+        return ((baseRowHeight - titleOverlap + CGFloat(previewLines) * lineHeight) * scale).rounded()
     }
 }
 

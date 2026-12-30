@@ -21,7 +21,7 @@ final class TaskMenuMainMenuTests: XCTestCase {
 
         // AppKit treats item 0 as the application menu, so anything placed
         // before it gets absorbed into it.
-        XCTAssertEqual(menu.items.map(\.title), [Self.fixtureName, "File", "Edit"])
+        XCTAssertEqual(menu.items.map(\.title), [Self.fixtureName, "File", "Edit", "View"])
         for item in menu.items {
             let submenu = try XCTUnwrap(item.submenu, "\(item.title) has no submenu")
             XCTAssertEqual(submenu.title, item.title)
@@ -41,6 +41,19 @@ final class TaskMenuMainMenuTests: XCTestCase {
         let file = try submenu("File", in: makeMenu())
 
         XCTAssertEqual(file.items.map(\.title), ["New Task", "Close"])
+    }
+
+    func testViewMenuContainsTheTextSizeCommands() throws {
+        let view = try submenu("View", in: makeMenu())
+
+        // The second Bigger is the hidden one that answers ⌘= without Shift.
+        XCTAssertEqual(view.items.map(\.title), ["Bigger", "Bigger", "Smaller", "Default Size"])
+        XCTAssertEqual(view.items.map(\.isHidden), [false, true, false, false])
+        XCTAssertTrue(view.items[1].allowsKeyEquivalentWhenHidden)
+        for item in view.items {
+            let action = try XCTUnwrap(item.action)
+            XCTAssertTrue(TaskPopoverViewController.instancesRespond(to: action), item.title)
+        }
     }
 
     // MARK: - Dispatch
@@ -122,7 +135,7 @@ final class TaskMenuMainMenuTests: XCTestCase {
         // Autoenabling is what routes each item through validation against the
         // current first responder, so Copy greys out with no selection and ⌘N/⌘F
         // grey out away from the task list page.
-        for title in ["File", "Edit"] {
+        for title in ["File", "Edit", "View"] {
             XCTAssertTrue(try submenu(title, in: menu).autoenablesItems, "\(title) must autoenable items")
         }
     }
@@ -141,6 +154,10 @@ final class TaskMenuMainMenuTests: XCTestCase {
             ("f", .command, "Filter Tasks"),
             ("n", .command, "New Task"),
             ("w", .command, "Close"),
+            ("+", .command, "Bigger"),
+            ("=", .command, "Bigger"),
+            ("-", .command, "Smaller"),
+            ("0", .command, "Default Size"),
             (",", .command, "Settings…"),
             ("q", .command, "Quit \(Self.fixtureName)")
         ]

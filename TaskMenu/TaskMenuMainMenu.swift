@@ -41,6 +41,7 @@ enum TaskMenuMainMenu {
         ))
         mainMenu.addItem(topLevelItem(title: "File", submenu: makeFileMenu()))
         mainMenu.addItem(topLevelItem(title: "Edit", submenu: makeEditMenu()))
+        mainMenu.addItem(topLevelItem(title: "View", submenu: makeViewMenu()))
 
         return mainMenu
     }
@@ -119,6 +120,41 @@ enum TaskMenuMainMenu {
             title: "Filter Tasks",
             action: #selector(TaskListAppKitViewController.focusFilterField(_:)),
             keyEquivalent: "f"
+        ))
+
+        return menu
+    }
+
+    /// Text size of the task lists and editor, also in Settings > Tasks.
+    /// `TaskPopoverViewController` answers these, so they do nothing while
+    /// Settings is in front.
+    private static func makeViewMenu() -> NSMenu {
+        let menu = NSMenu(title: "View")
+
+        menu.addItem(firstResponderItem(
+            title: "Bigger",
+            action: #selector(TaskPopoverViewController.increaseTextSize(_:)),
+            keyEquivalent: "+"
+        ))
+        // ⌘= as well, as browsers do, so Bigger needs no Shift on layouts
+        // where + is a shifted key. Hidden, but its shortcut still matches.
+        let biggerWithoutShift = firstResponderItem(
+            title: "Bigger",
+            action: #selector(TaskPopoverViewController.increaseTextSize(_:)),
+            keyEquivalent: "="
+        )
+        biggerWithoutShift.isHidden = true
+        biggerWithoutShift.allowsKeyEquivalentWhenHidden = true
+        menu.addItem(biggerWithoutShift)
+        menu.addItem(firstResponderItem(
+            title: "Smaller",
+            action: #selector(TaskPopoverViewController.decreaseTextSize(_:)),
+            keyEquivalent: "-"
+        ))
+        menu.addItem(firstResponderItem(
+            title: "Default Size",
+            action: #selector(TaskPopoverViewController.resetTextSize(_:)),
+            keyEquivalent: "0"
         ))
 
         return menu

@@ -361,10 +361,15 @@ enum MarkdownNotesParser {
 /// list preview show.
 @MainActor
 enum MarkdownNotesRenderer {
+    /// The notes' font size at the normal text size, which the list columns
+    /// are measured for.
+    private static let normalPointSize: CGFloat = 13
+
     /// One font for both checklist boxes. The system font has a ticked box but
     /// no empty one, so left to font fallback the two differ in size.
     private static func checkboxFont(for font: NSFont) -> NSFont {
-        NSFont(name: "AppleSymbols", size: font.pointSize + 5) ?? .systemFont(ofSize: font.pointSize + 2)
+        let scale = font.pointSize / normalPointSize
+        return NSFont(name: "AppleSymbols", size: 18 * scale) ?? .systemFont(ofSize: 15 * scale)
     }
 
     /// The grey behind code. Resolved each time it is drawn:
@@ -387,8 +392,11 @@ enum MarkdownNotesRenderer {
         let text = source as NSString
         let output = NSMutableAttributedString()
         var previousWasBlank = true
-        let listIndentStep: CGFloat = 16
-        let markerWidth: CGFloat = 18
+        // The marker column grows with the text: a marker wider than its
+        // column would push the item's text onto the next line.
+        let scale = font.pointSize / normalPointSize
+        let listIndentStep = 16 * scale
+        let markerWidth = 18 * scale
 
         for line in MarkdownNotesParser.lines(in: source) {
             let paragraph = NSMutableParagraphStyle()
@@ -435,11 +443,11 @@ enum MarkdownNotesRenderer {
                 lineOutput.append(NSAttributedString(string: "\u{2022}\t", attributes: attributes))
                 lineOutput.append(inline(text, line.contentRange, attributes, appResolver: appResolver))
             case .ordered(let marker):
-                listStyle(line.indentLevel, markerWidth: markerWidth + 6)
+                listStyle(line.indentLevel, markerWidth: markerWidth + 6 * scale)
                 lineOutput.append(NSAttributedString(string: "\(marker)\t", attributes: attributes))
                 lineOutput.append(inline(text, line.contentRange, attributes, appResolver: appResolver))
             case .task(let isChecked, _):
-                listStyle(line.indentLevel, markerWidth: markerWidth + 2)
+                listStyle(line.indentLevel, markerWidth: markerWidth + 2 * scale)
                 let boxAttributes: [NSAttributedString.Key: Any] = [
                     .font: checkboxFont(for: font),
                     .foregroundColor: isChecked ? NSColor.controlAccentColor : NSColor.secondaryLabelColor
@@ -452,7 +460,7 @@ enum MarkdownNotesRenderer {
                 }
                 lineOutput.append(inline(text, line.contentRange, attributes, appResolver: appResolver))
             case .quote:
-                paragraph.headIndent = 12
+                paragraph.headIndent = 12 * scale
                 attributes[.foregroundColor] = NSColor.secondaryLabelColor
                 lineOutput.append(NSAttributedString(
                     string: "\u{258E} ",
