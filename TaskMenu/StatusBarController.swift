@@ -245,6 +245,8 @@ final class StatusBarController: NSObject {
         return window.convertToScreen(view.convert(view.bounds, to: nil))
     }
 
+    var isPopoverShown: Bool { popover.isShown }
+
     private func closePopover() {
         isClosingPopover = true
         popover.performClose(nil)

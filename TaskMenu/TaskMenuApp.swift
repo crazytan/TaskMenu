@@ -477,6 +477,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             _ = tipJar
             #endif
             statusBarController = StatusBarController(appState: appState)
+            appState.keepShownTasksFresh { [weak self] in
+                self?.statusBarController?.isPopoverShown == true
+            }
             #if DIRECT_DOWNLOAD_BUILD
             // Creating the service starts Sparkle's daily check.
             _ = SoftwareUpdateService.shared
