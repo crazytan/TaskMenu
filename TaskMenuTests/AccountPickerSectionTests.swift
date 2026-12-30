@@ -36,4 +36,32 @@ final class AccountPickerSectionTests: XCTestCase {
         XCTAssertEqual(items.map(\.title), ["New List in a@example.com…", "New List in b@example.com…"])
         XCTAssertEqual(items.map(\.accountID), ["a", "b"])
     }
+
+    func testALongEmailIsShortenedInTheMiddle() {
+        let email = "a.very.long.name.that.goes.on.and.on@a-long-department-name.example.com"
+        var long = account("b")
+        long.email = email
+        let accounts = [account("a"), long]
+
+        let header = TaskListPickerSection.sections(taskLists: [list("1", "a"), list("2", "b")], accounts: accounts)[1]
+        let item = TaskListPickerSection.newListItems(accounts: accounts)[1]
+
+        XCTAssertEqual(header.title, "a.very.long.n…me.example.com")
+        XCTAssertEqual(header.title?.count, 28)
+        XCTAssertEqual(header.toolTip, email)
+        XCTAssertEqual(item.title, "New List in a.very.long.n…me.example.com…")
+        XCTAssertEqual(item.toolTip, email)
+        XCTAssertEqual(
+            "Sign in again in Settings: \(email)".withEmailsShortened(to: 17),
+            "Sign in again in Settings: a.very.l…mple.com"
+        )
+        XCTAssertEqual("A long message without an address".withEmailsShortened(to: 17), "A long message without an address")
+    }
+
+    func testTheNewListFieldNamesTheAccountOnlyWithSeveral() {
+        let accounts = [account("a"), account("b")]
+
+        XCTAssertEqual(TaskListPickerSection.newListPlaceholder(accountID: "b", accounts: accounts), "List in b@example.com")
+        XCTAssertEqual(TaskListPickerSection.newListPlaceholder(accountID: nil, accounts: [account("a")]), "List name")
+    }
 }

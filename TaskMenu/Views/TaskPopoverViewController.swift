@@ -596,11 +596,14 @@ final class TaskPopoverViewController: NSViewController {
         let icon = NSImageView(image: TaskMenuAppKit.symbol("exclamationmark.triangle.fill", pointSize: 11) ?? NSImage())
         icon.contentTintColor = .systemRed
         stack.addArrangedSubview(icon)
-        stack.addArrangedSubview(TaskMenuAppKit.label(
-            error,
+        // Room for both ends of an email after "Sign in again in Settings:".
+        let label = TaskMenuAppKit.label(
+            error.withEmailsShortened(to: 17),
             font: .systemFont(ofSize: NSFont.smallSystemFontSize),
             color: .systemRed
-        ))
+        )
+        label.toolTip = error
+        stack.addArrangedSubview(label)
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
 
         let clearButton = TaskMenuActionButton(

@@ -160,6 +160,12 @@ final class SettingsRowView: NSView {
         set { titleLabel.stringValue = newValue }
     }
 
+    /// The whole title, where a long one is cut short.
+    var titleToolTip: String? {
+        get { titleLabel.toolTip }
+        set { titleLabel.toolTip = newValue }
+    }
+
     /// Empty hides the detail line.
     var detailText: String {
         get { detail.stringValue }

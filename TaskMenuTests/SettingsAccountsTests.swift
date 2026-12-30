@@ -46,6 +46,14 @@ final class SettingsAccountsTests: SeveralAccountsTestCase {
         }
     }
 
+    func testAnAccountsRowHasItsWholeEmailAsToolTip() async throws {
+        let content = try openAccountPane(await makeLoadedState())
+
+        let toolTips = views(of: SettingsRowView.self, in: content).filter(isShown).compactMap(\.titleToolTip)
+
+        XCTAssertEqual(toolTips, ["first@example.com", "second@example.com"])
+    }
+
     func testRemovingBackToOneAccountShowsTheSingleRow() async throws {
         let state = await makeLoadedState()
         let content = try openAccountPane(state)
