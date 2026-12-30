@@ -79,14 +79,191 @@ final class TaskNotesPreviewTests: XCTestCase {
         XCTAssertEqual(TaskRowNotesPreviewLayout.rowHeight(previewLines: 0), 34)
     }
 
-    /// Layout-helper arithmetic only: the list shows at most one preview
-    /// line today, so two lines is never rendered; this pins the formula
-    /// `rowHeight(previewLines:)` would apply if that changed.
     func testRowHeightHelperAddsOneLineHeightPerPreviewLine() {
         let one = TaskRowNotesPreviewLayout.rowHeight(previewLines: 1)
         let two = TaskRowNotesPreviewLayout.rowHeight(previewLines: 2)
         XCTAssertGreaterThan(one, 34)
         XCTAssertEqual(two - one, TaskRowNotesPreviewLayout.lineHeight, accuracy: 0.001)
+    }
+
+    func testWiderListsAllowMoreLines() {
+        let limits: [(CGFloat, Int)] = [(0, 1), (320, 1), (399, 1), (400, 2), (559, 2), (560, 3), (2000, 3)]
+        for (width, lines) in limits {
+            XCTAssertEqual(TaskRowNotesPreviewLayout.maxLines(listWidth: width), lines, "\(width)")
+        }
+    }
+
+    // MARK: - Lines and list width
+
+    func testRowsTakeOnlyTheLinesTheirNotesNeed() throws {
+        let state = makeState()
+        state.tasks = [
+            makeTask(id: "long", notes: longNotes, position: "1"),
+            makeTask(id: "short", notes: "Bring the form", position: "2"),
+            makeTask(id: "none", notes: nil, position: "3")
+        ]
+        let content = makeHostedContentView(width: 580)
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+        let outline = try XCTUnwrap(findOutlineView(in: content))
+
+        XCTAssertEqual(rowHeights(outline), [3, 1, 0].map { TaskRowNotesPreviewLayout.rowHeight(previewLines: $0) })
+    }
+
+    func testRowsFollowTheListsWidth() throws {
+        let state = makeState()
+        state.tasks = [makeTask(id: "long", notes: longNotes, position: "1")]
+        let content = makeHostedContentView(width: 320)
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+        let outline = try XCTUnwrap(findOutlineView(in: content))
+
+        for (width, lines) in [(320, 1), (440, 2), (580, 3), (440, 2), (320, 1)] as [(CGFloat, Int)] {
+            resize(content, width: width)
+            XCTAssertEqual(rowHeights(outline), [TaskRowNotesPreviewLayout.rowHeight(previewLines: lines)], "\(width)")
+            let cell = try XCTUnwrap(outline.view(atColumn: 0, row: 0, makeIfNecessary: true))
+            let label = try XCTUnwrap(notesLabel(in: cell))
+            XCTAssertEqual(label.maximumNumberOfLines, lines, "\(width)")
+            cell.layoutSubtreeIfNeeded()
+            XCTAssertTrue(cell.bounds.contains(label.frame), "the notes leave the row at \(width)")
+        }
+    }
+
+    /// The count of lines matches what the label really needs.
+    func testMeasuredLinesMatchTheLabel() throws {
+        let words = "Photos from the pharmacy, the **old passport** and the form printed on both sides, then ask who signs it."
+            .split(separator: " ")
+        let state = makeState()
+        state.tasks = (1...words.count).map { count in
+            makeTask(id: "\(count)", notes: words.prefix(count).joined(separator: " "), position: String(format: "%03d", count))
+        }
+        let content = makeHostedContentView(width: 560, height: 2000)
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+        for scale in [1, 1.5] {
+            state.setTextSize(scale)
+            content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+            content.layoutSubtreeIfNeeded()
+            let outline = try XCTUnwrap(findOutlineView(in: content))
+            for row in 0..<outline.numberOfRows {
+                let cell = try XCTUnwrap(outline.view(atColumn: 0, row: row, makeIfNecessary: true))
+                cell.layoutSubtreeIfNeeded()
+                let label = try XCTUnwrap(notesLabel(in: cell))
+                let shown = label.maximumNumberOfLines
+                label.maximumNumberOfLines = 0
+                let needed = try XCTUnwrap(label.cell).cellSize(
+                    forBounds: NSRect(x: 0, y: 0, width: label.frame.width, height: 10_000)
+                ).height
+                let lineHeight = TaskRowNotesPreviewLayout.lineHeight * scale
+                XCTAssertEqual(shown, min(Int((needed / lineHeight).rounded()), 3), "row \(row) at \(scale)")
+            }
+        }
+    }
+
+    /// Measured notes are kept between renders, but not across these changes.
+    func testTurningMarkdownOffOrResizingTextMeasuresAgain() throws {
+        let state = makeState()
+        state.tasks = (1...30).map { count in
+            makeTask(
+                id: "\(count)",
+                notes: String(repeating: "**bold** _word_ ", count: count),
+                position: String(format: "%03d", count)
+            )
+        }
+        let content = makeHostedContentView(width: 580)
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+        let outline = try XCTUnwrap(findOutlineView(in: content))
+        let changes: [(AppState) -> Void] = [{ $0.markdownNotesEnabled = false }, { $0.setTextSize(1.5) }]
+        for change in changes {
+            let before = rowHeights(outline)
+            change(state)
+            content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+            content.layoutSubtreeIfNeeded()
+
+            let fresh = makeHostedContentView(width: 580)
+            fresh.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+            XCTAssertEqual(rowHeights(outline), rowHeights(try XCTUnwrap(findOutlineView(in: fresh))))
+            XCTAssertNotEqual(rowHeights(outline), before)
+        }
+    }
+
+    func testAWideListShowsMoreThanTheOneLineLimit() throws {
+        let state = makeState()
+        state.tasks = [makeTask(id: "long", notes: String(repeating: "word ", count: 300), position: "1")]
+        let content = makeHostedContentView(width: 1600)
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+        let outline = try XCTUnwrap(findOutlineView(in: content))
+        let cell = try XCTUnwrap(outline.view(atColumn: 0, row: 0, makeIfNecessary: true))
+
+        XCTAssertGreaterThan(try XCTUnwrap(notesLabel(in: cell)).stringValue.count, taskNotesPreviewCharacterLimit)
+    }
+
+    func testResizingKeepsAnOpenSubtaskField() throws {
+        let state = makeState()
+        state.tasks = [makeTask(id: "long", notes: longNotes, position: "1")]
+        let content = makeHostedContentView(width: 320)
+        content.render(
+            appState: state,
+            showCompleted: false,
+            expandedCompletedSubtaskParentIDs: [],
+            addingSubtaskParentID: "long"
+        )
+        let outline = try XCTUnwrap(findOutlineView(in: content))
+        let composer = try XCTUnwrap(outline.view(atColumn: 0, row: 1, makeIfNecessary: true))
+        let field = try XCTUnwrap(editableField(in: composer))
+        field.stringValue = "Half a subt"
+
+        resize(content, width: 580)
+
+        XCTAssertTrue(outline.view(atColumn: 0, row: 1, makeIfNecessary: true) === composer)
+        XCTAssertEqual(field.stringValue, "Half a subt")
+        XCTAssertEqual(outline.rect(ofRow: 0).height, TaskRowNotesPreviewLayout.rowHeight(previewLines: 3))
+    }
+
+    func testResizingAScrolledListKeepsItsTopRow() throws {
+        let state = makeState()
+        state.tasks = (0..<40).map {
+            makeTask(id: "\($0)", notes: longNotes, position: String(format: "%03d", $0))
+        }
+        let content = makeHostedContentView(width: 320)
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+        let outline = try XCTUnwrap(findOutlineView(in: content))
+        content.restoreScrollOffset(NSPoint(x: 0, y: outline.rect(ofRow: 15).minY + 5))
+
+        resize(content, width: 580)
+
+        XCTAssertEqual(outline.rows(in: outline.visibleRect).location, 15)
+        XCTAssertEqual(outline.visibleRect.minY - outline.rect(ofRow: 15).minY, 5, accuracy: 1)
+    }
+
+    func testNarrowingAListScrolledToItsEndLeavesNoGap() throws {
+        // Three and two lines down to one, and three down to two.
+        for (wide, narrow) in [(580, 320), (580, 440), (440, 320)] as [(CGFloat, CGFloat)] {
+            // The short list is barely taller than the view when wide, so its
+            // first row is still the top one at the end.
+            for count in [40, 6, 5, 4] {
+                let state = makeState()
+                state.tasks = (0..<count).map {
+                    makeTask(id: "\($0)", notes: longNotes, position: String(format: "%03d", $0))
+                }
+                let content = makeHostedContentView(width: wide)
+                content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+                let outline = try XCTUnwrap(findOutlineView(in: content))
+                let clipView = try XCTUnwrap(outline.enclosingScrollView?.contentView)
+                outline.scrollRowToVisible(count - 1)
+
+                resize(content, width: narrow)
+
+                let end = max(0, outline.frame.maxY - clipView.bounds.height)
+                XCTAssertLessThanOrEqual(
+                    content.scrollOffset.y, end + 1,
+                    "\(count) tasks, \(wide) to \(narrow) pt: empty space under the last task"
+                )
+                XCTAssertEqual(
+                    outline.frame.maxY,
+                    max(clipView.bounds.height, outline.rect(ofRow: count - 1).maxY),
+                    accuracy: 20,
+                    "the list's height follows its rows"
+                )
+            }
+        }
     }
 
     // MARK: - Setting
@@ -256,16 +433,52 @@ final class TaskNotesPreviewTests: XCTestCase {
         )
     }
 
-    private func makeHostedContentView() -> TaskListContentView {
+    private let longNotes = String(
+        repeating: "Photos from the pharmacy, the old passport and the form printed on both sides. ",
+        count: 8
+    )
+
+    private func resize(_ content: TaskListContentView, width: CGFloat) {
+        content.window?.setContentSize(NSSize(width: width, height: content.frame.height))
+        content.frame = NSRect(x: 0, y: 0, width: width, height: content.frame.height)
+        // Twice: the first pass can change the rows' width.
+        content.layoutSubtreeIfNeeded()
+        content.layoutSubtreeIfNeeded()
+    }
+
+    private func rowHeights(_ outline: NSOutlineView) -> [CGFloat] {
+        (0..<outline.numberOfRows).map { outline.rect(ofRow: $0).height }
+    }
+
+    private func notesLabel(in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.accessibilityLabel()?.hasPrefix("Notes: ") == true { return field }
+        for subview in view.subviews {
+            if let found = notesLabel(in: subview) { return found }
+        }
+        return nil
+    }
+
+    private func editableField(in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.isEditable { return field }
+        for subview in view.subviews {
+            if let found = editableField(in: subview) { return found }
+        }
+        return nil
+    }
+
+    private func makeHostedContentView(width: CGFloat = 360, height: CGFloat = 400) -> TaskListContentView {
         let content = TaskListContentView()
+        // Placed by frame here, not by the popover's constraints.
+        content.translatesAutoresizingMaskIntoConstraints = true
         let host = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 360, height: 400),
+            contentRect: NSRect(x: 0, y: 0, width: width, height: height),
             styleMask: [.titled],
             backing: .buffered,
             defer: false
         )
         host.contentView?.addSubview(content)
-        content.frame = NSRect(x: 0, y: 0, width: 360, height: 400)
+        content.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        content.layoutSubtreeIfNeeded()
         return content
     }
 

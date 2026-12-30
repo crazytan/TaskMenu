@@ -52,6 +52,10 @@ func searchResultCountText(_ count: Int) -> String {
 /// same to preview as short ones.
 let taskNotesPreviewCharacterLimit = 300
 
+/// The same for lists wide enough for several lines: fills three of them
+/// across a very wide popover.
+let taskNotesWrappedPreviewCharacterLimit = 2000
+
 /// The task's notes as one run of text for the list row's preview: line
 /// breaks and runs of whitespace collapse into single spaces, so a short
 /// first line does not leave the rest of the preview empty. The walk stops
@@ -98,6 +102,41 @@ enum TaskRowNotesPreviewLayout {
     /// read as one block.
     static let titleOverlap: CGFloat = 3
     static let fontSize: CGFloat = 11.5
+    /// The label's own inset, both sides together.
+    static let labelPadding: CGFloat = 4
+
+    /// Most preview lines a row may take in a list `listWidth` wide (#63).
+    static func maxLines(listWidth: CGFloat) -> Int {
+        switch listWidth {
+        case 560...: 3
+        case 400...: 2
+        default: 1
+        }
+    }
+
+    /// Lines `text` takes when wrapped at `width`, from 1 to `maxLines`.
+    /// `singleLineWidth` is its width unwrapped: most notes are clearly short
+    /// or clearly long, and need no layout.
+    static func wrappedLineCount(
+        _ text: NSAttributedString,
+        singleLineWidth: CGFloat,
+        width: CGFloat,
+        maxLines: Int
+    ) -> Int {
+        guard maxLines > 1, width > 0, singleLineWidth > width else { return 1 }
+        guard singleLineWidth < width * CGFloat(maxLines) else { return maxLines }
+        let height = text.boundingRect(
+            with: NSSize(width: width, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading]
+        ).height
+        // One line of the same text, so the count doesn't depend on the font.
+        let lineHeight = text.boundingRect(
+            with: NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading]
+        ).height
+        guard lineHeight > 0 else { return maxLines }
+        return min(max(Int((height / lineHeight).rounded()), 2), maxLines)
+    }
 
     /// Preview lines the row shows: none without notes, otherwise `maxLines`
     /// (0 when previews are off). Completed tasks keep theirs, dimmed.
