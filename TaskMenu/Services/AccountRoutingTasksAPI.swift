@@ -28,6 +28,10 @@ final class AccountRoutingTasksAPI: TasksAPIProtocol {
         _ request: @MainActor (any TasksAPIProtocol) async throws -> Answer
     ) async throws -> Answer {
         guard sessions.count > 1 else {
+            // The account asked for may have been removed meanwhile.
+            if let accountID, let known = sessions.first?.account?.id, known != accountID {
+                throw APIError.serverError(404, nil)
+            }
             return try await request(sessions.first?.api ?? mainAPI)
         }
         // An account not known here may be the one not identified yet. One
