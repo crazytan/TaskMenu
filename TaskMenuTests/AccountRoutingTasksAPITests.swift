@@ -74,4 +74,35 @@ final class AccountRoutingTasksAPITests: XCTestCase {
             // expected
         }
     }
+
+    func testWithOneAccountLeftAnotherAccountsRequestIsNotSent() async throws {
+        router.sessions = [router.sessions[0]]
+        do {
+            _ = try await router.createTaskList(title: "x", accountID: "222")
+            XCTFail("Expected a 404")
+        } catch APIError.serverError(404, _) {
+            // expected
+        }
+        do {
+            _ = try await router.createTask(listId: "b", title: "x", notes: nil, due: nil, parentId: nil)
+            XCTFail("Expected a 404")
+        } catch APIError.serverError(404, _) {
+            // expected
+        }
+
+        let writes = await first.writes
+        XCTAssertEqual(writes, [])
+    }
+
+    func testWithOneAccountARequestThatNamesNoOtherIsSent() async throws {
+        router.sessions = [router.sessions[0]]
+        _ = try await router.createTaskList(title: "x", accountID: nil)
+        _ = try await router.createTaskList(title: "y", accountID: "111")
+        // Not identified yet: it may be the one asked for.
+        router.sessions = [GoogleAccountSession(account: nil, auth: nil, api: first)]
+        _ = try await router.createTaskList(title: "z", accountID: "111")
+
+        let writes = await first.writes
+        XCTAssertEqual(writes, ["createList x", "createList y", "createList z"])
+    }
 }
