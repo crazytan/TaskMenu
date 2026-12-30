@@ -2575,19 +2575,28 @@ final class AppState {
     }
 
     @discardableResult
-    func addTask(title: String, in pane: TaskListPane? = nil) async -> TaskItem? {
+    func addTask(
+        title: String,
+        notes: String? = nil,
+        dueDate: Date? = nil,
+        in pane: TaskListPane? = nil
+    ) async -> TaskItem? {
         guard !isDisconnecting else { return nil }
         let pane = pane ?? primaryPane
         guard let listId = pane.selectedListId else { return nil }
+        let due = dueDate.map { DateFormatting.formatGoogleTaskDueDate($0) }
         if shouldQueueEdit(to: listId) || shouldQueueCreate(in: listId) {
-            return createTaskOffline(title: title, parentId: nil, in: listId)
+            return createTaskOffline(title: title, notes: notes, due: due, parentId: nil, in: listId)
         }
         let request = nextRequestOrder()
         let knownIDs = knownTaskIDs(in: listId)
-        let create = PendingEdit.Kind.createTask(listID: listId, task: Self.newTask(title: title, parentId: nil))
+        let create = PendingEdit.Kind.createTask(
+            listID: listId,
+            task: Self.newTask(title: title, notes: notes, due: due, parentId: nil)
+        )
         do {
             let task = try await sendDirectly(request, edits: [create], knownIDs: knownIDs) {
-                try await api.createTask(listId: listId, title: title)
+                try await api.createTask(listId: listId, title: title, notes: notes, due: due)
             }
             guard isSignedIn else { return nil }
             noteCreatedHere(task.id)
@@ -2602,11 +2611,15 @@ final class AppState {
             guard isSignedIn, !(error is SessionEndedError) else { return nil }
             if canQueue(after: error) {
                 markRequestFailedOffline()
-                if let arrived = taskShownWithoutReply(title: title, parentId: nil, in: listId, knownIDs: knownIDs) {
+                if let arrived = taskShownWithoutReply(
+                    title: title, notes: notes, due: due, parentId: nil, in: listId, knownIDs: knownIDs
+                ) {
                     return arrived
                 }
                 return createTaskOffline(
                     title: title,
+                    notes: notes,
+                    due: due,
                     parentId: nil,
                     in: listId,
                     failedRequest: request,
@@ -2623,27 +2636,37 @@ final class AppState {
     /// order of the direct request that failed first, if there was one.
     private func createTaskOffline(
         title: String,
+        notes: String? = nil,
+        due: String? = nil,
         parentId: String?,
         in listId: String,
         failedRequest: Int? = nil,
         knownIDs: [String]? = nil
     ) -> TaskItem {
-        let task = Self.newTask(title: title, parentId: parentId)
+        let task = Self.newTask(title: title, notes: notes, due: due, parentId: parentId)
         commitTaskChange(to: listId) { tasks in
             tasks = tasksWithCreatedTask(task, in: tasks)
         }
         queueEdit(.createTask(listID: listId, task: task), failedRequest: failedRequest, knownIDs: knownIDs)
+        if due != nil {
+            enqueueNotificationWork { [weak self] in await self?.performDueDateNotificationSync() }
+        }
         return task
     }
 
     /// A task Google does not have yet, with a temporary id.
-    private static func newTask(title: String, parentId: String?) -> TaskItem {
+    private static func newTask(
+        title: String,
+        notes: String? = nil,
+        due: String? = nil,
+        parentId: String?
+    ) -> TaskItem {
         TaskItem(
             id: PendingEditQueue.makeTemporaryID(),
             title: title,
-            notes: nil,
+            notes: notes,
             status: .needsAction,
-            due: nil,
+            due: due,
             selfLink: nil,
             parent: parentId,
             position: nil,
@@ -4046,6 +4069,8 @@ final class AppState {
     /// since: that one is it, and nothing is left to send.
     private func taskShownWithoutReply(
         title: String,
+        notes: String? = nil,
+        due: String? = nil,
         parentId: String?,
         in listID: String,
         knownIDs: [String]?
@@ -4055,7 +4080,7 @@ final class AppState {
         guard let arrived = tasks(in: listID).first(where: { task in
             !known.contains(task.id) && !PendingEditQueue.isTemporaryID(task.id)
                 && task.title == title && task.parent == parentId
-                && task.notes?.isEmpty != false && task.due == nil
+                && (task.notes ?? "") == (notes ?? "") && task.due?.prefix(10) == due?.prefix(10)
         }) else { return nil }
         noteCreatedHere(arrived.id)
         return arrived
