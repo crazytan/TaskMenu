@@ -1798,6 +1798,8 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         )
         label.identifier = NSUserInterfaceItemIdentifier("rowDate")
         setColor(color(for: dates.tone)) { [weak label] in label?.textColor = $0 }
+        // A long title is cut off before the date is.
+        label.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         guard let flagTone = dates.flagTone else { return label }
 
         let flag = NSImageView()
@@ -1817,7 +1819,6 @@ private final class TaskOutlineTaskCellView: NSTableCellView {
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 3
-        // A long title is cut off before the date is.
         stack.setHuggingPriority(.required, for: .horizontal)
         return stack
     }

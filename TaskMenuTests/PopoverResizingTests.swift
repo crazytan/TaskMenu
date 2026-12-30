@@ -343,6 +343,43 @@ final class PopoverResizingTests: XCTestCase {
         }
     }
 
+    /// The title is cut off, never the date, with and without a flag: a title
+    /// far too long, and ones that only just don't fit.
+    func testDatesStayWholeInANarrowerList() throws {
+        try withState { state, _ in
+            let titles = [
+                "Compare the quotes for repainting the kitchen and the hallway before the end of the month",
+                "Read https://example.com",
+                "Compare the quotes"
+            ]
+            state.tasks = titles.enumerated().flatMap { index, title in
+                [nil, TaskDeadline(year: 2031, month: 12, day: 31)].map { deadline in
+                    let id = "\(index)\(deadline == nil ? "" : "-flag")"
+                    return TaskItem(
+                        id: id, title: title, notes: nil, status: .needsAction, due: "2031-12-30T00:00:00.000Z",
+                        selfLink: nil, parent: nil, position: id, updated: nil, deadline: deadline
+                    )
+                }
+            }
+            state.setPopoverSize(CGSize(width: 620, height: 480), sideBySide: false)
+            let popover = TaskPopoverViewController(appState: state, onRequestClose: {})
+            let window = show(popover, size: NSSize(width: 620, height: 480))
+            defer { window.close() }
+            let widths = Array(stride(from: 320, through: 620, by: 20)).map { CGFloat($0) }
+            for width in widths + widths.reversed() {
+                state.setPopoverSize(CGSize(width: width, height: 480), sideBySide: false)
+                popover.fitToScreen()
+                window.layoutIfNeeded()
+                window.displayIfNeeded()
+                let dates = Self.descendants(NSTextField.self, in: popover.view).filter { $0.identifier?.rawValue == "rowDate" }
+                XCTAssertEqual(dates.count, state.tasks.count)
+                for date in dates {
+                    XCTAssertGreaterThanOrEqual(date.frame.width, (date.cell?.cellSize.width ?? 0) - 1, "\(date.stringValue) at \(width)")
+                }
+            }
+        }
+    }
+
     private static func outline(in view: NSView) -> NSOutlineView? {
         (view as? NSOutlineView) ?? view.subviews.lazy.compactMap { outline(in: $0) }.first
     }
