@@ -78,6 +78,9 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// refreshes and the fields don't, so what the user changed is judged
     /// against this.
     private let openedTask: TaskItem
+    /// The list the task was opened from: a save as the pane changes to
+    /// another list still goes there.
+    private let openedListID: String?
     /// Internal so tests can inspect the list picker's items and state.
     let listPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let subtaskScrollView = NSScrollView()
@@ -130,6 +133,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         self.deadlineField = TaskDetailDateField(date: task.deadlineDate, calendarLabel: "Choose a deadline")
         self.originalDeadline = task.deadlineDate
         self.openedTask = task
+        self.openedListID = self.pane.selectedListId
         self.backTitle = backTitle
         self.formatsMarkdown = appState.markdownNotesEnabled
         self.textScale = CGFloat(appState.taskTextScale)
@@ -1125,6 +1129,29 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
                 return
             }
             onDismiss()
+        }
+    }
+
+    /// Saves typed changes as the editor goes away for a clicked reminder.
+    /// Does nothing when nothing changed, or once Done, Delete or a move is
+    /// under way.
+    func saveIfEdited() {
+        guard !isClosing else { return }
+        let edited = editedTaskFromFields()
+        guard changesDeadline || !PendingEditQueue.hasSameFields(edited, openedTask) else { return }
+        isClosing = true
+        Task { [appState, pane, changesDeadline, openedTask, openedListID] in
+            let outcome = await appState.updateTask(
+                edited, openedAs: openedTask, changesDeadline: changesDeadline, in: pane, openedInListID: openedListID
+            )
+            guard outcome == .deadlineRefused else { return }
+            // Nothing is left to come back to: save the rest of the edit
+            // without the deadline. The error strip says why it is missing.
+            var rest = edited
+            rest.deadline = openedTask.deadline
+            await appState.updateTask(
+                rest, openedAs: openedTask, in: pane, openedInListID: openedListID, keepsDeadlineRefusal: true
+            )
         }
     }
 

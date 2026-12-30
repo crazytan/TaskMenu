@@ -336,6 +336,14 @@ final class StatusBarController: NSObject {
 
 extension StatusBarController: DeepLinkPopoverPresenting {}
 
+extension StatusBarController: ReminderTaskPresenting {
+    func presentForReminder() { showPopover() }
+
+    func openTask(_ taskID: String, inList listID: String) async {
+        await taskViewController?.openTask(taskID, inList: listID)
+    }
+}
+
 extension StatusBarController: NSPopoverDelegate {
     /// A `.transient` popover also closes on its own, right after the press
     /// the monitors saw. One that just missed an edge leaves it open.

@@ -400,6 +400,15 @@ struct DueDateNotificationService: DueDateNotificationServicing, Sendable {
         "\(Constants.Notifications.dueDateIdentifierPrefix).\(listID).\(taskID)"
     }
 
+    /// The task a reminder is about. Google's IDs have no dots.
+    static func target(ofIdentifier identifier: String) -> (listID: String, taskID: String)? {
+        let prefix = "\(Constants.Notifications.dueDateIdentifierPrefix)."
+        guard identifier.hasPrefix(prefix) else { return nil }
+        let parts = identifier.dropFirst(prefix.count).split(separator: ".").map(String.init)
+        guard parts.count == 2 else { return nil }
+        return (parts[0], parts[1])
+    }
+
     static func identifierPrefix(forListID listID: String) -> String {
         "\(Constants.Notifications.dueDateIdentifierPrefix).\(listID)."
     }
