@@ -21,6 +21,11 @@
 - Google's answers, with your tasks in them, are no longer kept in a system cache that signing out didn't empty. Copies left by earlier versions are deleted when TaskMenu starts.
 - The widget has the display name the Mac App Store requires. The App Store build of 1.9.0 already includes this.
 - Signing out while TaskMenu is renewing its access to Google no longer leaves a token in the Keychain. The same goes for the widget.
+- Switching between one and two lists side by side keeps what you typed in the add-task fields, and any task you have open.
+- Dates and links are readable on a selected task: they turn white on the blue instead of staying red, orange or blue.
+- Making the popover wide and narrow again no longer shortens dates to a letter or two. A long title is cut off instead.
+- Clicking the menu bar icon again right after closing the popover opens it. That click used to be lost while the popover was still fading out.
+- Opening the popover again with a task open puts the keyboard back where it was in that task. Typing used to go into the hidden add-task field.
 
 ## v1.9.0 (2026-12-28)
 

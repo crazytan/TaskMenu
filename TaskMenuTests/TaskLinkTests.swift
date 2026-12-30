@@ -150,6 +150,46 @@ final class TaskLinkTests: XCTestCase {
         XCTAssertEqual(harness.outline.selectedRow, -1)
     }
 
+    /// Red, orange or link blue on the blue of a selected row can't be read.
+    @MainActor
+    func testDatesFlagsAndLinksAreReadableOnASelectedRow() throws {
+        var task = makeTask(id: "late", title: "Read https://example.com", notes: "See https://example.org")
+        task.dueDate = Calendar.current.date(byAdding: .day, value: -3, to: Date())
+        task.deadlineDate = Calendar.current.date(byAdding: .day, value: -1, to: Date())
+        let state = makeIsolatedAppState()
+        state.tasks = [task]
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let content = TaskListContentView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        window.contentView?.addSubview(content)
+        content.render(appState: state, showCompleted: false, expandedCompletedSubtaskParentIDs: [])
+        let outline = try XCTUnwrap(findView(ofType: NSOutlineView.self, in: content))
+        let row = try XCTUnwrap(outline.view(atColumn: 0, row: 0, makeIfNecessary: true) as? NSTableCellView)
+        func all<View: NSView>(_ type: View.Type, in view: NSView) -> [View] {
+            [view as? View].compactMap { $0 } + view.subviews.flatMap { all(type, in: $0) }
+        }
+        func colors() -> [NSColor?] {
+            let labels = all(NSTextField.self, in: row)
+            let title = labels.first { $0.stringValue.hasPrefix("Read") }
+            let notes = labels.first { $0.stringValue.hasPrefix("See") }
+            return [
+                labels.first { $0.identifier?.rawValue == "rowDate" }?.textColor,
+                all(NSImageView.self, in: row).first { $0.identifier?.rawValue == "deadlineFlag" }?.contentTintColor,
+                title?.attributedStringValue.attribute(.foregroundColor, at: 10, effectiveRange: nil) as? NSColor,
+                notes?.attributedStringValue.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+            ]
+        }
+        let before = colors()
+        XCTAssertFalse(before.contains(nil))
+        XCTAssertFalse(before.contains(.alternateSelectedControlTextColor))
+        row.backgroundStyle = .emphasized
+        XCTAssertEqual(colors(), Array(repeating: .alternateSelectedControlTextColor, count: 4))
+        row.backgroundStyle = .normal
+        XCTAssertEqual(colors(), before)
+    }
+
     /// A little jitter between mouse-down and mouse-up is still a click.
     @MainActor
     func testClickWithJitterBelowDragThresholdStillOpensLink() throws {
