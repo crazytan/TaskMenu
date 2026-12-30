@@ -3027,6 +3027,15 @@ final class AppState {
         }
     }
 
+    /// Completes or reopens `task`, or does nothing when it is that way
+    /// already, for example because Google refused the change being undone.
+    func setTask(_ task: TaskItem, completed: Bool, in pane: TaskListPane? = nil) async {
+        let taskID = currentTaskID(task.id)
+        let current = (pane ?? primaryPane).tasks.first { $0.id == taskID } ?? task
+        guard current.isCompleted != completed else { return }
+        await toggleTask(task, in: pane)
+    }
+
     func toggleTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
         guard !isDisconnecting else { return }
         let task = withCurrentTaskIDs(task)
