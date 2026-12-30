@@ -231,23 +231,9 @@ final class TaskListAppKitViewController: NSViewController {
                 await appState.refreshTasks(in: pane)
             }
         }
-        headerView.isDemoMode = appState.isDemoMode
-        headerView.onSignOut = { [appState] in
-            guard appState.requiresSignOutConfirmation else {
-                appState.signOut()
-                return
-            }
-            // Unsynced edits would be lost: offer to sync them first.
-            UnsyncedSignOutPrompt.run(appState: appState, disconnecting: false)
-        }
         headerView.onToggleSideBySide = { [appState] in
             appState.sideBySideListsEnabled.toggle()
         }
-        #if DEBUG
-        headerView.onToggleForceOffline = { [appState] in
-            appState.forcesOffline.toggle()
-        }
-        #endif
         headerView.onBeginNewList = { [weak self] in
             self?.openNewListComposer()
         }
@@ -931,9 +917,6 @@ final class TaskListAppKitViewController: NSViewController {
         }
         let selectedListID = pane.selectedListId
         headerView.isSideBySideEnabled = appState.sideBySideListsEnabled
-        #if DEBUG
-        headerView.isForcingOffline = appState.forcesOffline
-        #endif
         headerView.render(
             listTitle: listTitle,
             taskLists: appState.taskLists,
@@ -1006,9 +989,6 @@ final class TaskListAppKitViewController: NSViewController {
             // Row markers clear as Google confirms each queued edit.
             _ = appState.pendingEdits
             _ = appState.showsSupportCard
-            #if DEBUG
-            _ = appState.forcesOffline
-            #endif
         } onChange: { [weak self] in
             self?.renderListScreen()
         }

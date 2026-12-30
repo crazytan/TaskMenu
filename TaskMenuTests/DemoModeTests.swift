@@ -242,8 +242,7 @@ final class DemoModeTests: XCTestCase {
         XCTAssertNil(state.selectedListId)
     }
 
-    /// The overflow menu's "Exit demo" item routes through `signOut()`, which
-    /// must leave the auth service alone rather than discarding credentials.
+    /// `signOut()` in the demo must leave the auth service alone rather than discarding credentials.
     /// The tokens are written after entering the demo because stored tokens
     /// make `authService.isSignedIn` true, which is exactly what stops the
     /// demo from being entered in the first place.

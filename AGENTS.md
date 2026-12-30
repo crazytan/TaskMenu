@@ -107,7 +107,7 @@ any issues early (e.g., macOS permission issues).
 - Adding `--other-account-edits` signs in as a second account while a first one left three unsent edits, so the "Delete 3 unsynced changes?" question shows.
 - Adding `--offline-queue` loads the seeded lists, cuts the fake network and makes three edits, so the "Offline. 3 changes will sync…" strip shows. A Go Online / Go Offline button in the window's title bar flips the fake network (writes take 0.7 s, so the sync progress bar is visible). Adding `--conflict` also changes one edited task "on another device", so going online ends on the conflict Review strip.
 
-To try offline mode on a real Google account without turning off Wi-Fi, use a Debug build: its "…" menu has a Force Offline item (`AppState.forcesOffline`, compiled only under `#if DEBUG`, not saved across launches). While it is checked TaskMenu treats the network path as down, so edits queue and nothing is sent; unchecking it acts like the connection returning and starts the sync. Release and AppStore builds do not contain it.
+To try offline mode on a real Google account without turning off Wi-Fi, use a Debug build: Settings > General has a Force Offline switch (`AppState.forcesOffline`, compiled only under `#if DEBUG`, not saved across launches). While it is on TaskMenu treats the network path as down, so edits queue and nothing is sent; turning it off acts like the connection returning and starts the sync. Release and AppStore builds do not contain it.
 - Take screenshots with `screencapture` to inspect rendering, then kill the process when done.
 - Fakes live at the bottom of `TaskMenu/TaskMenuApp.swift` (`TestingWindowTasksAPI` and friends); extend the seeded data there if a UI state you need is missing.
 

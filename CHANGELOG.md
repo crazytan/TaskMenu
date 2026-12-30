@@ -14,6 +14,7 @@
 - **Longer notes previews** — a wider list shows more of a task's notes under its title: up to two lines from 400 points, up to three from 560. At the usual size it stays one line.
 
 ### Changed
+- **Shorter "…" menu** — it now has only Settings, Support TaskMenu and Quit. To leave your account, use Disconnect in Settings > Account. To leave the demo, use Exit Demo at the top of the list.
 - Sign-ins are now stored per account, in preparation for several Google accounts. Nothing changes on screen, and you stay signed in.
 
 ### Fixed
