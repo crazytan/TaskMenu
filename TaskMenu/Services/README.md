@@ -47,7 +47,7 @@ Services isolate external systems and side effects from views. Keep protocols na
 
 ## Several Accounts
 
-`AppState` holds one `GoogleAccountSession` per account. `GoogleAccountProviding` (the Keychain through `KeychainGoogleAccountProvider`) lists, adds and removes them, and `AccountRoutingTasksAPI` sends each request to the account whose list it is about. With one account it passes everything through.
+`AppState` holds one `GoogleAccountSession` per account. `GoogleAccountProviding` (the Keychain through `KeychainGoogleAccountProvider`) lists, adds and removes them, and `AccountRoutingTasksAPI` sends each request to the account whose list it is about. With one account it passes everything through, except a request that names another account, such as one just removed.
 
 - `GoogleAuthService.signInAnotherAccount(email:)` stores nothing: the tokens go to `GoogleAccountStore.addAccount` only once Google has said whose they are.
 - One account's refused sign-in arrives as `AccountSignInError`, so only that account's session ends. With a single account it is the plain `APIError`, which signs the app out.
