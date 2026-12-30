@@ -462,4 +462,205 @@ final class AppStateAccountsTests: SeveralAccountsTestCase {
         XCTAssertEqual(relaunched.pendingEditCount, 2)
         XCTAssertNil(relaunched.otherAccountEdits)
     }
+
+    // MARK: - An account removed while its changes are sent
+
+    private func apis(removing accountID: String) -> (removed: ServerTasksAPI, other: ServerTasksAPI) {
+        accountID == "111" ? (api, secondAPI) : (secondAPI, api)
+    }
+
+    /// Offline, `change` edits the account to remove, then the other account
+    /// gets a task, queued behind it.
+    private func makeOfflineState(
+        removing accountID: String,
+        change: (AppState) async -> Void
+    ) async -> AppState {
+        let state = await makeLoadedState()
+        await api.setOffline(true)
+        await secondAPI.setOffline(true)
+        monitor.send(false)
+        await change(state)
+        await state.selectList(accountID == "111" ? "list3" : "list1")
+        await state.addTask(title: "Behind")
+        // Choosing a list tried to send what waits.
+        await state.waitForPendingEditSync()
+        await api.setOffline(false)
+        await secondAPI.setOffline(false)
+        return state
+    }
+
+    /// Goes online, removes the account while the replay waits for the fetch
+    /// that comes before the write, and checks that nothing of it is sent.
+    private func removeDuringFetch(
+        ofList listID: String?,
+        account accountID: String,
+        in state: AppState,
+        line: UInt = #line
+    ) async {
+        let (removed, other) = apis(removing: accountID)
+        await removed.pauseFetch(ofList: listID)
+        monitor.send(false)
+        monitor.send(true)
+        await waitUntil { await removed.isPaused }
+        let isPaused = await removed.isPaused
+        XCTAssertTrue(isPaused, line: line)
+        // The replay's own fetch: the lists load only after it.
+        XCTAssertEqual(state.pendingEditSyncProgress, PendingEditSyncProgress(completed: 0, total: 2), line: line)
+
+        await state.removeAccount(accountID)
+        await removed.resume()
+        await state.waitForPendingEditSync()
+
+        let toRemoved = await removed.writes
+        let toOther = await other.writes
+        XCTAssertEqual(toRemoved, [], line: line)
+        XCTAssertEqual(toOther, ["create \(accountID == "111" ? "list3" : "list1") Behind"], line: line)
+        XCTAssertEqual(state.pendingEditCount, 0, line: line)
+        XCTAssertTrue(state.pendingEditConflicts.isEmpty, line: line)
+        XCTAssertNil(state.errorMessage, line: line)
+        XCTAssertNil(state.accountErrorMessage, line: line)
+        XCTAssertFalse(state.taskLists.contains { $0.title == "Ideas" }, line: line)
+    }
+
+    func testAListOfTheSecondAccountIsNotSentOnceItIsRemoved() async {
+        let state = await makeOfflineState(removing: "222") {
+            await $0.createTaskList(title: "Ideas", accountID: "222")
+        }
+        await removeDuringFetch(ofList: nil, account: "222", in: state)
+    }
+
+    func testAListOfTheFirstAccountIsNotSentOnceItIsRemoved() async {
+        let state = await makeOfflineState(removing: "111") {
+            await $0.createTaskList(title: "Ideas", accountID: "111")
+        }
+        await removeDuringFetch(ofList: nil, account: "111", in: state)
+    }
+
+    /// The first try got no answer, so the next one looks for the list before
+    /// it creates it.
+    private func checkRetriedListIsNotSent(removing accountID: String, line: UInt = #line) async {
+        let state = await makeOfflineState(removing: accountID) {
+            await $0.createTaskList(title: "Ideas", accountID: accountID)
+        }
+        await apis(removing: accountID).removed.failWrite(
+            startingWith: "createList",
+            with: APIError.networkError(URLError(.networkConnectionLost))
+        )
+        monitor.send(true)
+        await state.waitForPendingEditSync()
+        XCTAssertEqual(state.pendingEditCount, 2, line: line)
+
+        await removeDuringFetch(ofList: nil, account: accountID, in: state, line: line)
+    }
+
+    func testARetriedListOfTheSecondAccountIsNotSentOnceItIsRemoved() async {
+        await checkRetriedListIsNotSent(removing: "222")
+    }
+
+    func testARetriedListOfTheFirstAccountIsNotSentOnceItIsRemoved() async {
+        await checkRetriedListIsNotSent(removing: "111")
+    }
+
+    func testATaskIsNotSentOnceItsAccountIsRemoved() async {
+        let state = await makeOfflineState(removing: "222") {
+            await $0.selectList("list3")
+            await $0.addTask(title: "Book room")
+        }
+        await removeDuringFetch(ofList: "list3", account: "222", in: state)
+    }
+
+    func testKeepMineSendsNothingOnceItsAccountIsRemoved() async throws {
+        let state = await makeLoadedState()
+        await state.selectList("list3")
+        await api.setOffline(true)
+        await secondAPI.setOffline(true)
+        monitor.send(false)
+        var task = try XCTUnwrap(liveTask("p1", in: state))
+        task.title = "Draft the plan"
+        await state.updateTask(task)
+        await secondAPI.editElsewhere("p1", in: "list3", title: "Draft a plan")
+        await secondAPI.setOffline(false)
+        await goOnline(state)
+        let conflict = try XCTUnwrap(state.pendingEditConflicts.first)
+
+        await secondAPI.pauseFetch(ofList: "list3")
+        let keepingMine = Task { await state.resolveConflict(conflict.id, keepingMine: true) }
+        await waitUntil { await self.secondAPI.isPaused }
+        await state.removeAccount("222")
+        await secondAPI.resume()
+        await keepingMine.value
+
+        let first = await api.writes
+        let second = await secondAPI.writes
+        XCTAssertEqual(first, [])
+        XCTAssertEqual(second, [])
+        XCTAssertTrue(state.pendingEditConflicts.isEmpty)
+        XCTAssertNil(state.errorMessage)
+    }
+
+    /// The request was already on its way when the account was removed, and
+    /// Google refuses it.
+    private func checkRefusalAfterRemoval(of accountID: String, line: UInt = #line) async {
+        let state = await makeOfflineState(removing: accountID) {
+            await $0.createTaskList(title: "Ideas", accountID: accountID)
+        }
+        let (removed, other) = apis(removing: accountID)
+        await removed.pause(beforeWrite: 1)
+        monitor.send(true)
+        await waitUntil { await removed.isPaused }
+        let isPaused = await removed.isPaused
+        XCTAssertTrue(isPaused, line: line)
+
+        await state.removeAccount(accountID)
+        await removed.setRefusesSignIn(true)
+        await removed.resume()
+        await state.waitForPendingEditSync()
+
+        let toRemoved = await removed.writes
+        let toOther = await other.writes
+        XCTAssertEqual(toRemoved, [], line: line)
+        XCTAssertEqual(toOther, ["create \(accountID == "111" ? "list3" : "list1") Behind"], line: line)
+        XCTAssertTrue(state.isSignedIn, line: line)
+        XCTAssertEqual(state.accounts.map(\.id), [accountID == "111" ? "222" : "111"], line: line)
+        XCTAssertFalse(state.accounts.contains(where: \.needsSignIn), line: line)
+        XCTAssertEqual(state.taskLists.map(\.id), accountID == "111" ? ["list3", "list4"] : ["list1", "list2"], line: line)
+        XCTAssertEqual(state.pendingEditCount, 0, line: line)
+        XCTAssertTrue(state.pendingEditConflicts.isEmpty, line: line)
+        XCTAssertNil(state.errorMessage, line: line)
+    }
+
+    func testARefusalAfterTheSecondAccountIsRemovedLeavesTheFirst() async {
+        await checkRefusalAfterRemoval(of: "222")
+    }
+
+    func testARefusalAfterTheFirstAccountIsRemovedLeavesTheSecond() async {
+        await checkRefusalAfterRemoval(of: "111")
+    }
+
+    /// The New List field was open for an account that Settings then removed.
+    private func checkNewListIsNotCreated(offline: Bool, line: UInt = #line) async {
+        let state = await makeLoadedState()
+        await state.removeAccount("222")
+        if offline {
+            await api.setOffline(true)
+            monitor.send(false)
+        }
+
+        let list = await state.createTaskList(title: "Ideas", accountID: "222")
+
+        let writes = await api.writes
+        XCTAssertNil(list, line: line)
+        XCTAssertEqual(writes, [], line: line)
+        XCTAssertEqual(state.pendingEditCount, 0, line: line)
+        XCTAssertEqual(state.taskLists.map(\.id), ["list1", "list2"], line: line)
+        XCTAssertEqual(state.errorMessage, "List not created: its account is signed out.", line: line)
+    }
+
+    func testANewListForAnAccountThatLeftIsNotCreated() async {
+        await checkNewListIsNotCreated(offline: false)
+    }
+
+    func testANewListForAnAccountThatLeftIsNotCreatedOffline() async {
+        await checkNewListIsNotCreated(offline: true)
+    }
 }
