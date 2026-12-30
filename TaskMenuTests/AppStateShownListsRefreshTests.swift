@@ -33,6 +33,8 @@ final class AppStateShownListsRefreshTests: OfflineEditTestCase {
     func testTwoListsOnScreenAreBothCheckedAndTheSameListOnce() async {
         let state = await makeLoadedState()
         state.sideBySideListsEnabled = true
+        // Turning it on loads the second list; a refresh skips its turn during a load.
+        await waitUntil { !state.secondaryPane.tasks.isEmpty && !state.isLoading }
         await state.selectList("list2", in: state.secondaryPane)
         await api.editElsewhere("w1", in: "list2", title: "Send report")
 
