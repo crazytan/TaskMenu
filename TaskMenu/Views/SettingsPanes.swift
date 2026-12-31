@@ -165,7 +165,8 @@ private final class GeneralSettingsViewController: SettingsPaneViewController {
                     detail: "A reminder at 9 AM on the day a task is scheduled.",
                     isOn: { [appState] in appState.dueDateNotificationsEnabled },
                     onChange: { [appState] in appState.dueDateNotificationsEnabled = $0 }
-                )
+                ),
+                globalShortcutRow()
             ])
         ]
         // Only the direct download updates itself (guideline 2.4.5(vii)).
@@ -194,6 +195,33 @@ private final class GeneralSettingsViewController: SettingsPaneViewController {
         return section
     }
     #endif
+
+    private func globalShortcutRow() -> SettingsRowView {
+        let title = "Keyboard shortcut"
+        let recorder = ShortcutRecorderButton(title: title)
+        recorder.onChange = { [appState] in appState.setGlobalShortcut($0) }
+        let row = SettingsRowView(title: title, control: recorder)
+        let updateDetail = { [appState, weak recorder, weak row] in
+            guard let recorder, let row else { return }
+            let refusal = recorder.isRecording ? nil : appState.globalShortcutRefusal
+            row.isDetailAnError = refusal != nil
+            row.detailText = refusal?.message ?? (recorder.isRecording
+                ? "Press the new shortcut. Delete removes it, Escape cancels."
+                : "Opens and closes TaskMenu from any app.")
+            recorder.setAccessibilityHelp(row.detailText)
+        }
+        recorder.onRecordingChange = { [weak self, appState] isRecording in
+            appState.setGlobalShortcutPaused(isRecording)
+            updateDetail()
+            self?.onContentSizeChange?()
+        }
+        onRefresh { [appState, weak recorder] in
+            recorder?.shortcut = appState.globalShortcut
+            _ = appState.globalShortcutRefusal
+            updateDetail()
+        }
+        return row
+    }
 
     private func setLaunchAtLogin(_ enabled: Bool) {
         do {

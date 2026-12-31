@@ -50,6 +50,8 @@ enum Constants {
         static let taskSortReversedKey = "taskSortReversed"
         static let secondaryTaskSortReversedKey = "secondaryTaskSortReversed"
         static let menuBarCounterModeKey = "menuBarCounterMode"
+        /// `GlobalShortcut` as JSON; absent while there is none.
+        static let globalShortcutKey = "globalShortcut"
         static let reduceTransparencyKey = "reduceTransparency"
         static let sideBySideListsEnabledKey = "sideBySideListsEnabled"
         /// The popover's size as dragged, width and height: with one list, and

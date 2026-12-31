@@ -54,6 +54,7 @@ TaskMenu keeps your Google Tasks a click away while you work. Open a compact pop
 - Create, rename and delete task lists, and move tasks with their subtasks between lists
 - Drag-and-drop task reordering and nesting, or Move commands from the right-click menu and keyboard (⌥⌘↑/↓, ⌘]/⌘[), plus sorting by scheduled date or last modified, in either direction
 - Optional menu bar count of open tasks or tasks scheduled today, including overdue tasks
+- Optional global keyboard shortcut to open and close TaskMenu from any app
 - Keyboard shortcuts: ⌘N to add a task, ⌘F to filter, Space to complete the selected tasks and Delete to delete them, ⌘+ / ⌘− / ⌘0 to change the text size, and ⌘, to open Settings
 - Demo mode with sample lists, available before signing in
 - Works offline: your saved lists and tasks open without a connection, and your edits wait in a queue until it returns

@@ -144,9 +144,9 @@ targets:
     platform: iOS
     sources:
       - path: TaskMenu/Models
-        excludes: ["README.md", "TipJar.swift"]
+        excludes: ["README.md", "GlobalShortcut+AppKit.swift", "TipJar.swift"]
       - path: TaskMenu/Services
-        excludes: ["README.md", "LaunchAtLoginService.swift", "SoftwareUpdateService.swift", "StoreKitTipSeller.swift"]
+        excludes: ["README.md", "GlobalHotKeyService.swift", "LaunchAtLoginService.swift", "SoftwareUpdateService.swift", "StoreKitTipSeller.swift", "SystemShortcutService.swift"]
       - path: TaskMenu/Utilities
         excludes: ["README.md"]
       - path: TaskMenu/WidgetSupport

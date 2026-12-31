@@ -1,9 +1,5 @@
 # Changelog
 
-## TODO
-
-- Global keyboard shortcut (Cmd+Shift+T)
-
 ## Unreleased
 
 ### Added
@@ -12,11 +8,12 @@
 - **A date while adding a task** — start typing in the add-task field and a calendar button appears. It sets the day the task is scheduled for: Today, Tomorrow, Next Week or any date. Return adds the task as before.
 - **Today, Scheduled, All and Completed** — four views at the top of the list picker that show the tasks of all your lists together, from every account, with the number of open tasks. Today also has what is overdue. Scheduled goes by day, All by list, and Completed shows the 200 latest, with Show Older for the rest. Tasks added in Today or Scheduled go to your default list with today's date. Completing, editing and deleting work as in the task's own list, offline too.
 - **Resizable popover** — drag the sides, the bottom or a bottom corner to make it bigger. It stays under its icon and remembers its size, with a width of its own for two lists side by side. The lists and the task editor use the new width. Reset in Settings > Tasks brings the usual size back.
-- **Pin the popover open** — with the pin in its header on, the popover stays under its icon when you click in another app or open Settings or Support, until you turn the pin off. Clicking the icon still closes and opens it, and TaskMenu remembers the pin.
+- **Pin the popover open** — with the pin in its header on, the popover stays under its icon when you click in another app or open Settings or Support, until you turn the pin off. Clicking the icon or pressing the keyboard shortcut still closes and opens it, and TaskMenu remembers the pin.
 - **Support TaskMenu** — a window for leaving a tip, in the "…" menu and in Settings › About. The Mac App Store version now has tips too, as three one-time In-App Purchases. The direct download and Homebrew versions open Buy Me a Coffee. Tips unlock nothing. After 50 completed tasks and two weeks, a card under the list mentions it once and never returns after you answer. The count stays on your Mac.
 - **Text size** — make the text of your task lists and the task editor bigger or smaller, from 80% to 150%, with ⌘+, ⌘− and ⌘0 or in Settings > Tasks. It is remembered, and the widget keeps its own size.
 - **Select several tasks** — ⌘-click, ⇧-click or ⌘A in the list, then mark them all done, move them to another list or delete them, from the bar that shows at the bottom or with a right-click.
 - **Space and Delete in the list** — with tasks selected, Space marks them done, or not done, and Delete deletes them after asking. The next task is then selected.
+- **Global keyboard shortcut** — open and close TaskMenu from any app, with the cursor ready for a new task. Record the keys you want in Settings > General. There is no shortcut until you do.
 - **Longer notes previews** — a wider list shows more of a task's notes under its title: up to two lines from 400 points, up to three from 560. At the usual size it stays one line.
 - **Open tasks per list** — the list picker shows how many open tasks each list has, subtasks included.
 - **Extra Large widget** — a wide desktop widget that shows a long list in two columns, keeping a task and its subtasks together when they fit.
