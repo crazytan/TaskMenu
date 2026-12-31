@@ -14,7 +14,7 @@
 - **Text size** — make the text of your task lists and the task editor bigger or smaller, from 80% to 150%, with ⌘+, ⌘− and ⌘0 or in Settings > Tasks. It is remembered, and the widget keeps its own size.
 - **Select several tasks** — ⌘-click, ⇧-click or ⌘A in the list, then mark them all done, move them to another list or delete them, from the bar that shows at the bottom or with a right-click.
 - **Space and Delete in the list** — with tasks selected, Space marks them done, or not done, and Delete deletes them after asking. The next task is then selected.
-- **Global keyboard shortcut** — open and close TaskMenu from any app, with the cursor ready for a new task. Record the keys you want in Settings > General. There is no shortcut until you do.
+- **Global keyboard shortcut** — open and pin TaskMenu from any app, with the cursor ready for a new task. Press it again to unpin and close. Record the keys you want in Settings > General. There is no shortcut until you do.
 - **Longer notes previews** — a wider list shows more of a task's notes under its title: up to two lines from 400 points, up to three from 560. At the usual size it stays one line.
 - **Open tasks per list** — the list picker shows how many open tasks each list has, subtasks included.
 - **Extra Large widget** — a wide desktop widget that shows a long list in two columns, keeping a task and its subtasks together when they fit.

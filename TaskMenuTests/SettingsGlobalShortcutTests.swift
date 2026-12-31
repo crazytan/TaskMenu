@@ -124,7 +124,7 @@ final class SettingsGlobalShortcutTests: XCTestCase {
         let row = try row()
         let recorder = try recorder()
         XCTAssertEqual(recorder.title, "Record Shortcut")
-        XCTAssertEqual(row.detailText, "Opens and closes TaskMenu from any app.")
+        XCTAssertEqual(row.detailText, "Opens and pins TaskMenu from any app, or closes it.")
 
         recorder.performClick(nil)
         XCTAssertEqual(recorder.title, "Type Shortcut…")
@@ -134,7 +134,7 @@ final class SettingsGlobalShortcutTests: XCTestCase {
         XCTAssertEqual(appState.globalShortcut?.hasSameKeys(as: first), true)
         XCTAssertFalse(recorder.isRecording)
         XCTAssertTrue(recorder.title.hasPrefix("⌥⇧⌘"))
-        XCTAssertEqual(row.detailText, "Opens and closes TaskMenu from any app.")
+        XCTAssertEqual(row.detailText, "Opens and pins TaskMenu from any app, or closes it.")
 
         recorder.performClick(nil)
         recorder.keyDown(with: try keyDown(kVK_Delete, [], "\u{7f}"))
@@ -159,7 +159,7 @@ final class SettingsGlobalShortcutTests: XCTestCase {
         XCTAssertFalse(row.isDetailAnError)
         recorder.apply(.cancel)
         await settle()
-        XCTAssertEqual(row.detailText, "Opens and closes TaskMenu from any app.")
+        XCTAssertEqual(row.detailText, "Opens and pins TaskMenu from any app, or closes it.")
         XCTAssertEqual(appState.globalShortcut, first)
     }
 
