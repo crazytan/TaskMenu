@@ -573,6 +573,18 @@ final class AppStateAccountsTests: SeveralAccountsTestCase {
         XCTAssertEqual(destinations(of: "p1"), ["list4"])
     }
 
+    func testSeveralTasksCannotMoveToAnotherAccount() async throws {
+        let state = await makeLoadedState()
+        let before = state.tasks
+
+        await state.moveTasks(before, toList: "list3")
+        await state.waitForPendingEditSync()
+
+        XCTAssertEqual(state.tasks, before)
+        let writes = await api.writes
+        XCTAssertEqual(writes, [])
+    }
+
     func testEachAccountsDefaultListCannotBeDeleted() async {
         let state = await makeLoadedState()
 

@@ -3775,33 +3775,9 @@ final class AppState {
               isSameAccount(accountID(ofList: sourceListID), accountID(ofList: destinationListID))
         else { return }
 
-        // Snapshot the tree (array order preserved) so a failure can put it
-        // back exactly where it was; source positions are never rewritten.
-        let movedIDs = taskIDsIncludingDescendants(of: task.id, in: tasks)
-        let movedIDSet = Set(movedIDs)
-        let movedTasks = tasks.filter { movedIDSet.contains($0.id) }
-        let originalIndex = tasks.firstIndex { $0.id == task.id } ?? 0
-        // A destination that was never fetched gets a cache holding only the
-        // moved tree; mark it so no reminder sync treats that as the list.
-        // The mark outlives a rollback on purpose (the entry stays, empty).
-        if taskCacheByListID[destinationListID] == nil {
-            partiallyCachedListIDs.insert(destinationListID)
-        }
-
-        commitTaskChange(to: sourceListID) { tasks in
-            tasks.removeAll { movedIDSet.contains($0.id) }
-        }
-        commitTaskChange(to: destinationListID) { tasks in
-            tasks = tasksInsertingMovedTaskTree(movedTasks, rootTaskID: task.id, into: tasks)
-        }
-
-        let queuedMove = PendingEdit.Kind.move(
-            listID: sourceListID,
-            task: liveTask,
-            parentID: nil,
-            previousID: nil,
-            destinationListID: destinationListID
-        )
+        let move = showMove(of: liveTask, from: sourceListID, to: destinationListID, in: tasks)
+        let movedIDs = move.taskIDs
+        let queuedMove = move.edit
         if shouldQueueEdit(to: sourceListID, changing: movedIDs) || shouldQueueEdit(to: destinationListID) {
             queueEdit(queuedMove)
             await moveReminders(ofTaskIDs: movedIDs, from: sourceListID, to: destinationListID)
@@ -3844,13 +3820,193 @@ final class AppState {
             // Roll back against the current state so edits committed during
             // the request survive.
             commitTaskChange(to: destinationListID) { tasks in
-                tasks.removeAll { movedIDSet.contains($0.id) }
+                tasks.removeAll { movedIDs.contains($0.id) }
             }
             commitTaskChange(to: sourceListID) { tasks in
-                tasks.removeAll { movedIDSet.contains($0.id) }
-                tasks.insert(contentsOf: movedTasks, at: min(originalIndex, tasks.endIndex))
+                tasks.removeAll { movedIDs.contains($0.id) }
+                tasks.insert(contentsOf: move.tasks, at: min(move.originalIndex, tasks.endIndex))
             }
             handleUnsavedEdit(error, [queuedMove], request: request)
+        }
+    }
+
+    /// A move to another list, as shown on screen, and what undoing it takes.
+    private struct ShownListMove {
+        let taskIDs: [String]
+        let tasks: [TaskItem]
+        let originalIndex: Int
+        let edit: PendingEdit.Kind
+    }
+
+    /// Moves `task` and its subtasks on screen, from `tasks` (the source
+    /// list's) to the top of the destination, without telling Google.
+    private func showMove(
+        of task: TaskItem,
+        from sourceListID: String,
+        to destinationListID: String,
+        in tasks: [TaskItem]
+    ) -> ShownListMove {
+        // Snapshot the tree (array order preserved) so a failure can put it
+        // back exactly where it was; source positions are never rewritten.
+        let movedIDs = taskIDsIncludingDescendants(of: task.id, in: tasks)
+        let movedTasks = tasks.filter { movedIDs.contains($0.id) }
+        let originalIndex = tasks.firstIndex { $0.id == task.id } ?? 0
+        // A destination that was never fetched gets a cache holding only the
+        // moved tree; mark it so no reminder sync treats that as the list.
+        // The mark outlives a rollback on purpose (the entry stays, empty).
+        if taskCacheByListID[destinationListID] == nil {
+            partiallyCachedListIDs.insert(destinationListID)
+        }
+        commitTaskChange(to: sourceListID) { tasks in
+            tasks.removeAll { movedIDs.contains($0.id) }
+        }
+        commitTaskChange(to: destinationListID) { tasks in
+            tasks = tasksInsertingMovedTaskTree(movedTasks, rootTaskID: task.id, into: tasks)
+        }
+        return ShownListMove(
+            taskIDs: movedIDs,
+            tasks: movedTasks,
+            originalIndex: originalIndex,
+            edit: .move(
+                listID: sourceListID,
+                task: task,
+                parentID: nil,
+                previousID: nil,
+                destinationListID: destinationListID
+            )
+        )
+    }
+
+    // MARK: - Several tasks at once
+
+    // These show the whole change at once and send it through the edit queue,
+    // online too: Google gets one request at a time, in order, and switching
+    // lists or quitting meanwhile loses nothing. Demo mode has no queue, so
+    // there each task goes through the single-task method.
+
+    /// The current tasks among `tasks` by the list each is in, keeping their
+    /// order: a view can show several lists.
+    private func currentTasksByList(_ tasks: [TaskItem], in pane: TaskListPane) -> [(listID: String, tasks: [TaskItem])] {
+        var result: [(listID: String, tasks: [TaskItem])] = []
+        for task in tasks {
+            let id = currentTaskID(task.id)
+            guard let listID = listID(ofTaskID: id, in: pane),
+                  let live = siblingTasks(ofTaskID: id, in: pane).first(where: { $0.id == id })
+            else { continue }
+            if let index = result.firstIndex(where: { $0.listID == listID }) {
+                result[index].tasks.append(live)
+            } else {
+                result.append((listID, [live]))
+            }
+        }
+        return result
+    }
+
+    /// The lists all the top-level tasks among `tasks` can move to: none when
+    /// they are from different accounts.
+    func moveDestinationLists(for tasks: [TaskItem], in pane: TaskListPane) -> [TaskList] {
+        let sourceIDs = Set(tasks.filter { $0.parent == nil }.compactMap { listID(ofTaskID: $0.id, in: pane) })
+        guard !sourceIDs.isEmpty else { return [] }
+        return taskLists.filter { list in
+            sourceIDs != [list.id] && sourceIDs.allSatisfy { isSameAccount(accountID(ofList: $0), list.accountID) }
+        }
+    }
+
+    /// Marks `tasks` done or not done, leaving those that already are.
+    /// Completing a parent completes its open subtasks, as `toggleTask` does.
+    func setTasksCompleted(_ isCompleted: Bool, _ tasks: [TaskItem], in pane: TaskListPane? = nil) async {
+        let pane = pane ?? primaryPane
+        guard !isDisconnecting else { return }
+        if isDemoMode {
+            for task in tasks {
+                // Its parent may have completed it by now.
+                await setTask(task, completed: isCompleted, in: pane)
+            }
+            return
+        }
+        // Its place is counted among the open tasks, which this changes.
+        enqueuePendingMoveBurst()
+        let modifiedAt = Date()
+        for (listID, selected) in currentTasksByList(tasks, in: pane) {
+            let listTasks = pane.selectedViewID == nil ? pane.tasks : self.tasks(in: listID)
+            var changedIDs: [String] = []
+            for task in selected where task.isCompleted != isCompleted {
+                let subtaskIDs = isCompleted
+                    ? tasksSortedByGooglePosition(listTasks.filter { $0.parent == task.id && !$0.isCompleted }).map(\.id)
+                    : []
+                for changedID in [task.id] + subtaskIDs where !changedIDs.contains(changedID) {
+                    changedIDs.append(changedID)
+                }
+                countForSupportCard(isCompleted: isCompleted)
+            }
+            let changes = changedIDs.compactMap { id -> (before: TaskItem, after: TaskItem)? in
+                guard let before = listTasks.first(where: { $0.id == id }) else { return nil }
+                var after = before.stampedAsModified(at: modifiedAt)
+                after.isCompleted = isCompleted
+                return (before, after)
+            }
+            guard !changes.isEmpty else { continue }
+            commitTaskChange(to: listID) { tasks in
+                for change in changes {
+                    if let index = tasks.firstIndex(where: { $0.id == change.after.id }) {
+                        tasks[index] = change.after
+                    }
+                }
+            }
+            for change in changes {
+                queueEdit(.update(listID: listID, before: change.before, after: change.after))
+            }
+        }
+        await syncDueDateNotificationsIfNeeded()
+    }
+
+    /// Deletes `tasks` and their subtasks.
+    func deleteTasks(_ tasks: [TaskItem], in pane: TaskListPane? = nil) async {
+        let pane = pane ?? primaryPane
+        guard !isDisconnecting else { return }
+        // Their lists first: the pane can show another meanwhile.
+        for (listID, tasks) in currentTasksByList(tasks, in: pane) {
+            let selectedIDs = Set(tasks.map(\.id))
+            for task in tasks {
+                // A subtask goes with its parent.
+                if let parent = task.parent, selectedIDs.contains(parent) { continue }
+                if isDemoMode {
+                    await deleteTask(task, in: pane)
+                } else if self.tasks(in: listID).contains(where: { $0.id == task.id }) {
+                    await deleteTaskOffline(task, in: listID)
+                }
+            }
+        }
+    }
+
+    /// Moves the top-level tasks among `tasks`, with their subtasks, to the
+    /// top of another list, in the order given. A subtask can't leave its
+    /// parent, so one selected on its own stays, as does a task of another
+    /// account or one that is in the list already.
+    func moveTasks(_ tasks: [TaskItem], toList destinationListID: String, from pane: TaskListPane? = nil) async {
+        let pane = pane ?? primaryPane
+        guard !isDisconnecting else { return }
+        var movedIDs: [String: [String]] = [:]
+        // Each lands first, so the last one goes first.
+        for task in tasks.reversed() {
+            guard let (sourceListID, found) = currentTasksByList([task], in: pane).first,
+                  let live = found.first, live.parent == nil, sourceListID != destinationListID,
+                  // Google can't move a task to another account.
+                  isSameAccount(accountID(ofList: sourceListID), accountID(ofList: destinationListID))
+            else { continue }
+            if isDemoMode {
+                await moveTask(live, toList: destinationListID, from: pane)
+                continue
+            }
+            let move = showMove(
+                of: live, from: sourceListID, to: destinationListID,
+                in: siblingTasks(ofTaskID: live.id, in: pane)
+            )
+            queueEdit(move.edit)
+            movedIDs[sourceListID, default: []] += move.taskIDs
+        }
+        for (sourceListID, taskIDs) in movedIDs {
+            await moveReminders(ofTaskIDs: taskIDs, from: sourceListID, to: destinationListID)
         }
     }
 
