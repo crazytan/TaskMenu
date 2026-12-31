@@ -15,6 +15,7 @@
 - **Open tasks per list** — the list picker shows how many open tasks each list has, subtasks included.
 
 ### Changed
+- While the popover is open, the lists on screen are checked every minute for changes made on your other devices. Before, they were only checked when you opened it, or every 5 minutes with the menu bar count on.
 - **Shorter "…" menu** — it now has only Settings, Support TaskMenu and Quit. To leave your account, use Disconnect in Settings > Account. To leave the demo, use Exit Demo at the top of the list.
 - **The widget ticks at once** — clicking a circle in the desktop widget fills it right away, while the task is sent to Google. If that fails, it opens again.
 - Sign-ins are now stored per account. You stay signed in.
