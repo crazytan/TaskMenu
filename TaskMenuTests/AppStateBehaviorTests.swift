@@ -2034,6 +2034,14 @@ final class AppStateBehaviorTests: XCTestCase {
     }
 
     func testAddTaskDuringListSwitchCommitsToOriginalList() async {
+        await checkAddTaskDuringListSwitch(addIsAnsweredFirst: false)
+    }
+
+    func testAddTaskAnsweredBeforeTheNewListKeepsThatList() async {
+        await checkAddTaskDuringListSwitch(addIsAnsweredFirst: true)
+    }
+
+    private func checkAddTaskDuringListSwitch(addIsAnsweredFirst: Bool) async {
         let lists = [
             TaskList(id: "list1", title: "Inbox", selfLink: nil, updated: nil),
             TaskList(id: "list2", title: "Work", selfLink: nil, updated: nil)
@@ -2045,30 +2053,101 @@ final class AppStateBehaviorTests: XCTestCase {
                 "list2": [makeTask(id: "list2-task")]
             ]
         )
-        await api.setCreateTaskDelay(.milliseconds(200))
+        await api.hold(.createTask)
+        await api.hold(.listTasks("list2"))
         let state = makeState(api: api)
         state.taskLists = lists
         state.selectedListId = "list1"
         state.tasks = [makeTask(id: "list1-task")]
 
         let addTaskHandle = Task { await state.addTask(title: "For List 1") }
-        await Task.yield()
+        await api.arrival(of: .createTask)
+        let listSwitch = Task { await state.selectList("list2") }
+        await api.arrival(of: .listTasks("list2"))
 
-        await state.selectList("list2")
-        XCTAssertEqual(state.tasks.map(\.id), ["list2-task"])
-
-        _ = await addTaskHandle.value
+        if addIsAnsweredFirst {
+            await api.answer(.createTask)
+            _ = await addTaskHandle.value
+            await api.answer(.listTasks("list2"))
+            await listSwitch.value
+        } else {
+            await api.answer(.listTasks("list2"))
+            await listSwitch.value
+            XCTAssertEqual(state.tasks.map(\.id), ["list2-task"])
+            await api.answer(.createTask)
+            _ = await addTaskHandle.value
+        }
 
         // The created task belongs to list1 and must not leak into list2.
         XCTAssertEqual(state.selectedListId, "list2")
-        XCTAssertFalse(state.tasks.contains { $0.id == "created-For List 1" })
+        XCTAssertEqual(state.tasks.map(\.id), ["list2-task"])
+        XCTAssertFalse(state.isLoading)
 
         // Switching back surfaces it from list1's cache before the refresh lands.
-        await api.setDelay(.milliseconds(200), for: "list1")
+        await api.hold(.listTasks("list1"))
         let switchBack = Task { await state.selectList("list1") }
-        await waitUntil { state.selectedListId == "list1" }
+        await api.arrival(of: .listTasks("list1"))
+        XCTAssertEqual(state.selectedListId, "list1")
         XCTAssertTrue(state.tasks.contains { $0.id == "created-For List 1" })
+        await api.answer(.listTasks("list1"))
         await switchBack.value
+    }
+
+    /// Google answered the refresh before it made the move, but the answer
+    /// comes after the move's.
+    func testAnOldAnswerDoesNotBringAMovedTaskBackToItsList() async {
+        let lists = [
+            TaskList(id: "list1", title: "Inbox", selfLink: nil, updated: nil),
+            TaskList(id: "list2", title: "Work", selfLink: nil, updated: nil)
+        ]
+        let tasks = [makeTask(id: "moved"), makeTask(id: "stays")]
+        let api = DelayedTasksAPI(taskLists: lists, tasksByListID: ["list1": tasks, "list2": []])
+        await api.setMoveTaskSuccess()
+        await api.hold(.moveTask)
+        await api.hold(.listTasks("list1"))
+        let state = makeState(api: api)
+        state.taskLists = lists
+        state.selectedListId = "list1"
+        state.tasks = tasks
+
+        let move = Task { await state.moveTask(tasks[0], toList: "list2") }
+        await api.arrival(of: .moveTask)
+        let refresh = Task { await state.refreshTasks() }
+        await api.arrival(of: .listTasks("list1"))
+        await api.answer(.moveTask)
+        await move.value
+        await api.answer(.listTasks("list1"))
+        await refresh.value
+
+        XCTAssertEqual(state.tasks.map(\.id), ["stays"])
+    }
+
+    /// The same for the list the task goes to.
+    func testAnOldAnswerDoesNotTakeAMovedTaskOutOfItsNewList() async {
+        let lists = [
+            TaskList(id: "list1", title: "Inbox", selfLink: nil, updated: nil),
+            TaskList(id: "list2", title: "Work", selfLink: nil, updated: nil)
+        ]
+        let moved = makeTask(id: "moved")
+        let api = DelayedTasksAPI(taskLists: lists, tasksByListID: ["list1": [moved], "list2": []])
+        await api.setMoveTaskSuccess()
+        await api.hold(.moveTask)
+        await api.hold(.listTasks("list2"))
+        let state = makeState(api: api)
+        state.taskLists = lists
+        state.selectedListId = "list1"
+        state.tasks = [moved]
+
+        let move = Task { await state.moveTask(moved, toList: "list2") }
+        await api.arrival(of: .moveTask)
+        let listSwitch = Task { await state.selectList("list2") }
+        await api.arrival(of: .listTasks("list2"))
+        await api.answer(.moveTask)
+        await move.value
+        await api.answer(.listTasks("list2"))
+        await listSwitch.value
+
+        XCTAssertEqual(state.tasks.map(\.id), ["moved"])
     }
 
     func testToggleTaskFailureRevertPreservesEditCommittedDuringRequest() async {
@@ -2408,33 +2487,52 @@ final class AppStateBehaviorTests: XCTestCase {
     }
 
     func testBackgroundSnapshotTakenBeforeALocalChangeIsDiscarded() async {
-        let api = makeCounterAPI(delaysByListID: ["l2": .milliseconds(150)])
+        let api = makeCounterAPI()
+        await api.setMoveTaskSuccess()
+        await api.hold(.listTasks("l2"))
         let state = makeState(api: api)
         state.menuBarCounterMode = .openTasks
         defer { state.menuBarCounterMode = .off }
 
         await state.loadTaskLists()
-        // The sweep fetches l2 first (150 ms), then l3.
-        await waitUntil {
-            let calls = await api.listTasksCallsByListID
-            return calls["l2"] == 1
-        }
+        // The sweep fetches l2 first, then l3.
+        await api.arrival(of: .listTasks("l2"))
 
-        // A local change while l2 is in flight makes that snapshot stale.
-        await state.addTask(title: "New")
-        XCTAssertEqual(state.menuBarPendingCount, 3)
+        // A local change to l2 while it is in flight makes that snapshot stale.
+        await state.moveTask(state.tasks[0], toList: "l2")
+        XCTAssertEqual(state.menuBarPendingCount, 2)
+        await api.answer(.listTasks("l2"))
 
         // l3 (fetched after the change) counts; the stale l2 snapshot does not.
-        await waitUntil { state.menuBarPendingCount == 4 }
+        await waitUntil { state.menuBarPendingCount == 3 }
         try? await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(state.menuBarPendingCount, 4)
+        XCTAssertEqual(state.menuBarPendingCount, 3)
 
         // The next sweep repairs it (a tick would do the same; re-enabling
         // triggers one deterministically).
         state.menuBarCounterMode = .off
         state.menuBarCounterMode = .openTasks
+        await waitUntil { state.menuBarPendingCount == 6 }
+        XCTAssertEqual(state.menuBarPendingCount, 6)
+    }
+
+    func testBackgroundSnapshotSurvivesAChangeToAnotherList() async {
+        let api = makeCounterAPI()
+        await api.hold(.listTasks("l2"))
+        let state = makeState(api: api)
+        state.menuBarCounterMode = .openTasks
+        defer { state.menuBarCounterMode = .off }
+
+        await state.loadTaskLists()
+        await api.arrival(of: .listTasks("l2"))
+        await state.addTask(title: "New")
+        XCTAssertEqual(state.menuBarPendingCount, 3)
+        await api.answer(.listTasks("l2"))
+
         await waitUntil { state.menuBarPendingCount == 7 }
         XCTAssertEqual(state.menuBarPendingCount, 7)
+        let calls = await api.listTasksCallsByListID
+        XCTAssertEqual(calls["l2"], 1)
     }
 
     /// Off → On while a sweep is mid-flight cancels it and starts a fresh one;
@@ -2879,6 +2977,15 @@ private actor DelayedTasksAPI: TasksAPIProtocol {
         let destinationListId: String?
     }
 
+    /// A request the test answers itself, so that no timing decides which
+    /// answer comes first.
+    enum Request: Hashable {
+        case createTask, moveTask, listTasks(String)
+    }
+
+    private var heldRequests: Set<Request> = []
+    private var waitingRequests: [Request: [CheckedContinuation<Void, Never>]] = [:]
+
     private var taskLists: [TaskList]
     private var tasksByListID: [String: [TaskItem]]
     private var delaysByListID: [String: Duration]
@@ -2904,6 +3011,26 @@ private actor DelayedTasksAPI: TasksAPIProtocol {
         self.taskLists = taskLists
         self.tasksByListID = tasksByListID
         self.delaysByListID = delaysByListID
+    }
+
+    /// Keeps the answer to `request` back until `answer(_:)`.
+    func hold(_ request: Request) {
+        heldRequests.insert(request)
+    }
+
+    /// Returns once `request` has been sent and is waiting for its answer.
+    func arrival(of request: Request) async {
+        while waitingRequests[request] == nil { try? await Task.sleep(for: .milliseconds(1)) }
+    }
+
+    func answer(_ request: Request) {
+        heldRequests.remove(request)
+        waitingRequests.removeValue(forKey: request)?.forEach { $0.resume() }
+    }
+
+    private func waitIfHeld(_ request: Request) async {
+        guard heldRequests.contains(request) else { return }
+        await withCheckedContinuation { waitingRequests[request, default: []].append($0) }
     }
 
     func setTasks(_ tasks: [TaskItem], for listID: String) {
@@ -2993,6 +3120,7 @@ private actor DelayedTasksAPI: TasksAPIProtocol {
         // Snapshot before the delay to model a server response computed when
         // the request arrived, not when the response lands.
         let tasks = tasksByListID[listId] ?? []
+        await waitIfHeld(.listTasks(listId))
         if let delay = delaysByListID[listId] {
             try? await Task.sleep(for: delay)
         }
@@ -3007,6 +3135,7 @@ private actor DelayedTasksAPI: TasksAPIProtocol {
     }
 
     func createTask(listId: String, title: String, notes: String?, due: String?, parentId: String?) async throws -> TaskItem {
+        await waitIfHeld(.createTask)
         if let createTaskDelay {
             try? await Task.sleep(for: createTaskDelay)
         }
@@ -3059,6 +3188,7 @@ private actor DelayedTasksAPI: TasksAPIProtocol {
             previousTaskId: previousTaskId,
             destinationListId: destinationListId
         ))
+        await waitIfHeld(.moveTask)
         if let moveTaskDelay {
             try? await Task.sleep(for: moveTaskDelay)
         }
