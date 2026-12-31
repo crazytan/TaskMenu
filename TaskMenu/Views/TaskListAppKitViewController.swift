@@ -1219,7 +1219,8 @@ final class TaskListAppKitViewController: NSViewController {
         quickAddView.restore(refusedDraft.draft)
     }
 
-    /// A date chosen for the next task can wait in the add field overnight.
+    /// A date chosen for the next task can wait in the add field overnight,
+    /// and a pinned popover can stay open.
     private func observeDayChanges() {
         dayChangeObserver = NotificationCenter.default.addObserver(
             forName: .NSCalendarDayChanged,
@@ -1228,6 +1229,7 @@ final class TaskListAppKitViewController: NSViewController {
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.quickAddView.refreshDateTitle()
+                self?.renderListContent()
             }
         }
     }

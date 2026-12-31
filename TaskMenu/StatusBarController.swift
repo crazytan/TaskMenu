@@ -398,7 +398,23 @@ final class StatusBarController: NSObject {
         return window.convertToScreen(view.convert(view.bounds, to: nil))
     }
 
-    var isPopoverShown: Bool { popover.isShown }
+    /// Asked every minute: whether the lists on screen are due for a check.
+    func isShownRefreshDue() -> Bool {
+        shownRefreshPacing.isDue(
+            isShown: popover.isShown && !Self.isScreenOff,
+            isLeftOpen: isPinned && !NSApp.isActive,
+            now: Date()
+        )
+    }
+
+    private var shownRefreshPacing = ShownRefreshPacing()
+
+    /// The display sleeps, or the screen is locked.
+    private static var isScreenOff: Bool {
+        if CGDisplayIsAsleep(CGMainDisplayID()) != 0 { return true }
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        return session?["CGSSessionScreenIsLocked"] as? Bool ?? false
+    }
 
     private var isPinned: Bool { PopoverPinning.isPinned(appState) }
 
@@ -558,6 +574,30 @@ enum PopoverPresentationDecision {
         if isClosing { return reopensWhenClosed ? .stayClosed : .reopenOnceClosed }
         guard isShown else { return .open }
         return isOnAnotherDesktop ? .bringHere : .close
+    }
+}
+
+/// How often the lists on screen are checked. Every minute, but a pinned
+/// popover can stay open all day: once TaskMenu hasn't been the active app for
+/// a few minutes, every five.
+struct ShownRefreshPacing {
+    private static let settlingTime: TimeInterval = 3 * 60
+    /// A little under five minutes, as the minutes are not exact.
+    private static let slowInterval: TimeInterval = 5 * 60 - 20
+
+    private var leftOpenSince: Date?
+    private var lastCheck: Date?
+
+    mutating func isDue(isShown: Bool, isLeftOpen: Bool, now: Date) -> Bool {
+        leftOpenSince = isLeftOpen ? leftOpenSince ?? now : nil
+        guard isShown else { return false }
+        if let leftOpenSince, let lastCheck,
+           now.timeIntervalSince(leftOpenSince) >= Self.settlingTime,
+           (0..<Self.slowInterval).contains(now.timeIntervalSince(lastCheck)) {
+            return false
+        }
+        lastCheck = now
+        return true
     }
 }
 

@@ -545,4 +545,19 @@ final class FixedViewsInterfaceTests: SeveralAccountsTestCase {
         XCTAssertTrue(bar.isHiddenOrHasHiddenAncestor)
         XCTAssertTrue(page.isQuickAddHidden)
     }
+
+    /// A pinned popover stays open overnight, with nothing to draw it again.
+    func testAListNamesTheNewDayAtMidnight() async throws {
+        let (_, page) = try await makePage()
+        XCTAssertTrue(try rowTexts(page).contains { $0.contains("Today") })
+        let zone = NSTimeZone.default
+        defer { NSTimeZone.default = zone }
+        let hour = Calendar.current.component(.hour, from: Date())
+        NSTimeZone.default = try XCTUnwrap(TimeZone(secondsFromGMT: zone.secondsFromGMT() + (24 - hour) * 3600))
+
+        NotificationCenter.default.post(name: .NSCalendarDayChanged, object: nil)
+
+        await waitUntil { (try? self.rowTexts(page).contains { $0.contains("Today") }) == false }
+        XCTAssertFalse(try rowTexts(page).contains { $0.contains("Today") })
+    }
 }

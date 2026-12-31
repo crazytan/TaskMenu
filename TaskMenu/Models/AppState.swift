@@ -2732,14 +2732,19 @@ final class AppState {
         }
     }
 
-    /// Fetches only the lists on screen, each once, as quietly as the count
+    /// Fetches only the lists on screen, each once (those of a view only when
+    /// not fetched in the last 5 minutes), as quietly as the count
     /// sweep. Waits for the next time when a load or a sweep is running already.
     func refreshShownQuietly() async {
         guard isSignedIn, !isDemoMode, !isLoading, !isPathForcedDown,
               shownRefreshTask == nil, menuBarCountRefreshTask == nil else { return }
         var listIDs: [String] = []
-        for case let listID? in visiblePanes.map({ $0.selectedListId }) where !listIDs.contains(listID) {
-            listIDs.append(listID)
+        for pane in visiblePanes {
+            // A view can show many lists: each is asked for every 5 minutes.
+            let shown = pane.selectedListId.map { [$0] } ?? shownListIDs(in: pane).filter { !wasFetchedRecently($0) }
+            for listID in shown where !listIDs.contains(listID) && !PendingEditQueue.isTemporaryID(listID) {
+                listIDs.append(listID)
+            }
         }
         guard !listIDs.isEmpty else { return }
         let task = Task {

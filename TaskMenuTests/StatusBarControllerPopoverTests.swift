@@ -89,6 +89,34 @@ final class StatusBarControllerPopoverTests: XCTestCase {
         XCTAssertEqual(x(NSRect(x: 400, y: 280, width: 860, height: 480)), 0, "no room: at the screen's edge")
     }
 
+    /// Checks in `minutes` of a popover open all along.
+    private func checks(
+        in minutes: Int, isShown: (Int) -> Bool = { _ in true }, isLeftOpen: (Int) -> Bool
+    ) -> [Int] {
+        var pacing = ShownRefreshPacing()
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        return (1...minutes).filter { minute in
+            // Each sleep ends a little late.
+            pacing.isDue(
+                isShown: isShown(minute), isLeftOpen: isLeftOpen(minute),
+                now: start.addingTimeInterval(Double(minute) * 60.3)
+            )
+        }
+    }
+
+    func testAPinnedPopoverLeftOpenIsCheckedEveryFiveMinutes() {
+        XCTAssertEqual(checks(in: 60) { _ in false }.count, 60, "in use: every minute")
+        XCTAssertEqual(checks(in: 20) { $0 > 2 }, [1, 2, 3, 4, 5, 10, 15, 20])
+        XCTAssertEqual(checks(in: 480) { _ in true }.count, 98, "eight hours")
+        XCTAssertEqual(checks(in: 14) { !(12...13).contains($0) }, [1, 2, 3, 8, 12, 13, 14], "in use again at 12")
+    }
+
+    func testNothingIsCheckedWhileTheScreenIsOff() {
+        let minutes = checks(in: 70, isShown: { !(10...60).contains($0) }) { _ in true }
+        XCTAssertFalse(minutes.contains { (10...60).contains($0) })
+        XCTAssertTrue(minutes.contains(61), "at once when it is back")
+    }
+
     @MainActor
     func testTheWindowInUseIsDrawnOverAPinnedPopover() {
         func makeWindow() -> NSWindow {

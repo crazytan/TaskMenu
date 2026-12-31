@@ -613,4 +613,37 @@ final class AppStateFixedViewsTests: SeveralAccountsTestCase {
         await goOnline(state)
         await finish(state)
     }
+
+    // MARK: - The check while the popover is open
+
+    func testAViewsListsAreCheckedEveryFiveMinutes() async throws {
+        let clock = TestClock()
+        let state = makeAccountsState(currentDate: { clock.now })
+        await state.loadTaskLists()
+        await state.selectView(FixedView.today.id)
+        await waitUntil { !state.isLoading }
+        await secondAPI.changeElsewhere("other today", in: "list3") { $0.isCompleted = true }
+        func count() async -> Int { await api.fetches.count + (await secondAPI.fetches.count) }
+        let before = await count()
+
+        for _ in 0..<4 {
+            clock.now += 60
+            await state.refreshShownQuietly()
+        }
+        let recent = await count()
+        XCTAssertEqual(recent, before, "each list was fetched in the last five minutes")
+
+        clock.now += 70
+        await state.refreshShownQuietly()
+        let after = await count()
+        XCTAssertEqual(after, before + 3, "each list once")
+        XCTAssertEqual(rows(state), ["late", "today", "child"], "the change elsewhere shows")
+        await state.refreshShownQuietly()
+        let again = await count()
+        XCTAssertEqual(again, after)
+    }
+}
+
+private final class TestClock: @unchecked Sendable {
+    var now = Date()
 }

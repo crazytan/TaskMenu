@@ -537,7 +537,7 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             #endif
             statusBarController = StatusBarController(appState: appState)
             appState.keepShownTasksFresh { [weak self] in
-                self?.statusBarController?.isPopoverShown == true
+                self?.statusBarController?.isShownRefreshDue() == true
             }
             // Before launching ends, or a click that launched the app is lost.
             UNUserNotificationCenter.current().delegate = reminderClickDelegate
