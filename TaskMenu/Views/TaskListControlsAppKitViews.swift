@@ -45,7 +45,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     /// Current reverse flag, reflected as the "Reverse order" checkmark.
     private var isSortReversed = false
 
-    private let listPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let listPopup = ListPickerButton(frame: .zero, pullsDown: false)
     /// Hosts both the list picker and the inline new-list field so hiding one
     /// never detaches it from the layout (an `NSStackView` drops hidden
     /// arranged subviews, which would change the header height).
@@ -750,6 +750,49 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         } else {
             listPopup.select(nil)
         }
+    }
+}
+
+/// Opens its menu below itself. A pop-up button puts the chosen item over
+/// itself, and right under the menu bar the items above it, such as Today,
+/// then start out of sight.
+@MainActor
+final class ListPickerButton: NSPopUpButton {
+    /// Replaced in tests, where an open menu would wait for a click.
+    var popUpMenu: (_ menu: NSMenu, _ point: NSPoint, _ view: NSView) -> Void = { menu, point, view in
+        menu.popUp(positioning: nil, at: point, in: view)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        showMenu()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.specialKey == .upArrow || event.specialKey == .downArrow {
+            showMenu()
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+
+    /// Space comes here too.
+    override func performClick(_ sender: Any?) {
+        showMenu()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        showMenu()
+        return isEnabled
+    }
+
+    override func accessibilityPerformShowMenu() -> Bool {
+        showMenu()
+        return isEnabled
+    }
+
+    private func showMenu() {
+        guard isEnabled, let menu else { return }
+        popUpMenu(menu, NSPoint(x: 0, y: isFlipped ? bounds.maxY + 4 : bounds.minY - 4), self)
     }
 }
 

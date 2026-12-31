@@ -393,6 +393,33 @@ final class TaskListManagementViewTests: XCTestCase {
         XCTAssertTrue(selected.isEmpty, "no list is picked")
     }
 
+    /// Over the button, as macOS does it, the views would start above the
+    /// top of the screen.
+    func testThePickerOpensBelowItsButton() throws {
+        let header = makeHostedHeader()
+        render(header)
+        let popup = try XCTUnwrap(allSubviews(of: header).compactMap { $0 as? ListPickerButton }.first)
+        var opened: [NSMenu] = []
+        popup.popUpMenu = { menu, point, view in
+            opened.append(menu)
+            XCTAssertTrue(view === popup)
+            let inWindow = view.convert(point, to: nil)
+            XCTAssertLessThan(inWindow.y, view.convert(view.bounds, to: nil).minY)
+        }
+        popup.performClick(nil)
+        popup.mouseDown(with: NSEvent())
+        XCTAssertTrue(popup.accessibilityPerformPress())
+        popup.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            characters: "\u{F701}", charactersIgnoringModifiers: "\u{F701}", isARepeat: false, keyCode: 125
+        )))
+        XCTAssertEqual(opened.count, 4)
+        XCTAssertTrue(opened.allSatisfy { $0 === popup.menu })
+        popup.isEnabled = false
+        popup.performClick(nil)
+        XCTAssertEqual(opened.count, 4)
+    }
+
     func testOverflowMenuNoLongerCarriesRenameAndDelete() {
         let header = makeHostedHeader()
         render(header)
