@@ -159,6 +159,49 @@ final class AppStateShownListsRefreshTests: OfflineEditTestCase {
     }
 }
 
+/// The same refresh with two accounts signed in.
+@MainActor
+final class AppStateShownListsRefreshAccountsTests: SeveralAccountsTestCase {
+    func testOnlyTheAccountOfTheListOnScreenIsAsked() async {
+        let state = await makeLoadedState()
+        await state.selectList("list3")
+        await secondAPI.editElsewhere("p1", in: "list3", title: "Draft the plan")
+        let firstBefore = await api.fetches
+        let secondBefore = await secondAPI.fetches
+
+        await state.refreshShownQuietly()
+
+        let first = await api.fetches
+        let second = await secondAPI.fetches
+        XCTAssertEqual(first, firstBefore)
+        XCTAssertEqual(second, secondBefore + ["list3"])
+        XCTAssertEqual(state.tasks.map(\.title), ["Draft the plan", "Review plan"])
+    }
+
+    func testARefusedSignInShowsNothingAndTheOtherAccountIsStillChecked() async {
+        let state = await makeLoadedState()
+        await state.selectList("list3")
+        state.sideBySideListsEnabled = true
+        await waitUntil { !state.secondaryPane.tasks.isEmpty && !state.isLoading }
+        await state.selectList("list1", in: state.secondaryPane)
+        let shown = state.tasks
+        XCTAssertFalse(shown.isEmpty)
+        await secondAPI.setRefusesSignIn(true)
+        await api.editElsewhere("t2", in: "list1", title: "Call Sam back")
+        let secondBefore = await secondAPI.fetches
+
+        await state.refreshShownQuietly()
+
+        let second = await secondAPI.fetches
+        XCTAssertEqual(second, secondBefore + ["list3"], "the refused account was asked")
+        XCTAssertNil(state.errorMessage)
+        XCTAssertTrue(state.isSignedIn)
+        XCTAssertEqual(state.accounts.map(\.needsSignIn), [false, false], "the next normal refresh says so")
+        XCTAssertEqual(state.tasks, shown)
+        XCTAssertEqual(state.secondaryPane.tasks.first { $0.id == "t2" }?.title, "Call Sam back")
+    }
+}
+
 @MainActor
 private final class Screen {
     var isOnScreen = false
