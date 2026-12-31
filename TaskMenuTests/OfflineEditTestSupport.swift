@@ -128,11 +128,12 @@ actor ServerTasksAPI: TasksAPIProtocol {
 
     /// Deletes a task the way another device would.
     func addElsewhere(
-        _ taskID: String, in listID: String, updated: String, isCompleted: Bool = true, dueDate: Date? = nil
+        _ taskID: String, in listID: String, updated: String, isCompleted: Bool = true, dueDate: Date? = nil,
+        parent: String? = nil
     ) {
         var task = TaskItem(
             id: taskID, title: taskID, notes: nil, status: isCompleted ? .completed : .needsAction, due: nil,
-            selfLink: nil, parent: nil, position: nil, updated: updated
+            selfLink: nil, parent: parent, position: nil, updated: updated
         )
         task.dueDate = dueDate
         tasksByListID[listID, default: []].append(task)

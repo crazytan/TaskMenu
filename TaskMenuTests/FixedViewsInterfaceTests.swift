@@ -375,4 +375,65 @@ final class FixedViewsInterfaceTests: SeveralAccountsTestCase {
         await state.selectView(FixedView.today.id)
         await waitUntil { !quickAdd.isEmpty }
     }
+
+    // MARK: - The pause after a click
+
+    private func circle(_ title: String, in page: TaskListAppKitViewController) -> NSButton? {
+        subviews(NSButton.self, in: page.view).first { ["Mark \(title) complete", "Mark \(title) incomplete"].contains($0.toolTip ?? "") }
+    }
+
+    /// A ticked task leaves Today at once in the model, and an undated
+    /// subtask was never in it: undoing must still find both.
+    func testASecondClickUndoesInEveryView() async throws {
+        await api.addElsewhere("parent", in: "list1", updated: "2026-12-01T10:00:00.000Z", isCompleted: false, dueDate: Date())
+        await api.addElsewhere("hidden child", in: "list1", updated: "2026-12-01T10:00:00.000Z", isCompleted: false, parent: "parent")
+        await api.addElsewhere("finished", in: "list1", updated: "2026-12-01T10:00:00.000Z")
+        for view in FixedView.allCases {
+            let (state, page) = try await makePage(showing: view)
+            try XCTUnwrap(subviews(TaskListContentView.self, in: page.view).first).settleDelay = 60
+            let title = view == .completed ? "finished" : "parent"
+            let ids = view == .completed ? ["finished"] : ["parent", "hidden child"]
+            let before = state.tasks(in: "list1").filter { ids.contains($0.id) }.map(\.isCompleted)
+
+            try XCTUnwrap(circle(title, in: page)).performClick(nil)
+            await waitUntil { state.tasks(in: "list1").filter { ids.contains($0.id) }.map(\.isCompleted) == before.map { !$0 } }
+            try XCTUnwrap(circle(title, in: page)).performClick(nil)
+            await waitUntil { state.tasks(in: "list1").filter { ids.contains($0.id) }.map(\.isCompleted) == before }
+            await state.waitForPendingEditSync()
+
+            XCTAssertEqual(state.tasks(in: "list1").filter { ids.contains($0.id) }.map(\.isCompleted), before, view.name)
+            await waitUntil { await self.api.serverTasks(in: "list1").filter { ids.contains($0.id) }.map(\.isCompleted) == before }
+            let atGoogle = await api.serverTasks(in: "list1").filter { ids.contains($0.id) }.map(\.isCompleted)
+            XCTAssertEqual(atGoogle, before, view.name)
+            window?.close()
+        }
+    }
+
+    func testShowOlderDoesNotWait() async throws {
+        for index in 0..<250 {
+            await api.addElsewhere("done \(index)", in: "list1", updated: String(format: "2026-11-01T%02d:%02d:00.000Z", index / 60, index % 60))
+        }
+        let (_, page) = try await makePage(showing: .completed)
+        try XCTUnwrap(subviews(TaskListContentView.self, in: page.view).first).settleDelay = 60
+        let outline = try XCTUnwrap(subviews(TaskListOutlineView.self, in: page.view).first)
+        XCTAssertNotNil(showOlder(page))
+        outline.scrollRowToVisible(0)
+        try XCTUnwrap(circle("done 249", in: page)).performClick(nil)
+        try XCTUnwrap(showOlder(page)).performClick(nil)
+        XCTAssertGreaterThan(outline.numberOfRows, 201)
+    }
+
+    func testAnotherViewDoesNotWait() async throws {
+        await api.addElsewhere("due", in: "list1", updated: "2026-12-01T10:00:00.000Z", isCompleted: false, dueDate: Date())
+        await api.addElsewhere("undated", in: "list1", updated: "2026-12-01T10:00:00.000Z", isCompleted: false)
+        let (state, page) = try await makePage(showing: .today)
+        try XCTUnwrap(subviews(TaskListContentView.self, in: page.view).first).settleDelay = 60
+        try XCTUnwrap(circle("due", in: page)).performClick(nil)
+
+        await state.selectView(FixedView.all.id)
+
+        await waitUntil { self.circle("undated", in: page) != nil }
+        XCTAssertNotNil(circle("undated", in: page))
+        XCTAssertNil(circle("due", in: page))
+    }
 }

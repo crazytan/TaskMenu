@@ -714,9 +714,9 @@ final class TaskListAppKitViewController: NSViewController {
         contentView.onOpenTask = { [weak self] task in
             self?.presentTaskDetail(for: task)
         }
-        contentView.onToggleTask = { [appState, pane] task in
+        contentView.onSetCompleted = { [appState, pane] task, completed in
             Task {
-                await appState.toggleTask(task, in: pane)
+                await appState.setTask(task, completed: completed, in: pane)
             }
         }
         contentView.onDeleteTask = { [appState, pane] task in
