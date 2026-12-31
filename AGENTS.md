@@ -7,7 +7,7 @@ Entry point for coding agents working on TaskMenu. Keep this file short and repo
 - Native macOS menu bar app for Google Tasks.
 - Swift 6, AppKit UI, macOS 14.4+, `@Observable`, strict concurrency.
 - XcodeGen build graph targeting Xcode 26.4 project settings: edit `project.yml`, then regenerate `TaskMenu.xcodeproj`.
-- Targets: `TaskMenu` and `TaskMenuTests`.
+- Targets: `TaskMenu`, `TaskMenuWidget` and `TaskMenuTests`, plus `TaskMenuShared`, which only checks that the code outside the Mac UI compiles for iOS. It takes every file in `Models/`, `Services/`, `Utilities/`, `WidgetSupport/` and `TaskMenuWidget/` except those excluded in `project.yml`.
 - Two XcodeGen specs: `project.yml` makes the checked-in `TaskMenu.xcodeproj` (development and the Mac App Store, no updater), and `project-direct.yml` adds Sparkle and `DIRECT_DOWNLOAD_BUILD` and makes the gitignored `TaskMenuDirect.xcodeproj` (the DMG). App Review guideline 2.4.5(vii) forbids an updater in the App Store build, so update code stays behind `#if DIRECT_DOWNLOAD_BUILD`.
 - Configurations: `Debug`, `Release` (direct-download DMG), and `AppStore`. Only `AppStore` defines `APP_STORE_BUILD`.
 - Tips: both versions have the same Support window. `DIRECT_DOWNLOAD_BUILD` makes it link to Buy Me a Coffee; without it, tips are In-App Purchases (guideline 3.1.1) and StoreKit is linked. Changes near updates or tips must keep both variants building; see `docs/RELEASING.md`.
@@ -69,6 +69,10 @@ xcodebuild build -project TaskMenu.xcodeproj -scheme "TaskMenu (App Store)" \
   -configuration AppStore \
   -destination "platform=macOS"
 
+# The shared code for iOS. Needed when a change touches the folders in TaskMenuShared.
+xcodebuild build -project TaskMenu.xcodeproj -scheme "TaskMenu (iOS check)" \
+  -destination "generic/platform=iOS Simulator" CODE_SIGNING_ALLOWED=NO
+
 # The direct download, with Sparkle. Needed when a change touches updates.
 xcodegen generate --spec project-direct.yml
 xcodebuild build -project TaskMenuDirect.xcodeproj -scheme TaskMenu \
@@ -87,7 +91,7 @@ Remember to always run the full UI verification loop first before working on any
 any issues early (e.g., macOS permission issues).
 
 - The task UI opens in a regular window (signed-in state, seeded fake tasks) instead of the menu bar popover.
-- Seeded data covers five lists: "Seeded Tasks" (subtasks, completed section, delete target, a title and notes with clickable links, notes previews on a parent, a subtask and a completed task, and "Prepare launch review" with Markdown notes: heading, bold, checklist, code, link, quote), "Due Dates" (overdue/today/tomorrow/future due dates on parents and subtasks, plus standalone due-today (with a note long enough to truncate) and undated roots so "Sort by" → "Scheduled" visibly reorders it; also rows with a later, tomorrow, today, passed or only a deadline, and one that refuses a deadline the way Google does on repeating tasks), "Long Subtasks" (a parent with 12 subtasks for scroll behavior), "Empty List" (empty state), and "All Completed" (`seeded-completed`, no open tasks above the Completed section). Switch lists with the picker at the top.
+- Seeded data covers five lists: "Seeded Tasks" (subtasks, completed section, delete target, a title and notes with clickable links, notes previews on a parent, a subtask and a completed task, and "Prepare launch review" with Markdown notes: heading, bold, checklist, code, link, quote), "Due Dates" (overdue/today/tomorrow/future due dates on parents and subtasks, plus standalone due-today (with a note long enough to truncate, or to wrap in a wider popover) and undated roots so "Sort by" → "Scheduled" visibly reorders it; also rows with a later, tomorrow, today, passed or only a deadline, and one that refuses a deadline the way Google does on repeating tasks), "Long Subtasks" (a parent with 12 subtasks for scroll behavior), "Empty List" (empty state), and "All Completed" (`seeded-completed`, no open tasks above the Completed section). Switch lists with the picker at the top.
 - Adding `--signed-out` starts on the sign-in screen instead of a seeded signed-in state, which is how to reach the "Explore the Demo" button and exercise demo mode.
 - Adding `--demo` opens directly in demo mode on the realistic sample lists (Today/Work/Personal). This is the state the App Store preview sources are captured from.
 - Adding `--side-by-side` starts with the two-pane layout on; `--secondary-list <id>` picks the right pane's seeded list.
@@ -98,12 +102,13 @@ any issues early (e.g., macOS permission issues).
 - Adding `--text-size <percent>` (e.g. `--text-size 130`) starts at that text size, or the closest step.
 - Everything is in memory: no Keychain access, no Google credentials, no network, no notifications, no update checks, no login-item registration (the Settings "Launch at login" switch flips an in-memory fake), no persisted defaults. Task mutations (add, add subtask, edit, complete, delete) creating a list from the picker's "New List…" item, and renaming or deleting the list shown from the same picker work against the fake API and reset on relaunch. The fake refuses to delete the first list ("Seeded Tasks") the way Google refuses the default list, so its Delete item is greyed out.
 - Adding `--settings <pane>` also opens Settings on that pane (`general`, `tasks`, `account` or `about`).
+- Adding `--accounts 2` signs in to two fake accounts (`work@example.com` has "Projects" and "Team"), so the grouped list picker and Settings > Account with several accounts show; Add Account… there adds a third without opening Google. `--expired-account` has the second one's sign-in refused. `--accounts 1` starts with one account and the Add Account… row.
 - Adding `--support` opens the Support window with made-up prices, and `--tips <offline|pending|fails|cancelled>` picks what goes wrong; without it a tip goes through. `--support-card` shows the one-time thank-you card in the list.
 - Adding `--offline` opens on the seeded lists restored from a saved task cache (saved 25 minutes earlier) with every Google call failing like a lost connection, so the "Offline. Showing tasks saved at …" strip shows.
 - Adding `--other-account-edits` signs in as a second account while a first one left three unsent edits, so the "Delete 3 unsynced changes?" question shows.
 - Adding `--offline-queue` loads the seeded lists, cuts the fake network and makes three edits, so the "Offline. 3 changes will sync…" strip shows. A Go Online / Go Offline button in the window's title bar flips the fake network (writes take 0.7 s, so the sync progress bar is visible). Adding `--conflict` also changes one edited task "on another device", so going online ends on the conflict Review strip.
 
-To try offline mode on a real Google account without turning off Wi-Fi, use a Debug build: its "…" menu has a Force Offline item (`AppState.forcesOffline`, compiled only under `#if DEBUG`, not saved across launches). While it is checked TaskMenu treats the network path as down, so edits queue and nothing is sent; unchecking it acts like the connection returning and starts the sync. Release and AppStore builds do not contain it.
+To try offline mode on a real Google account without turning off Wi-Fi, use a Debug build: Settings > General has a Force Offline switch (`AppState.forcesOffline`, compiled only under `#if DEBUG`, not saved across launches). While it is on TaskMenu treats the network path as down, so edits queue and nothing is sent; turning it off acts like the connection returning and starts the sync. Release and AppStore builds do not contain it.
 - Take screenshots with `screencapture` to inspect rendering, then kill the process when done.
 - Fakes live at the bottom of `TaskMenu/TaskMenuApp.swift` (`TestingWindowTasksAPI` and friends); extend the seeded data there if a UI state you need is missing.
 

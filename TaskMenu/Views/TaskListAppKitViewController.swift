@@ -34,6 +34,8 @@ final class TaskListAppKitViewController: NSViewController {
     private let listPageView = NSStackView()
     private let headerView = TaskListHeaderView()
 
+    var paneID: TaskListPaneID { pane.id }
+
     // For tests: what the quick-add field, refresh button and rows offer.
     var quickAddPlaceholder: String { quickAddView.placeholder }
     var isQuickAddEnabled: Bool { quickAddView.isFieldEnabled }
@@ -139,8 +141,71 @@ final class TaskListAppKitViewController: NSViewController {
     /// would steal it.
     override func viewDidAppear() {
         super.viewDidAppear()
-        if pane.id == .primary {
+        let lastFocus = focusWhenHidden
+        focusWhenHidden = nil
+        guard pane.id == .primary || lastFocus != nil else { return }
+        guard lastFocus != nil || openEditor != nil else {
             quickAddView.focusField()
+            return
+        }
+        // Queued like the add field's focus, so a second list that had it
+        // takes it after the first.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, lastFocus?.restore() != true else { return }
+            if let openEditor {
+                // Its root, as when it opens.
+                view.window?.makeFirstResponder(openEditor.view)
+            } else {
+                quickAddView.focusField()
+            }
+        }
+    }
+
+    /// The editor on top, if one is open.
+    private var openEditor: TaskDetailAppKitViewController? { subtaskDetailController ?? detailController }
+
+    /// Where the keyboard was in the editor or the add field as this list
+    /// left the screen (the popover closed, or changed its layout).
+    private var focusWhenHidden: RememberedFocus?
+
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        rememberFocus()
+    }
+
+    /// Also called before the popover changes its layout: taking a list out
+    /// drops its focus before `viewWillDisappear`.
+    func rememberFocus() {
+        // On the list only the first one's add field gets it back.
+        guard openEditor != nil || pane.id == .primary,
+              let focus = RememberedFocus(in: openEditor?.view ?? quickAddView)
+        else { return }
+        focusWhenHidden = focus
+    }
+
+    /// A focused view, with the caret or selection when it is a field.
+    @MainActor
+    private struct RememberedFocus {
+        private weak var view: NSView?
+        private let selection: NSRange?
+
+        /// nil when the focus is elsewhere.
+        init?(in container: NSView) {
+            guard let view = TaskListAppKitViewController.focusedView(in: container) else { return nil }
+            self.view = view
+            selection = (container.window?.firstResponder as? NSTextView)?.selectedRange()
+        }
+
+        /// False when the view is gone or covered.
+        func restore() -> Bool {
+            guard let view, let window = view.window, !view.isHiddenOrHasHiddenAncestor,
+                  window.makeFirstResponder(view)
+            else { return false }
+            if let selection, let text = window.firstResponder as? NSTextView,
+               NSMaxRange(selection) <= (text.string as NSString).length {
+                text.setSelectedRange(selection)
+            }
+            return true
         }
     }
 
@@ -159,6 +224,8 @@ final class TaskListAppKitViewController: NSViewController {
         headerView.onSelectList = { [weak self] listID in
             self?.selectList(listID)
         }
+        headerView.openTaskCountOfList = { [appState] in appState.openTaskCount(ofListID: $0) }
+        headerView.onRefreshCounts = { [appState] in await appState.refreshPickerCounts() }
         headerView.onOpenSettings = onOpenSettings
         headerView.onOpenSupport = onOpenSupport
         headerView.onRefresh = { [appState, pane] in
@@ -166,23 +233,9 @@ final class TaskListAppKitViewController: NSViewController {
                 await appState.refreshTasks(in: pane)
             }
         }
-        headerView.isDemoMode = appState.isDemoMode
-        headerView.onSignOut = { [appState] in
-            guard appState.requiresSignOutConfirmation else {
-                appState.signOut()
-                return
-            }
-            // Unsynced edits would be lost: offer to sync them first.
-            UnsyncedSignOutPrompt.run(appState: appState, disconnecting: false)
-        }
         headerView.onToggleSideBySide = { [appState] in
             appState.sideBySideListsEnabled.toggle()
         }
-        #if DEBUG
-        headerView.onToggleForceOffline = { [appState] in
-            appState.forcesOffline.toggle()
-        }
-        #endif
         headerView.onBeginNewList = { [weak self] in
             self?.openNewListComposer()
         }
@@ -714,8 +767,9 @@ final class TaskListAppKitViewController: NSViewController {
         closeNewListComposer()
         resetPerListUIState()
         quickAddView.focusField()
+        let accountID = headerView.newListAccountID
         Task { [appState, pane] in
-            await appState.createTaskList(title: title, in: pane)
+            await appState.createTaskList(title: title, in: pane, accountID: accountID)
         }
     }
 
@@ -866,9 +920,6 @@ final class TaskListAppKitViewController: NSViewController {
         }
         let selectedListID = pane.selectedListId
         headerView.isSideBySideEnabled = appState.sideBySideListsEnabled
-        #if DEBUG
-        headerView.isForcingOffline = appState.forcesOffline
-        #endif
         headerView.render(
             listTitle: listTitle,
             taskLists: appState.taskLists,
@@ -880,8 +931,9 @@ final class TaskListAppKitViewController: NSViewController {
             isRenamingList: renamingListID != nil,
             canRenameList: selectedListID.map(appState.canManageTaskList) ?? false,
             canDeleteList: selectedListID.map(appState.canDeleteTaskList) ?? false,
-            isDefaultList: selectedListID != nil && selectedListID == appState.defaultTaskListID,
-            pendingListIDs: Set(appState.taskLists.map(\.id).filter { appState.isPending(listID: $0) })
+            isDefaultList: selectedListID.map(appState.isDefaultTaskList) ?? false,
+            pendingListIDs: Set(appState.taskLists.map(\.id).filter { appState.isPending(listID: $0) }),
+            accounts: appState.accounts
         )
         quickAddView.render(listTitle: listTitle)
         searchBarView.render(
@@ -928,6 +980,7 @@ final class TaskListAppKitViewController: NSViewController {
             _ = appState.savedTasksDate
             _ = appState.savedOnlyListIDs
             _ = appState.taskLists
+            _ = appState.accounts
             _ = pane.selectedListId
             _ = pane.tasks
             _ = pane.collapsedTaskIDs
@@ -941,9 +994,6 @@ final class TaskListAppKitViewController: NSViewController {
             // Row markers clear as Google confirms each queued edit.
             _ = appState.pendingEdits
             _ = appState.showsSupportCard
-            #if DEBUG
-            _ = appState.forcesOffline
-            #endif
         } onChange: { [weak self] in
             self?.renderListScreen()
         }

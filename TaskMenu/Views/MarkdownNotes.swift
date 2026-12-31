@@ -563,7 +563,7 @@ enum MarkdownNotesRenderer {
         }
     }
 
-    /// The list row's one-line preview: markers removed, bold and italic
+    /// The list row's preview: markers removed, bold and italic
     /// kept, lines joined with " · ", and checklists summed up as "✓ 1/3 done" where the checklist starts.
     /// No links: the row label does not open them. Reads only as much of the
     /// notes as fills `limit`, except for counting the checklist.
@@ -592,7 +592,7 @@ enum MarkdownNotesRenderer {
             switch line.kind {
             case .task:
                 // The checklist's progress goes where its first item is, so
-                // it stays visible in a one-line row.
+                // it stays visible when the row cuts the notes.
                 guard !progressShown else { return }
                 progressShown = true
                 let progress = MarkdownNotesParser.checklistProgress(in: source)

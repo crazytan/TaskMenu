@@ -50,6 +50,7 @@ TaskMenu keeps your Google Tasks a click away while you work. Open a compact pop
 - In-app updates in the direct download and Homebrew versions, once a day or when you ask; the Mac App Store updates its own version
 - Native Settings window with General, Tasks, Account and About tabs
 - Two lists side by side, each with its own picker, filter, quick add, sort order, and editor
+- The number of open tasks beside each list in the list picker
 - Create, rename and delete task lists, and move tasks with their subtasks between lists
 - Drag-and-drop task reordering and nesting, or Move commands from the right-click menu and keyboard (⌥⌘↑/↓, ⌘]/⌘[), plus sorting by scheduled date or last modified, in either direction
 - Optional menu bar count of open tasks or tasks scheduled today, including overdue tasks

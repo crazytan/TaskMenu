@@ -13,6 +13,7 @@ actor ServerTasksAPI: TasksAPIProtocol {
     private var taskLists: [TaskList]
     private var tasksByListID: [String: [TaskItem]]
     private var isOffline = false
+    private var refusesSignIn = false
     private var nextID = 1
     private var writeStamp = 0
     /// Writes in the order Google received them, e.g. "update t1 Buy oat milk".
@@ -42,6 +43,11 @@ actor ServerTasksAPI: TasksAPIProtocol {
     /// Every fetch of a list's tasks throws `error` until this is nil.
     func failFetches(with error: Error?) {
         fetchError = error
+    }
+
+    /// Google refuses the account's sign-in, on every request.
+    func setRefusesSignIn(_ refuses: Bool) {
+        refusesSignIn = refuses
     }
 
     /// The next write whose log line starts with `prefix` throws `error`.
@@ -166,6 +172,7 @@ actor ServerTasksAPI: TasksAPIProtocol {
         if isOffline {
             throw APIError.networkError(URLError(.notConnectedToInternet))
         }
+        if refusesSignIn { throw APIError.unauthorized }
     }
 
     private static let listsFetch = "lists"

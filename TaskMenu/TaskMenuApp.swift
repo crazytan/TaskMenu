@@ -91,6 +91,19 @@ enum TaskMenuApp {
         return SettingsPane(rawValue: arguments[flagIndex + 1])
     }
 
+    /// `--testing-window --accounts <n>`: how many fake accounts are signed in
+    /// (1 or 2). Nil without the flag: one account, and no way to add another.
+    static func testingAccountCount(arguments: [String]) -> Int? {
+        guard let flagIndex = arguments.firstIndex(of: "--accounts"),
+              arguments.indices.contains(flagIndex + 1),
+              let count = Int(arguments[flagIndex + 1])
+        else {
+            return nil
+        }
+
+        return min(max(count, 1), 2)
+    }
+
     static func uiMode(arguments: [String]) -> TaskMenuUIMode {
         if arguments.contains("--testing-window") {
             return .testingWindow
@@ -125,7 +138,8 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             taskCacheStore: FileTaskCacheStore(),
             pendingEditStore: FilePendingEditStore(),
             widgetPendingCompletions: TaskWidgetPendingCompletionStore(),
-            networkMonitor: SystemNetworkPathMonitor()
+            networkMonitor: SystemNetworkPathMonitor(),
+            accountProvider: KeychainGoogleAccountProvider()
         )
     }()
 
@@ -148,6 +162,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
     /// Adding `--capture` renders the App Store preview states: the same
     /// realistic sample data, but signed in, so no demo banner or demo account
     /// row appears in the marketing screenshots.
+    /// Adding `--accounts 2` signs in to two fake accounts, whose Add Account
+    /// adds a third without Google, and `--expired-account` has Google refuse
+    /// the second one's sign-in.
     /// The saved task cache for a `--testing-window` launch: nothing is
     /// written (the testing window runs in memory) unless `--offline` asks
     /// for a saved cache, which then lives in a fresh temporary directory.
@@ -191,6 +208,12 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         let widgetSnapshotDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("TaskMenu.TestingWindow.WidgetSnapshot.\(UUID().uuidString)")
         let legacyKeychain = InMemoryKeychainService()
+        let canHaveAccounts = !isCapture && !isOffline && !isOfflineQueue && !hasOtherAccountEdits
+            && !arguments.contains("--signed-out") && !arguments.contains("--demo")
+        let accountCount = canHaveAccounts ? TaskMenuApp.testingAccountCount(arguments: arguments) : nil
+        let accountProvider = accountCount.map {
+            TestingWindowAccountProvider(count: $0, isSecondExpired: arguments.contains("--expired-account"))
+        }
         let state = AppState(
             authService: GoogleAuthService(
                 keychain: InMemoryKeychainService(),
@@ -211,7 +234,8 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
             pendingEditStore: hasOtherAccountEdits
                 ? OtherAccountTestingWindowEditStore() as any PendingEditStoring
                 : NoOpPendingEditStore(),
-            networkMonitor: queueNetwork
+            networkMonitor: queueNetwork,
+            accountProvider: accountProvider
         )
         if let queueAPI, let queueNetwork {
             testingWindowNetworkToggle = TestingWindowNetworkToggle(api: queueAPI, monitor: queueNetwork)
@@ -640,6 +664,65 @@ private final class InMemoryKeychainService: KeychainServiceProtocol, @unchecked
     }
 }
 
+/// The accounts of `--testing-window --accounts <n>`, in memory. Signing in adds
+/// a third account, or signs in again to the one asked for, without Google.
+@MainActor
+private final class TestingWindowAccountProvider: GoogleAccountProviding {
+    private var list = GoogleAccountList(
+        accounts: [
+            GoogleAccount(id: "1", email: "testing-window@example.com"),
+            GoogleAccount(id: "2", email: "work@example.com")
+        ],
+        defaultAccountID: "1"
+    )
+    private let apis: [String: TestingWindowTasksAPI]
+
+    init(count: Int, isSecondExpired: Bool) {
+        apis = [
+            "1": TestingWindowTasksAPI(),
+            "2": TestingWindowTasksAPI(secondAccountRefusingSignIn: isSecondExpired),
+            "3": TestingWindowTasksAPI(lists: [
+                (TaskList(id: "home-list", title: "Home", selfLink: nil, updated: nil), ["Water the plants"])
+            ])
+        ]
+        if count == 1 { list.remove("2") }
+    }
+
+    func accountList() throws -> GoogleAccountList { list }
+
+    func makeSession(for account: GoogleAccount) -> GoogleAccountSession {
+        GoogleAccountSession(account: account, auth: nil, api: apis[account.id] ?? TestingWindowTasksAPI())
+    }
+
+    func signIn(email: String?) async throws -> GoogleAccountSignIn {
+        try await Task.sleep(for: .seconds(1))
+        let account = list.accounts.first { $0.email == email && email != nil }
+            ?? GoogleAccount(id: "3", email: "home@example.com")
+        await apis[account.id]?.acceptSignIn()
+        return GoogleAccountSignIn(
+            account: account,
+            tokens: GoogleAccountTokens(accessToken: "", refreshToken: "", expiration: .distantFuture)
+        )
+    }
+
+    func addAccount(_ signIn: GoogleAccountSignIn) throws -> GoogleCredentialSlot {
+        if !list.contains(signIn.account.id) { list.accounts.append(signIn.account) }
+        return .added(signIn.account.id)
+    }
+
+    func removeAccount(_ accountID: String) throws {
+        list.remove(accountID)
+    }
+
+    func reorderAccounts(_ accountIDs: [String]) throws {
+        list.accounts = accountIDs.compactMap { id in list.accounts.first { $0.id == id } }
+    }
+
+    func setDefaultAccount(_ accountID: String) throws {
+        list.defaultAccountID = accountID
+    }
+}
+
 private struct NoOpDueDateNotificationService: DueDateNotificationServicing {
     func syncNotifications(for tasks: [TaskItem], in list: TaskList) async {}
     func removeNotifications(forTaskIDs taskIDs: [String], inListID listID: String) async {}
@@ -659,8 +742,51 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
     private var lists = TestingWindowTasksAPI.seededLists
     private var tasksByListID: [String: [TaskItem]]
 
+    private var refusesSignIn = false
+
     init() {
         tasksByListID = Self.seededTasksByListID()
+    }
+
+    /// Lists of another fake account, each with the titles of its tasks.
+    init(lists: [(list: TaskList, titles: [String])], refusesSignIn: Bool = false) {
+        self.lists = lists.map(\.list)
+        self.refusesSignIn = refusesSignIn
+        tasksByListID = Dictionary(uniqueKeysWithValues: lists.map { list, titles in
+            (list.id, titles.enumerated().map { index, title in
+                TaskItem(
+                    id: "\(list.id)-\(index)",
+                    title: title,
+                    notes: nil,
+                    status: .needsAction,
+                    due: nil,
+                    selfLink: nil,
+                    parent: nil,
+                    position: String(format: "%020d", index),
+                    updated: nil
+                )
+            })
+        })
+    }
+
+    init(secondAccountRefusingSignIn refusesSignIn: Bool) {
+        self.init(
+            lists: [
+                (
+                    TaskList(id: "work-projects", title: "Projects", selfLink: nil, updated: nil),
+                    ["Send the budget", "Book the meeting room"]
+                ),
+                (
+                    TaskList(id: "work-team", title: "Team", selfLink: nil, updated: nil),
+                    ["Plan the offsite"]
+                )
+            ],
+            refusesSignIn: refusesSignIn
+        )
+    }
+
+    func acceptSignIn() {
+        refusesSignIn = false
     }
 
     /// The seeded tasks, also used by `--offline` to fill the saved task cache.
@@ -745,7 +871,7 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
                 task("due-child-completed", "Completed subtask due yesterday", status: .completed, dueInDays: -1, parent: "due-parent", position: 2),
                 task("due-overdue", "Standalone overdue by a week", dueInDays: -7, position: 1, updatedHoursAgo: 200),
                 task("due-future", "Standalone due in two weeks", dueInDays: 14, position: 2, updatedHoursAgo: 2),
-                task("due-today", "Standalone due today", notes: "A long note that runs past the edge of the row so the preview has to end with an ellipsis instead of wrapping.", dueInDays: 0, position: 3, updatedHoursAgo: 72),
+                task("due-today", "Standalone due today", notes: "A long note that runs past the edge of the row, so the preview ends with an ellipsis at the usual width. In a wider popover it wraps onto a second line, and onto a third one when there is even more room, which this last sentence makes sure of by going on for a while longer than anyone would want to read in a list.", dueInDays: 0, position: 3, updatedHoursAgo: 72),
                 task("due-none", "Standalone without a due date", position: 4, updatedHoursAgo: 9),
                 task("due-completed-root", "Completed root due last week", status: .completed, dueInDays: -7, position: 5, updatedHoursAgo: 400),
                 task("deadline-later", "Today, deadline later", dueInDays: 0, deadlineInDays: 16, position: 6),
@@ -767,7 +893,8 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
     }
 
     func listTaskLists() async throws -> [TaskList] {
-        lists
+        if refusesSignIn { throw APIError.unauthorized }
+        return lists
     }
 
     func createTaskList(title: String) async throws -> TaskList {
