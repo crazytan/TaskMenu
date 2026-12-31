@@ -26,6 +26,7 @@
 ### Fixed
 - With no connection, completing a task in the desktop widget no longer takes about 7 seconds. The widget checks for a network first instead of waiting for an old connection to fail.
 - A task that Google refuses to add goes back in the add-task field instead of being lost.
+- In the calendar, clicking a grey day of the month before or after chooses that day instead of the date chosen before. After you turn to another month, it turns to that day's month and stays open.
 - Signing out while TaskMenu is still asking Google for your account's email no longer leaves that email in the Keychain.
 - Google's answers, with your tasks in them, are no longer kept in a system cache that signing out didn't empty. Copies left by earlier versions are deleted when TaskMenu starts.
 - The widget has the display name the Mac App Store requires. The App Store build of 1.9.0 already includes this.

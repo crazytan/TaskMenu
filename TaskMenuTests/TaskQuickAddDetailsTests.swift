@@ -416,3 +416,140 @@ final class TaskQuickAddDetailsTests: OfflineEditTestCase {
         XCTAssertEqual(server.filter { $0.title == "Water plants" }.map(\.id), ["srv-1"])
     }
 }
+
+/// Clicks on every day of the calendar.
+@MainActor
+final class TaskCalendarPickerTests: XCTestCase {
+    private var window: NSWindow!
+    private var chosen: [Date] = []
+
+    override func setUp() async throws {
+        window = NSWindow(
+            contentRect: NSRect(x: 200, y: 200, width: 320, height: 480), styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        chosen = []
+        // The calendar ignores clicks while its window isn't in front.
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        for _ in 0..<40 where !(NSApp.isActive && window.isKeyWindow) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try XCTSkipUnless(NSApp.isActive && window.isKeyWindow, "another app is in front")
+        // The first clicks in a window just opened can be lost.
+        let target = ClickTarget(frame: try XCTUnwrap(window.contentView).bounds)
+        window.contentView?.addSubview(target)
+        for _ in 0..<50 where !target.isClicked { try await click(at: NSPoint(x: 160, y: 240)) }
+        target.removeFromSuperview()
+        XCTAssertTrue(target.isClicked)
+    }
+
+    override func tearDown() async throws {
+        window.close()
+        window = nil
+    }
+
+    private func date(_ year: Int, _ month: Int, _ day: Int) throws -> Date {
+        try XCTUnwrap(Calendar.current.date(from: DateComponents(year: year, month: month, day: day)))
+    }
+
+    private func open(on date: Date) throws -> TaskCalendarOverlay {
+        let host = try XCTUnwrap(window.contentView)
+        let anchor = NSView(frame: NSRect(x: 280, y: 20, width: 20, height: 20))
+        host.addSubview(anchor)
+        let overlay = TaskCalendarOverlay(date: date, anchor: anchor, host: host, opensAbove: true) { [weak self] in
+            self?.chosen.append($0)
+        } onClose: {}
+        host.layoutSubtreeIfNeeded()
+        return overlay
+    }
+
+    /// `x` and `top` are parts of the calendar's width and height.
+    private func click(_ picker: NSDatePicker, x: CGFloat, top: CGFloat) async throws {
+        let bounds = picker.bounds
+        let y = picker.isFlipped ? bounds.height * top : bounds.height * (1 - top)
+        let point = picker.convert(NSPoint(x: bounds.width * x, y: y), to: nil)
+        try await click(at: point)
+    }
+
+    /// Returns once the click has been handled, however slow the Mac is.
+    private func click(at point: NSPoint) async throws {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            NSApp.postEvent(try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            )), atStart: false)
+        }
+        var isHandled = false
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .applicationDefined) { event in
+            isHandled = true
+            return event
+        }
+        defer { monitor.map(NSEvent.removeMonitor) }
+        NSApp.postEvent(try XCTUnwrap(NSEvent.otherEvent(
+            with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, subtype: 0, data1: 0, data2: 0
+        )), atStart: false)
+        for _ in 0..<1000 where !isHandled { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(isHandled)
+    }
+
+    /// Clicks day `index` of the 42 shown.
+    private func click(_ picker: NSDatePicker, index: Int) async throws {
+        try await click(picker, x: (CGFloat(index % 7) + 0.5) / 7, top: 0.32 + 0.121 * CGFloat(index / 7))
+    }
+
+    /// The first of the 42 days shown for a month.
+    private func firstShown(_ year: Int, _ month: Int) throws -> Date {
+        let calendar = Calendar.current
+        let first = try date(year, month, 1)
+        let lead = (calendar.component(.weekday, from: first) - calendar.firstWeekday + 7) % 7
+        return try XCTUnwrap(calendar.date(byAdding: .day, value: -lead, to: first))
+    }
+
+    func testEveryDayShownIsTheDayChosen() async throws {
+        // Also four weeks from a Sunday, and a month that starts late.
+        for (year, month, day) in [(2026, 12, 31), (2026, 2, 10), (2026, 8, 1)] {
+            let firstShown = try firstShown(year, month)
+            for index in 0..<42 {
+                chosen = []
+                let overlay = try open(on: date(year, month, day))
+                try await click(overlay.picker, index: index)
+                let expected = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: index, to: firstShown))
+                XCTAssertEqual(chosen.map(Calendar.current.startOfDay(for:)), [expected], "\(month), day \(index)")
+                overlay.close()
+            }
+        }
+    }
+
+    /// Which month is shown is not known then, so a grey day only turns to
+    /// its month, as macOS does it. It never chooses another day.
+    func testAfterTurningThePage() async throws {
+        let calendar = Calendar.current
+        for (selected, arrow, year, month) in [
+            (try date(2026, 12, 31), 0.93, 2027, 1), (try date(2027, 1, 29), 0.72, 2026, 12)
+        ] {
+            let firstShown = try firstShown(year, month)
+            for index in 0..<42 {
+                chosen = []
+                let overlay = try open(on: selected)
+                try await click(overlay.picker, x: arrow, top: 0.075)
+                XCTAssertEqual(chosen, [], "turning the page chooses nothing")
+                try await click(overlay.picker, index: index)
+                let day = try XCTUnwrap(calendar.date(byAdding: .day, value: index, to: firstShown))
+                let isGrey = calendar.component(.month, from: day) != month
+                XCTAssertEqual(chosen.map(calendar.startOfDay(for:)), isGrey ? [] : [day], "\(month), day \(index)")
+                XCTAssertEqual(overlay.picker.window == nil, !isGrey)
+                overlay.close()
+            }
+        }
+    }
+}
+
+private final class ClickTarget: NSView {
+    private(set) var isClicked = false
+
+    override func mouseDown(with event: NSEvent) {
+        isClicked = true
+    }
+}

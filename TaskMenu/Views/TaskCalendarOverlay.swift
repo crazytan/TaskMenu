@@ -7,6 +7,14 @@ import AppKit
 @MainActor
 final class TaskCalendarOverlay {
     let picker = NSDatePicker()
+    /// Where macOS draws the six weeks, as parts of the height from the top.
+    private static let weeksTop: CGFloat = 0.26
+    private static let weekHeight: CGFloat = 0.121
+    /// The date before the click being handled.
+    private var shownDate: Date
+    /// Whether the month of `shownDate` may no longer be the one on screen.
+    private var hasTurnedPage = false
+    private var clickedPoint: NSPoint?
     private let scrim = TaskCalendarScrimView()
     private let onChoose: (Date) -> Void
     private let onClose: () -> Void
@@ -22,12 +30,16 @@ final class TaskCalendarOverlay {
         onChoose: @escaping (Date) -> Void,
         onClose: @escaping () -> Void
     ) {
+        shownDate = date
         self.onChoose = onChoose
         self.onClose = onClose
 
         scrim.translatesAutoresizingMaskIntoConstraints = false
         scrim.onClose = { [weak self] in
             self?.close()
+        }
+        scrim.onMouseDown = { [weak self] in
+            self?.willClick($0)
         }
 
         let panel = NSVisualEffectView()
@@ -88,8 +100,41 @@ final class TaskCalendarOverlay {
     }
 
     @objc private func pickerChanged(_ sender: NSDatePicker) {
-        onChoose(sender.dateValue)
+        var day: Date? = sender.dateValue
+        if let clickedPoint, sender.dateValue == shownDate {
+            // Also what macOS reports for a grey day of the month before or
+            // after, which it only turns to.
+            day = hasTurnedPage ? nil : self.day(at: clickedPoint) ?? shownDate
+        }
+        guard let day else { return }
+        onChoose(day)
         close()
+    }
+
+    private func willClick(_ event: NSEvent) {
+        let point = picker.convert(event.locationInWindow, from: nil)
+        guard picker.bounds.contains(point) else { return }
+        clickedPoint = point
+        if week(at: point) < 0 { hasTurnedPage = true }
+    }
+
+    /// Below 0 for the month's name and arrows, and the names of the days.
+    private func week(at point: NSPoint) -> Int {
+        let bounds = picker.bounds
+        let top = (picker.isFlipped ? point.y - bounds.minY : bounds.maxY - point.y) / bounds.height
+        return Int(((top - Self.weeksTop) / Self.weekHeight).rounded(.down))
+    }
+
+    /// The day at a point while the month of `shownDate` is on screen.
+    private func day(at point: NSPoint) -> Date? {
+        let calendar = picker.calendar ?? .current
+        let week = week(at: point)
+        guard (0..<6).contains(week),
+              let first = calendar.dateInterval(of: .month, for: shownDate)?.start else { return nil }
+        var column = Int((point.x - picker.bounds.minX) / picker.bounds.width * 7)
+        if picker.userInterfaceLayoutDirection == .rightToLeft { column = 6 - column }
+        let lead = (calendar.component(.weekday, from: first) - calendar.firstWeekday + 7) % 7
+        return calendar.date(byAdding: .day, value: week * 7 + column - lead, to: first)
     }
 }
 
@@ -97,6 +142,15 @@ final class TaskCalendarOverlay {
 @MainActor
 private final class TaskCalendarScrimView: NSView {
     var onClose: (() -> Void)?
+    /// Before a click reaches the calendar.
+    var onMouseDown: ((NSEvent) -> Void)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if let event = NSApp.currentEvent, event.type == .leftMouseDown, event.window === window {
+            onMouseDown?(event)
+        }
+        return super.hitTest(point)
+    }
 
     override func mouseDown(with event: NSEvent) {
         onClose?()
