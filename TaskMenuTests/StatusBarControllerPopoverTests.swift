@@ -137,6 +137,29 @@ final class StatusBarControllerPopoverTests: XCTestCase {
         popover.removeChildWindow(child)
     }
 
+    /// The shortcut is a click on the icon from any app, pinned or not.
+    @MainActor
+    func testTheShortcutClosesAPinnedPopover() async throws {
+        let state = AppState(api: DemoTasksAPI(), userDefaults: try makeDefaults())
+        state.isSignedIn = true
+        state.isPopoverPinned = true
+        let controller = StatusBarController(appState: state)
+        func wait(until isShown: Bool) async throws {
+            for _ in 0..<60 where controller.isPopoverShown != isShown { try await Task.sleep(for: .milliseconds(50)) }
+        }
+
+        // A new icon takes a moment to get its place in the menu bar.
+        for _ in 0..<5 where !controller.isPopoverShown {
+            try await Task.sleep(for: .milliseconds(500))
+            controller.togglePopoverFromAnyApp()
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        try XCTSkipUnless(controller.isPopoverShown, "no menu bar to open it from")
+        controller.togglePopoverFromAnyApp()
+        try await wait(until: false)
+        XCTAssertFalse(controller.isPopoverShown)
+    }
+
     @MainActor
     func testThePinIsOffAtFirstAndRemembered() throws {
         let defaults = try makeDefaults()

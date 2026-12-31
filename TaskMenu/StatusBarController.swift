@@ -134,7 +134,11 @@ final class StatusBarController: NSObject {
         ].map { name in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
                 let window = notification.object as? NSWindow
-                MainActor.assumeIsolated { self?.noteWindowInUse(window) }
+                let leavesTaskMenu = notification.name == NSApplication.didResignActiveNotification
+                MainActor.assumeIsolated {
+                    if leavesTaskMenu { self?.forgetAppInFrontIfPinned() }
+                    self?.noteWindowInUse(window)
+                }
             }
         }
         windowClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
@@ -263,7 +267,7 @@ final class StatusBarController: NSObject {
     /// The global shortcut: the same as a click on the icon, from any app.
     func togglePopoverFromAnyApp() {
         guard let button = statusItem.button else { return }
-        if !popover.isShown || isPopoverClosing {
+        if !popover.isShown || isPopoverClosing || isPopoverOnAnotherDesktop {
             // While another app is active, its windows keep the keyboard.
             rememberAppInFront()
             NSApp.activate(ignoringOtherApps: true)
@@ -298,6 +302,12 @@ final class StatusBarController: NSObject {
     /// Another window of TaskMenu takes over from the popover.
     func forgetAppInFront() {
         appToReturnTo = nil
+    }
+
+    /// A pinned popover stays open while the user goes to other apps: the one
+    /// the shortcut was pressed in is not where they came from any more.
+    private func forgetAppInFrontIfPinned() {
+        if isPinned, popover.isShown, !isPopoverClosing { forgetAppInFront() }
     }
 
     /// The app clicked in takes over a moment after the click, and with Reduce
@@ -521,6 +531,8 @@ final class StatusBarController: NSObject {
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
         return session?["CGSSessionScreenIsLocked"] as? Bool ?? false
     }
+
+    var isPopoverShown: Bool { popover.isShown }
 
     private var isPinned: Bool { PopoverPinning.isPinned(appState) }
 
