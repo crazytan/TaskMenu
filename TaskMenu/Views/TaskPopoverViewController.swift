@@ -358,6 +358,25 @@ final class TaskPopoverViewController: NSViewController {
         )
     }
 
+    /// Opens a task from a clicked reminder: where it is already listed,
+    /// otherwise in the first list, switched to the task's list.
+    func openTask(_ taskID: String, inList listID: String) async {
+        let lists = children.compactMap { $0 as? TaskListAppKitViewController }
+        guard let list = lists.first(where: { $0.shows(taskID, inList: listID) }) ?? lists.first else { return }
+        if list.openEditor?.taskID == taskID { return }
+        guard await list.leaveOpenEditor() else { return }
+        if !list.shows(taskID, inList: listID) {
+            list.showList(listID)
+            if list.shows(taskID, inList: listID) {
+                // Known already: opened at once, and refreshed meanwhile.
+                Task { await list.refresh() }
+            } else {
+                await list.refresh()
+            }
+        }
+        list.openTask(withID: taskID)
+    }
+
     /// One pane is used as is. Two panes sit side by side, each with half of
     /// the width, with a full-height hairline between them. Explicit
     /// constraints (not a stack view) keep the row's height constraint and the
