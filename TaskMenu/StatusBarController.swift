@@ -17,6 +17,10 @@ final class StatusBarController: NSObject {
     /// Lives for the process, like the controller itself; a `deinit` that
     /// removes it would need main-actor access the compiler will not grant.
     private var dayChangeObserver: (any NSObjectProtocol)?
+    /// They live as long as the one above.
+    private var keyWindowObservers: [any NSObjectProtocol] = []
+    /// The window drawn over the pinned popover, and the level it goes back to.
+    private var raisedWindow: (window: NSWindow, level: NSWindow.Level)?
     private var outsideClickMonitors: [Any] = []
     /// While this controller closes the popover itself, which nothing refuses.
     private var isClosingPopover = false
@@ -52,6 +56,7 @@ final class StatusBarController: NSObject {
         updateStatusItemTitle()
         observeAppState()
         observeDayChanges()
+        observeKeyWindow()
     }
 
     private func configureStatusItem() {
@@ -107,6 +112,39 @@ final class StatusBarController: NSObject {
         }
     }
 
+    private func observeKeyWindow() {
+        keyWindowObservers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                // Once the next window has become key.
+                Task { @MainActor in
+                    self?.raiseKeyWindowOverPinnedPopover()
+                }
+            }
+        }
+    }
+
+    /// The popover is above every other window, which only matters once it is
+    /// pinned: Settings, or a question TaskMenu asks, would open under it. The
+    /// one in use joins the popover's level, and goes back when another window
+    /// or app is used.
+    private func raiseKeyWindowOverPinnedPopover() {
+        let window = PopoverPinning.windowToRaise(
+            keyWindow: NSApp.keyWindow,
+            popoverWindow: isPinned && popover.isShown ? popover.contentViewController?.view.window : nil
+        )
+        guard window !== raisedWindow?.window else { return }
+        if let raisedWindow {
+            raisedWindow.window.level = raisedWindow.level
+        }
+        raisedWindow = nil
+        guard let window, let popoverWindow = popover.contentViewController?.view.window,
+              window.level < popoverWindow.level
+        else { return }
+        raisedWindow = (window, window.level)
+        window.level = popoverWindow.level
+        window.orderFront(nil)
+    }
+
     private func updateStatusItemTitle() {
         guard let button = statusItem.button else { return }
         let title = MenuBarCounterPresentation.title(forPendingCount: appState.menuBarPendingCount)
@@ -119,8 +157,9 @@ final class StatusBarController: NSObject {
         // Also while it is open: unpinned, the next click elsewhere closes it.
         pinObserver.observe {
             _ = PopoverPinning.isPinned(appState)
-        } onChange: { [popover] in
+        } onChange: { [weak self, popover] in
             popover.behavior = PopoverPinning.behavior(isPinned: PopoverPinning.isPinned(appState))
+            self?.raiseKeyWindowOverPinnedPopover()
         }
         popover.delegate = self
         let controller = TaskPopoverViewController(
@@ -351,8 +390,8 @@ final class StatusBarController: NSObject {
         closePopover()
     }
 
-    /// A pinned popover stays above other windows, so one that opens under it
-    /// moves to its side.
+    /// So that a window that opens and a pinned popover don't cover each
+    /// other, where the screen has room for both.
     func moveOutFromUnderPinnedPopover(_ window: NSWindow) {
         guard isPinned, popover.isShown, let content = popoverContentFrame,
               let screen = window.screen, screen == statusItem.button?.window?.screen
@@ -419,6 +458,7 @@ extension StatusBarController: NSPopoverDelegate {
 
     func popoverDidClose(_ notification: Notification) {
         isPopoverClosing = false
+        raiseKeyWindowOverPinnedPopover()
         stopOutsideClickMonitoring()
         setStatusItemHighlighted(false)
         guard reopensWhenClosed else { return }
@@ -521,6 +561,17 @@ enum PopoverPinning {
     /// asked for, such as a click on the icon, which nothing refuses.
     static func shouldClose(isPinned: Bool, isClosingItself: Bool, justMissedAnEdge: Bool) -> Bool {
         isClosingItself || (!isPinned && !justMissedAnEdge)
+    }
+
+    /// The window to draw over the popover, whose window is nil unless it is
+    /// pinned and open: the one in use, or the one its sheet is on, unless
+    /// that is the popover or something it shows.
+    @MainActor
+    static func windowToRaise(keyWindow: NSWindow?, popoverWindow: NSWindow?) -> NSWindow? {
+        guard let popoverWindow, let keyWindow else { return nil }
+        let window = keyWindow.sheetParent ?? keyWindow
+        guard window !== popoverWindow, window.parent !== popoverWindow else { return nil }
+        return window
     }
 
     /// Where `window` goes so that `popover` does not cover it: where it is if

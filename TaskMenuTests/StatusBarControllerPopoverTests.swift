@@ -90,6 +90,26 @@ final class StatusBarControllerPopoverTests: XCTestCase {
     }
 
     @MainActor
+    func testTheWindowInUseIsDrawnOverAPinnedPopover() {
+        func makeWindow() -> NSWindow {
+            let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            return window
+        }
+        let popover = makeWindow()
+        let settings = makeWindow()
+        XCTAssertTrue(PopoverPinning.windowToRaise(keyWindow: settings, popoverWindow: popover) === settings)
+        XCTAssertNil(PopoverPinning.windowToRaise(keyWindow: settings, popoverWindow: nil), "not pinned, or closed")
+        XCTAssertNil(PopoverPinning.windowToRaise(keyWindow: popover, popoverWindow: popover), "clicked in again")
+        XCTAssertNil(PopoverPinning.windowToRaise(keyWindow: nil, popoverWindow: popover), "another app is in use")
+
+        let child = makeWindow()
+        popover.addChildWindow(child, ordered: .above)
+        XCTAssertNil(PopoverPinning.windowToRaise(keyWindow: child, popoverWindow: popover))
+        popover.removeChildWindow(child)
+    }
+
+    @MainActor
     func testThePinIsOffAtFirstAndRemembered() throws {
         let defaults = try makeDefaults()
         let state = AppState(api: nil, userDefaults: defaults)
