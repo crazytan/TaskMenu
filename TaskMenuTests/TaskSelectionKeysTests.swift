@@ -26,6 +26,7 @@ final class TaskSelectionKeysTests: XCTestCase {
         XCTAssertEqual(Keys.selectionCommand(keyCode: 49, modifierFlags: []), .toggleCompletion)
         XCTAssertEqual(Keys.selectionCommand(keyCode: 51, modifierFlags: []), .delete)
         XCTAssertEqual(Keys.selectionCommand(keyCode: 117, modifierFlags: [.function]), .delete)
+        XCTAssertEqual(Keys.selectionCommand(keyCode: 53, modifierFlags: []), .clear)
         XCTAssertNil(Keys.selectionCommand(keyCode: 36, modifierFlags: []))
         for flags in [NSEvent.ModifierFlags.command, .option, .control, .shift] {
             XCTAssertNil(Keys.selectionCommand(keyCode: 49, modifierFlags: flags))
@@ -217,6 +218,20 @@ final class TaskSelectionHarness {
 
     func showCompleted() throws {
         try XCTUnwrap(content.onToggleCompletedSection)()
+    }
+
+    var selectionBar: TaskSelectionBar? {
+        Self.descendants(of: TaskSelectionBar.self, in: list.view).first
+    }
+
+    var isBarShown: Bool { selectionBar?.isHidden == false }
+
+    func pressBarButton(_ label: String) throws {
+        let bar = try XCTUnwrap(selectionBar)
+        let button = try XCTUnwrap(
+            Self.descendants(of: NSButton.self, in: bar).first { $0.accessibilityLabel() == label }, label
+        )
+        button.performClick(nil)
     }
 
     func press(_ key: Key, isRepeat: Bool = false) throws {

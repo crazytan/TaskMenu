@@ -41,7 +41,7 @@ TaskMenu keeps your Google Tasks a click away while you work. Open a compact pop
 - Menu bar-first design with no Dock icon or main window in normal launches
 - Google sign-in with OAuth 2.0 and PKCE
 - Quick add, inline filtering, list switching, and refresh from the popover
-- Create, edit, complete, and delete Google Tasks
+- Create, edit, complete, and delete Google Tasks, one by one or several at once
 - Scheduled dates, deadlines, subtasks, and local reminders for scheduled tasks
 - Notes written in Markdown shown formatted, with checklist progress in the task list
 - Clickable web, email and app links in titles and notes
@@ -54,7 +54,7 @@ TaskMenu keeps your Google Tasks a click away while you work. Open a compact pop
 - Create, rename and delete task lists, and move tasks with their subtasks between lists
 - Drag-and-drop task reordering and nesting, or Move commands from the right-click menu and keyboard (⌥⌘↑/↓, ⌘]/⌘[), plus sorting by scheduled date or last modified, in either direction
 - Optional menu bar count of open tasks or tasks scheduled today, including overdue tasks
-- Keyboard shortcuts: ⌘N to add a task, ⌘F to filter, Space to complete the selected task and Delete to delete it, ⌘+ / ⌘− / ⌘0 to change the text size, and ⌘, to open Settings
+- Keyboard shortcuts: ⌘N to add a task, ⌘F to filter, Space to complete the selected tasks and Delete to delete them, ⌘+ / ⌘− / ⌘0 to change the text size, and ⌘, to open Settings
 - Demo mode with sample lists, available before signing in
 - Works offline: your saved lists and tasks open without a connection, and your edits wait in a queue until it returns
 - Changes that conflict with another device are held for you to review, so nothing is overwritten silently
