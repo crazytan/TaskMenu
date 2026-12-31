@@ -103,7 +103,13 @@ final class TaskDetailViewTests: XCTestCase {
         )
         _ = controller.view
 
-        XCTAssertEqual(controller.backButton?.title, "Parent")
+        // With Markdown on, Back is its arrow alone in both modes and names
+        // the parent in its tooltip, so the View / Edit switch never moves.
+        for mode in [TaskDetailNotesMode.edit, .view] {
+            controller.setNotesMode(mode, focus: false)
+            XCTAssertEqual(controller.backButton?.toolTip, "Parent")
+            XCTAssertEqual(controller.backButton?.title, "")
+        }
     }
 
     @MainActor
@@ -640,15 +646,23 @@ final class TaskDetailViewTests: XCTestCase {
         let middle: NSView = try XCTUnwrap(
             editor.notesModeControl ?? findLabel("Edit Task", in: editor.view), file: file, line: line
         )
-        let frames = [back, middle, delete, done].map { $0.convert($0.bounds, to: editor.view) }
+        let formats = [editor.formatButtons].compactMap { $0 }.filter { !$0.isHidden }
+        let frames = ([back, middle] + formats + [delete, done]).map { $0.convert($0.bounds, to: editor.view) }
         for (left, right) in zip(frames, frames.dropFirst()) {
             XCTAssertLessThanOrEqual(left.maxX, right.minX, "header controls overlap: \(frames)", file: file, line: line)
         }
         XCTAssertGreaterThanOrEqual(frames[0].minX, 0, file: file, line: line)
-        XCTAssertLessThanOrEqual(frames[3].maxX, editor.view.bounds.maxX, file: file, line: line)
-        XCTAssertEqual(frames[2].midY, frames[3].midY, accuracy: 1.5, "the trash lines up with Done", file: file, line: line)
+        XCTAssertLessThanOrEqual(frames[frames.count - 1].maxX, editor.view.bounds.maxX, file: file, line: line)
+        XCTAssertEqual(frames[frames.count - 2].midY, frames[frames.count - 1].midY, accuracy: 1.5, "the trash lines up with Done", file: file, line: line)
         XCTAssertGreaterThanOrEqual(done.frame.width, done.intrinsicContentSize.width - 0.5, "Done is squashed", file: file, line: line)
         XCTAssertEqual(delete.frame.width, 24, accuracy: 0.5, "the trash is squashed", file: file, line: line)
+        if let formatButtons = editor.formatButtons {
+            // Bare icons are only about 10 pt tall: too small to click.
+            for button in [back] + formatButtons.arrangedSubviews where !button.isHiddenOrHasHiddenAncestor {
+                XCTAssertGreaterThanOrEqual(button.frame.height, 22, "small click area", file: file, line: line)
+            }
+            XCTAssertGreaterThanOrEqual(back.frame.width, 16, "small click area", file: file, line: line)
+        }
     }
 
     @MainActor
@@ -758,7 +772,10 @@ final class TaskDetailViewTests: XCTestCase {
                     pane.presentTaskDetail(for: makeTask(id: "p1", title: longName))
                     let editor = try XCTUnwrap(pane.detailController)
                     XCTAssertEqual(editor.notesModeControl != nil, markdown)
-                    try assertHeaderFits(editor, in: window)
+                    for mode in [TaskDetailNotesMode.view, .edit] {
+                        editor.setNotesMode(mode, focus: false)
+                        try assertHeaderFits(editor, in: window)
+                    }
                     editor.openSubtask(makeTask(id: "c1", title: "Subtask 1", parent: "p1"))
                     try assertHeaderFits(try XCTUnwrap(pane.subtaskDetailController), in: window)
                 }

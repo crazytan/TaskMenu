@@ -43,7 +43,7 @@ TaskMenu keeps your Google Tasks a click away while you work. Open a compact pop
 - Quick add, inline filtering, list switching, and refresh from the popover
 - Create, edit, complete, and delete Google Tasks
 - Scheduled dates, deadlines, subtasks, and local reminders for scheduled tasks
-- Notes written in Markdown shown formatted, with checklist progress in the task list
+- Notes written in Markdown shown formatted, with format buttons, checkboxes you can tick, and checklist progress in the task list
 - Clickable web, email and app links in titles and notes
 - Secure token storage in the macOS Keychain
 - Optional launch at login

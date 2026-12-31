@@ -13,8 +13,10 @@
 - **Text size** — make the text of your task lists and the task editor bigger or smaller, from 80% to 150%, with ⌘+, ⌘− and ⌘0 or in Settings > Tasks. It is remembered, and the widget keeps its own size.
 - **Longer notes previews** — a wider list shows more of a task's notes under its title: up to two lines from 400 points, up to three from 560. At the usual size it stays one line.
 - **Open tasks per list** — the list picker shows how many open tasks each list has, subtasks included.
+- **Write Markdown in notes** — in Edit, buttons for bold, italic and checklists, an "Aa" menu with the other formats, and ⌘B, ⌘I, ⌘K and ⇧⌘X. Return continues a list, and Return on an empty item ends it. In View, click a checkbox to tick it, which saves right away. A wide popover shows more of the formats as buttons.
 
 ### Changed
+- With Markdown on, Back in the task editor is an arrow alone. Point at it to see where it goes.
 - **Shorter "…" menu** — it now has only Settings, Support TaskMenu and Quit. To leave your account, use Disconnect in Settings > Account. To leave the demo, use Exit Demo at the top of the list.
 - Sign-ins are now stored per account. You stay signed in.
 
