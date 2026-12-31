@@ -43,6 +43,12 @@ jobs:
       - name: Test
         run: xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenu -destination "platform=macOS" -test-timeouts-enabled YES -default-test-execution-time-allowance 120 CODE_SIGN_IDENTITY="-" CODE_SIGN_ENTITLEMENTS=.github/ci.entitlements CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
 
+      - name: Test the iPhone and iPad app
+        run: |
+          udid="$(xcrun simctl list devices available | sed -nE 's/^ *iPhone.*\(([0-9A-F-]{36})\).*/\1/p' | head -1)"
+          test -n "$udid"
+          xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenuiOS -destination "id=$udid" -test-timeouts-enabled YES -default-test-execution-time-allowance 120
+
       - name: Build the shared code for iOS
         run: xcodebuild build -project TaskMenu.xcodeproj -scheme "TaskMenu (iOS check)" -destination "generic/platform=iOS Simulator" CODE_SIGNING_ALLOWED=NO
 

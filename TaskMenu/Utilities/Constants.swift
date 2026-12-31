@@ -31,6 +31,8 @@ enum Constants {
     ].joined(separator: " ")
     static let googleRedirectPath = "/oauth2redirect"
     static let googleRedirectURI = "\(googleRedirectScheme):\(googleRedirectPath)"
+    static let supportURL = URL(string: "https://taskmenu.crazytan.dev/support")!
+    static let privacyURL = URL(string: "https://taskmenu.crazytan.dev/privacy")!
 
     enum Keychain {
         static let service = SharedConstants.Keychain.service

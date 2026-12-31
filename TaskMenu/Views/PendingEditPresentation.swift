@@ -4,6 +4,12 @@ import Foundation
 /// list, the conflict review alerts, and the sign-out confirmation. Kept
 /// free of AppKit so it can be tested.
 enum PendingEditPresentation {
+    #if os(macOS)
+    static let deviceName = "this Mac"
+    #else
+    static let deviceName = "this device"
+    #endif
+
     /// The marker on a task row, or a list in the picker, whose change has
     /// not reached Google yet.
     static let pendingMarkerSymbol = "icloud.and.arrow.up"
@@ -117,7 +123,7 @@ enum PendingEditPresentation {
             icon: .warning,
             title: isOne ? "Delete 1 unsynced change?" : "Delete \(edits.count) unsynced changes?",
             message: "\(made) \(edits.ownerEmail ?? "another account") and \(have) reached Google Tasks yet. "
-                + "Signing in as \(edits.currentEmail) deletes \(them) from this Mac. "
+                + "Signing in as \(edits.currentEmail) deletes \(them) from \(deviceName). "
                 + "Cancel signs out and keeps \(them) for \(edits.ownerEmail ?? "that account").",
             buttons: [.cancel, InAppAlert.Button(title: "Sign In Anyway", role: .destructive)]
         )
@@ -145,11 +151,11 @@ enum PendingEditPresentation {
         if queuedCount > 0 {
             syncFirstTitle = "Sync and \(action)"
             informative = (isOne ? "It hasn't" : "They haven't")
-                + " reached Google Tasks yet. \(syncFirstTitle ?? "") sends \(them) first; \(anyway) deletes \(them) from this Mac."
+                + " reached Google Tasks yet. \(syncFirstTitle ?? "") sends \(them) first; \(anyway) deletes \(them) from \(deviceName)."
         } else {
             syncFirstTitle = nil
             informative = (isOne ? "It conflicts" : "They conflict")
-                + " with edits made elsewhere. Review \(them) first, or \(anyway) to delete \(them) from this Mac."
+                + " with edits made elsewhere. Review \(them) first, or \(anyway) to delete \(them) from \(deviceName)."
         }
         return SignOutConfirmation(
             messageText: "\(phrase) and discard \(changes)?",
@@ -158,5 +164,18 @@ enum PendingEditPresentation {
             discardTitle: anyway,
             cancelTitle: "Cancel"
         )
+    }
+}
+
+/// What removing one account asks first.
+enum AccountRemovalPresentation {
+    static func message(unsyncedChangeCount count: Int) -> String {
+        let base = "TaskMenu signs out of this account and revokes its access. "
+            + "Its tasks stay in Google Tasks, and your other accounts are not affected."
+        guard count > 0 else { return base }
+        let changes = count == 1
+            ? "1 change to it hasn’t reached Google Tasks yet and will be lost."
+            : "\(count) changes to it haven’t reached Google Tasks yet and will be lost."
+        return "\(changes) \(base)"
     }
 }

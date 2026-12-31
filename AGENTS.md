@@ -4,10 +4,10 @@ Entry point for coding agents working on TaskMenu. Keep this file short and repo
 
 ## Project Snapshot
 
-- Native macOS menu bar app for Google Tasks.
+- Native macOS menu bar app for Google Tasks, and an iPhone and iPad app over the same code.
 - Swift 6, AppKit UI, macOS 14.4+, `@Observable`, strict concurrency.
 - XcodeGen build graph targeting Xcode 26.4 project settings: edit `project.yml`, then regenerate `TaskMenu.xcodeproj`.
-- Targets: `TaskMenu`, `TaskMenuWidget` and `TaskMenuTests`, plus `TaskMenuShared`, which only checks that the code outside the Mac UI compiles for iOS. It takes every file in `Models/`, `Services/`, `Utilities/`, `WidgetSupport/` and `TaskMenuWidget/` except those excluded in `project.yml`.
+- Targets: `TaskMenu`, `TaskMenuWidget` and `TaskMenuTests` for the Mac, `TaskMenuiOS` (SwiftUI, iOS 17.4+) and `TaskMenuiOSTests` for iPhone and iPad, plus `TaskMenuShared`, which only checks that the widget's code compiles for iOS too. The iOS targets take every file in `Models/`, `Services/`, `Utilities/` and `WidgetSupport/` except those excluded in `project.yml`.
 - Two XcodeGen specs: `project.yml` makes the checked-in `TaskMenu.xcodeproj` (development and the Mac App Store, no updater), and `project-direct.yml` adds Sparkle and `DIRECT_DOWNLOAD_BUILD` and makes the gitignored `TaskMenuDirect.xcodeproj` (the DMG). App Review guideline 2.4.5(vii) forbids an updater in the App Store build, so update code stays behind `#if DIRECT_DOWNLOAD_BUILD`.
 - Configurations: `Debug`, `Release` (direct-download DMG), and `AppStore`. Only `AppStore` defines `APP_STORE_BUILD`.
 - Tips: both versions have the same Support window. `DIRECT_DOWNLOAD_BUILD` makes it link to Buy Me a Coffee; without it, tips are In-App Purchases (guideline 3.1.1) and StoreKit is linked. Changes near updates or tips must keep both variants building; see `docs/RELEASING.md`.
@@ -22,6 +22,8 @@ Entry point for coding agents working on TaskMenu. Keep this file short and repo
 - `TaskMenu/Views/README.md` - popover UI ownership, task-list interactions, settings, and view-testable helpers.
 - `TaskMenu/Utilities/README.md` - constants, OAuth config values, and date formatting expectations.
 - `TaskMenu/Resources/README.md` - Info.plist, entitlements, URL schemes, app icons, and generated asset notes.
+- `TaskMenuiOS/README.md` - the iPhone and iPad app: screens, launch code, testing switches.
+- `TaskMenuiOSTests/README.md` - its tests.
 - `TaskMenuTests/README.md` - unit-test map, test doubles, and focused test selection.
 - `AppStorePreviews/README.md` - generated marketing/App Store preview assets.
 
@@ -69,7 +71,11 @@ xcodebuild build -project TaskMenu.xcodeproj -scheme "TaskMenu (App Store)" \
   -configuration AppStore \
   -destination "platform=macOS"
 
-# The shared code for iOS. Needed when a change touches the folders in TaskMenuShared.
+# The iPhone and iPad app. Needed when a change touches TaskMenuiOS or the folders it shares.
+xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenuiOS \
+  -destination "platform=iOS Simulator,name=<an installed iPhone>"
+
+# The widget's code for iOS. Needed when a change touches TaskMenuWidget.
 xcodebuild build -project TaskMenu.xcodeproj -scheme "TaskMenu (iOS check)" \
   -destination "generic/platform=iOS Simulator" CODE_SIGNING_ALLOWED=NO
 
@@ -111,7 +117,7 @@ any issues early (e.g., macOS permission issues).
 
 To try offline mode on a real Google account without turning off Wi-Fi, use a Debug build: Settings > General has a Force Offline switch (`AppState.forcesOffline`, compiled only under `#if DEBUG`, not saved across launches). While it is on TaskMenu treats the network path as down, so edits queue and nothing is sent; turning it off acts like the connection returning and starts the sync. Release and AppStore builds do not contain it.
 - Take screenshots with `screencapture` to inspect rendering, then kill the process when done.
-- Fakes live at the bottom of `TaskMenu/TaskMenuApp.swift` (`TestingWindowTasksAPI` and friends); extend the seeded data there if a UI state you need is missing.
+- Fakes live in `TaskMenu/Testing/TestingWindowFakes.swift` (`TestingWindowTasksAPI` and friends), shared with the iOS app; extend the seeded data there if a UI state you need is missing.
 
 ## Security And Privacy Reminders
 
