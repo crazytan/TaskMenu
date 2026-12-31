@@ -14,6 +14,10 @@ final class TaskListAppKitViewController: NSViewController {
     private var supportCardView: SupportCardView?
     private let onRequestClose: () -> Void
     private let appStateObserver = TaskMenuAppStateObserver()
+    private var dayChangeObserver: (any NSObjectProtocol)?
+    /// A task Google refused after this pane moved to another list: it goes
+    /// back in the add field once its own list is shown again.
+    private var refusedDraft: (listID: String?, draft: TaskQuickAddDraft)?
 
     private var showCompleted = false
     private var expandedCompletedSubtaskParentIDs: Set<String> = []
@@ -115,6 +119,9 @@ final class TaskListAppKitViewController: NSViewController {
     deinit {
         MainActor.assumeIsolated {
             appStateObserver.invalidate()
+            if let dayChangeObserver {
+                NotificationCenter.default.removeObserver(dayChangeObserver)
+            }
         }
     }
 
@@ -135,6 +142,7 @@ final class TaskListAppKitViewController: NSViewController {
         buildListPage()
         renderListScreen()
         observeAppState()
+        observeDayChanges()
     }
 
     /// Only the primary pane takes focus; otherwise the last pane to appear
@@ -213,6 +221,7 @@ final class TaskListAppKitViewController: NSViewController {
     /// quick-add focus in `viewDidAppear` never competes with the field.
     override func viewDidDisappear() {
         super.viewDidDisappear()
+        quickAddView.closeCalendar()
         closeNewListComposer()
         closeRenameField()
         closeDeleteQuestion()
@@ -273,12 +282,19 @@ final class TaskListAppKitViewController: NSViewController {
             appState.setSortReversed(!pane.isSortReversed, in: pane)
         }
 
-        quickAddView.onCommit = { [weak self] title in
+        quickAddView.calendarHost = { [weak self] in self?.listPageView }
+        quickAddView.onCommit = { [weak self] draft in
             guard let self else { return }
             // Clear any active filter so the new task is visible and can flash.
             pane.searchText = ""
+            let listID = pane.selectedListId
             Task { [weak self] in
-                guard let self, let task = await appState.addTask(title: title, in: pane) else { return }
+                guard let self else { return }
+                guard let task = await appState.addTask(title: draft.title, dueDate: draft.dueDate, in: pane) else {
+                    refusedDraft = (listID, draft)
+                    restoreRefusedDraft()
+                    return
+                }
                 contentView.flashTask(taskID: task.id)
             }
         }
@@ -331,12 +347,14 @@ final class TaskListAppKitViewController: NSViewController {
     /// chain, so it works from any field on the list page.
     @objc func focusQuickAdd(_ sender: Any?) {
         guard isShowingListPage else { return }
+        quickAddView.closeCalendar()
         quickAddView.focusField()
     }
 
     /// ⌘F (Edit > Filter Tasks).
     @objc func focusFilterField(_ sender: Any?) {
         guard isShowingListPage else { return }
+        quickAddView.closeCalendar()
         searchBarView.focusField()
     }
 
@@ -864,7 +882,7 @@ final class TaskListAppKitViewController: NSViewController {
             if button.role == .destructive {
                 deleteList(summary.listID)
             } else {
-                quickAddView.focusFieldIfNeeded()
+                quickAddView.focusField()
             }
         }
         deleteQuestion = alertID.map { ($0, summary.listID) }
@@ -881,7 +899,7 @@ final class TaskListAppKitViewController: NSViewController {
     /// `AppState` moves the pane to the next list once Google confirms.
     private func deleteList(_ listID: String) {
         resetPerListUIState()
-        quickAddView.focusFieldIfNeeded()
+        quickAddView.focusField()
         Task { [appState] in
             await appState.deleteTaskList(listID)
         }
@@ -968,6 +986,7 @@ final class TaskListAppKitViewController: NSViewController {
             accounts: appState.accounts
         )
         quickAddView.render(listTitle: listTitle)
+        restoreRefusedDraft()
         searchBarView.render(
             searchText: pane.searchText,
             isSearching: pane.isSearching,
@@ -1013,6 +1032,25 @@ final class TaskListAppKitViewController: NSViewController {
         closeRenameField()
         closeDeleteQuestion()
         resetPerListUIState()
+    }
+
+    private func restoreRefusedDraft() {
+        guard let refusedDraft, refusedDraft.listID == pane.selectedListId else { return }
+        self.refusedDraft = nil
+        quickAddView.restore(refusedDraft.draft)
+    }
+
+    /// A date chosen for the next task can wait in the add field overnight.
+    private func observeDayChanges() {
+        dayChangeObserver = NotificationCenter.default.addObserver(
+            forName: .NSCalendarDayChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.quickAddView.refreshDateTitle()
+            }
+        }
     }
 
     /// Tracks the pane's own state, never the primary-pane forwarders on
