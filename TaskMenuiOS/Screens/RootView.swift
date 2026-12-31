@@ -1,0 +1,77 @@
+import SwiftUI
+
+/// Sign-in, or the lists and tasks. Refreshes on launch and each time the app
+/// comes back from the background.
+struct RootView: View {
+    let state: AppState
+    let options: LaunchOptions
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var needsRefresh = true
+
+    var body: some View {
+        Group {
+            if state.isSignedIn {
+                MainView(state: state, options: options)
+            } else {
+                SignInView(state: state)
+            }
+        }
+        .modifier(OtherAccountQuestion(state: state))
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .background {
+                needsRefresh = true
+                BackgroundTime.finishRecentWork()
+            }
+            refreshIfNeeded()
+        }
+        // A load the background interrupted may still be ending on return.
+        .onChange(of: state.isLoading) { refreshIfNeeded() }
+    }
+
+    private func refreshIfNeeded() {
+        guard needsRefresh, scenePhase == .active, !state.isLoading else { return }
+        needsRefresh = false
+        Task { await state.refreshEverything() }
+    }
+}
+
+extension AppState {
+    /// The lists, the list on screen and the counts. Runs in a task of its
+    /// own: SwiftUI cancels a pull to refresh when the view redraws, and the
+    /// canceled request would show up as an error.
+    func refreshEverything() async {
+        guard isSignedIn, !isLoading else { return }
+        errorMessage = nil
+        await Task {
+            await loadTaskLists()
+            // The email lookup can fail at sign-in. Add Account waits for it.
+            await refreshGoogleAccountProfileIfNeeded()
+        }.value
+    }
+
+    /// Only the list on screen.
+    func refreshShownList(in pane: TaskListPane) async {
+        errorMessage = nil
+        await Task { await refreshTasks(in: pane) }.value
+    }
+}
+
+/// A sign-in waits for this answer when another account left changes here
+/// that never reached Google.
+private struct OtherAccountQuestion: ViewModifier {
+    let state: AppState
+
+    func body(content: Content) -> some View {
+        let question = state.otherAccountEdits.map(PendingEditPresentation.otherAccountAlert)
+        // The buttons take the question away, by answering it.
+        content.alert(question?.title ?? "", isPresented: .constant(question != nil), presenting: question) { question in
+            ForEach(question.buttons, id: \.title) { button in
+                Button(button.title, role: button.role == .cancel ? .cancel : .destructive) {
+                    state.resolveOtherAccountEdits(deleting: button.role == .destructive)
+                }
+            }
+        } message: { question in
+            Text(question.message)
+        }
+    }
+}

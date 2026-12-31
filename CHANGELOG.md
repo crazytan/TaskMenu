@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- **TaskMenu for iPhone and iPad** — a first version, not released yet: sign in with Google, see the lists of all your accounts, tick tasks and search a list. It opens on the tasks it saved last when there's no connection.
 - **Several Google accounts** — add accounts in Settings > Account and see all their lists in one picker, grouped by account, or side by side. New lists go to the account you choose, and the menu bar count and reminders cover every account. Change the order, choose the default account, which is the one the widget shows, or remove one account and keep the others. If one account has to sign in again, only its lists are hidden. Changes made offline are kept for each account. Tasks can't be moved between accounts, because Google doesn't allow it.
 - **Reminders for every list** — with scheduled task notifications on, reminders now come from every list, not only the lists on screen. With the menu bar count off, TaskMenu checks the lists every 15 minutes for them. Clicking a reminder opens its task.
 - **A date while adding a task** — start typing in the add-task field and a calendar button appears. It sets the day the task is scheduled for: Today, Tomorrow, Next Week or any date. Return adds the task as before.

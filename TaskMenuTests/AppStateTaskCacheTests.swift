@@ -643,6 +643,7 @@ final class AppStateTaskCacheTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: fileStore.fileURL.path))
     }
 
+    #if os(macOS) // The iOS app's testing mode has its own tests.
     /// (6) The testing window keeps tasks in memory unless `--offline` asks
     /// for a saved task cache.
     func testTheTestingWindowSavesNothingUnlessOffline() {
@@ -671,6 +672,7 @@ final class AppStateTaskCacheTests: XCTestCase {
         XCTAssertFalse(state.taskLists.isEmpty)
         XCTAssertFalse(state.tasks.isEmpty)
     }
+    #endif
 
     func testSignedOutLaunchIgnoresTheSavedTasks() {
         cacheStore.snapshot = savedSnapshot()

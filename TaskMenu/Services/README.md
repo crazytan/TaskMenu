@@ -102,4 +102,4 @@ Services isolate external systems and side effects from views. Keep protocols na
 
 - Prefer protocol injection over conditional production logic.
 - Use test doubles for keychain, web authentication, URL loading, launch at login, and notification center behavior.
-- The `--testing-window` fake Tasks API lives in `TaskMenuApp.swift` and implements `createTaskList`, `renameTaskList`, `deleteTaskList` (refusing the first list, like Google's default) and cross-list `moveTask` in memory like `DemoTasksAPI`; keep production services injectable instead of adding testing-window branches here.
+- The `--testing-window` fake Tasks API lives in `Testing/TestingWindowFakes.swift` and implements `createTaskList`, `renameTaskList`, `deleteTaskList` (refusing the first list, like Google's default) and cross-list `moveTask` in memory like `DemoTasksAPI`; keep production services injectable instead of adding testing-window branches here.

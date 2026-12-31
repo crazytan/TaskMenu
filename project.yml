@@ -38,6 +38,21 @@ settings:
       SWIFT_OPTIMIZATION_LEVEL: "-Osize"
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) APP_STORE_BUILD"
 
+targetTemplates:
+  # The code the Mac app shares with iOS. New files in these folders are
+  # included: list a Mac-only one under excludes.
+  SharedCode:
+    sources:
+      - path: TaskMenu/Models
+        excludes: ["README.md", "GlobalShortcut+AppKit.swift", "TipJar.swift"]
+      - path: TaskMenu/Services
+        excludes: ["README.md", "GlobalHotKeyService.swift", "LaunchAtLoginService.swift", "SoftwareUpdateService.swift", "StoreKitTipSeller.swift", "SystemShortcutService.swift"]
+      - path: TaskMenu/Utilities
+        excludes: ["README.md"]
+      - path: TaskMenu/WidgetSupport
+        excludes: ["README.md"]
+      - path: TaskMenu/TaskWidgetDeepLinkRouting.swift
+
 targets:
   TaskMenu:
     type: application
@@ -136,22 +151,77 @@ targets:
           - "$(DEVELOPMENT_TEAM).group.dev.crazytan.TaskMenu.shared"
         keychain-access-groups:
           - "$(DEVELOPMENT_TEAM).dev.crazytan.TaskMenu.shared"
-  # Compiles the code an iPhone and iPad app would share, so it keeps building
-  # for iOS. Nothing ships it. New files in these folders are included: list a
-  # Mac-only one under excludes.
+  # The iPhone and iPad app: the screens in TaskMenuiOS over the shared code.
+  TaskMenuiOS:
+    type: application
+    platform: iOS
+    templates: [SharedCode]
+    sources:
+      - path: TaskMenuiOS
+        excludes: ["README.md", "Info.plist", "*.entitlements"]
+      - path: TaskMenu/Testing
+      - path: TaskMenu/Views/PendingEditPresentation.swift
+      - path: TaskMenu/Views/TaskDates.swift
+      - path: TaskMenu/Views/TaskListSections.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(TASKMENU_IOS_BUNDLE_ID)"
+        # The module name the shared code and its tests know.
+        PRODUCT_MODULE_NAME: TaskMenu
+        MARKETING_VERSION: "1.0.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic
+        # iOS apps update through the App Store or TestFlight only.
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) APP_STORE_BUILD"
+        KEYCHAIN_ACCESS_GROUP: "$(DEVELOPMENT_TEAM).$(TASKMENU_IOS_BUNDLE_ID).shared"
+    info:
+      path: TaskMenuiOS/Info.plist
+      properties:
+        CFBundleDisplayName: TaskMenu
+        # The name in iOS's "Wants to Use google.com to Sign In" question.
+        CFBundleName: TaskMenu
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        ITSAppUsesNonExemptEncryption: false
+        LSApplicationCategoryType: public.app-category.productivity
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        GITCommitHash: "$(GIT_COMMIT_HASH)"
+        GOOGLE_CLIENT_ID: "$(GOOGLE_CLIENT_ID)"
+        GOOGLE_REDIRECT_SCHEME: "$(GOOGLE_REDIRECT_SCHEME)"
+        KEYCHAIN_ACCESS_GROUP: "$(KEYCHAIN_ACCESS_GROUP)"
+    entitlements:
+      path: TaskMenuiOS/TaskMenuiOS.entitlements
+      properties:
+        # Shared, so that a widget can use the sign-in later.
+        keychain-access-groups:
+          - "$(AppIdentifierPrefix)$(TASKMENU_IOS_BUNDLE_ID).shared"
+  TaskMenuiOSTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: TaskMenuiOSTests
+        excludes: ["README.md"]
+      # Shared tests, and the doubles the others need.
+      - path: TaskMenuTests/AppStateTaskCacheTests.swift
+      - path: TaskMenuTests/InMemoryKeychainService.swift
+      - path: TaskMenuTests/MockURLProtocol.swift
+      - path: TaskMenuTests/OfflineEditTestSupport.swift
+      - path: TaskMenuTests/TestDueDateNotificationService.swift
+    dependencies:
+      - target: TaskMenuiOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(TASKMENU_IOS_BUNDLE_ID)Tests"
+        GENERATE_INFOPLIST_FILE: YES
+  # Checks that the widget's code keeps building for iOS too. Nothing ships it.
   TaskMenuShared:
     type: framework
     platform: iOS
+    templates: [SharedCode]
     sources:
-      - path: TaskMenu/Models
-        excludes: ["README.md", "GlobalShortcut+AppKit.swift", "TipJar.swift"]
-      - path: TaskMenu/Services
-        excludes: ["README.md", "GlobalHotKeyService.swift", "LaunchAtLoginService.swift", "SoftwareUpdateService.swift", "StoreKitTipSeller.swift", "SystemShortcutService.swift"]
-      - path: TaskMenu/Utilities
-        excludes: ["README.md"]
-      - path: TaskMenu/WidgetSupport
-        excludes: ["README.md"]
-      - path: TaskMenu/TaskWidgetDeepLinkRouting.swift
       - path: TaskMenuWidget
         excludes: ["README.md", "Info.plist", "*.entitlements", "TaskMenuWidgetBundle.swift"]
     settings:
@@ -199,6 +269,23 @@ schemes:
       config: Release
     analyze:
       config: Debug
+    archive:
+      config: Release
+  TaskMenuiOS:
+    build:
+      preActions:
+        - script: |
+            "${SRCROOT}/scripts/stamp_build_metadata.sh" "${SRCROOT}"
+          name: Stamp build metadata
+          settingsTarget: TaskMenuiOS
+      targets:
+        TaskMenuiOS: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - name: TaskMenuiOSTests
     archive:
       config: Release
   # Build only: checks that the shared code still compiles for iOS.

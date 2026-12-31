@@ -1,6 +1,6 @@
 import Foundation
 
-struct TaskList: Codable, Identifiable, Sendable {
+struct TaskList: Codable, Identifiable, Sendable, Equatable {
     let id: String
     var title: String
     let selfLink: String?

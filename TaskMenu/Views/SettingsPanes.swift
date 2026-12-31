@@ -556,27 +556,12 @@ private final class AccountSettingsViewController: SettingsPaneViewController {
     }
 }
 
-/// What removing one account asks first.
-enum AccountRemovalPresentation {
-    static func message(unsyncedChangeCount count: Int) -> String {
-        let base = "TaskMenu signs out of this account and revokes its access. "
-            + "Its tasks stay in Google Tasks, and your other accounts are not affected."
-        guard count > 0 else { return base }
-        let changes = count == 1
-            ? "1 change to it hasn’t reached Google Tasks yet and will be lost."
-            : "\(count) changes to it haven’t reached Google Tasks yet and will be lost."
-        return "\(changes) \(base)"
-    }
-}
-
 // MARK: - About
 
 @MainActor
 private final class AboutSettingsViewController: SettingsPaneViewController {
     private let discordURL = URL(string: "https://discord.gg/2QaR8xVJJm")!
     private let githubURL = URL(string: "https://github.com/crazytan/TaskMenu")!
-    private let supportURL = URL(string: "https://taskmenu.crazytan.dev/support")!
-    private let privacyURL = URL(string: "https://taskmenu.crazytan.dev/privacy")!
 
     override func makeSections() -> [NSView] {
         [
@@ -624,10 +609,10 @@ private final class AboutSettingsViewController: SettingsPaneViewController {
         #endif
 
         let links = NSStackView(views: [
-            SettingsButton(link: "Support", symbolName: "questionmark.circle", url: supportURL),
+            SettingsButton(link: "Support", symbolName: "questionmark.circle", url: Constants.supportURL),
             SettingsButton(link: "Discord", symbolName: "bubble.left.and.bubble.right", url: discordURL),
             SettingsButton(link: "GitHub", symbolName: "chevron.left.forwardslash.chevron.right", url: githubURL),
-            SettingsButton(link: "Privacy", symbolName: "hand.raised", url: privacyURL)
+            SettingsButton(link: "Privacy", symbolName: "hand.raised", url: Constants.privacyURL)
         ])
         links.spacing = 20
         if let last = stack.arrangedSubviews.last { stack.setCustomSpacing(16, after: last) }

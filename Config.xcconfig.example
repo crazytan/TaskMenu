@@ -13,3 +13,6 @@ GOOGLE_REDIRECT_SCHEME = com.googleusercontent.apps.your-client-id
 // Developer-specific signing. CODE_SIGN_STYLE and CODE_SIGN_IDENTITY are set
 // in project.yml (Automatic / Apple Development). Override here if needed.
 DEVELOPMENT_TEAM = YOUR_TEAM_ID
+
+// Optional: your own bundle ID for the iPhone and iPad app.
+// TASKMENU_IOS_BUNDLE_ID = com.example.TaskMenu
