@@ -18,6 +18,8 @@ actor ServerTasksAPI: TasksAPIProtocol {
     private var writeStamp = 0
     /// Writes in the order Google received them, e.g. "update t1 Buy oat milk".
     private(set) var writes: [String] = []
+    /// The lists whose tasks were asked for, in order.
+    private(set) var fetches: [String] = []
     private var failures: [String: Error] = [:]
     private var pauseBeforeWrite: Int?
     private var pausedFetch: String?
@@ -259,6 +261,7 @@ actor ServerTasksAPI: TasksAPIProtocol {
     }
 
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
+        fetches.append(listId)
         try failIfOffline()
         guard taskLists.contains(where: { $0.id == listId }) else {
             throw APIError.serverError(404, nil)

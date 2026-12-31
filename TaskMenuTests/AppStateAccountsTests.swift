@@ -49,6 +49,50 @@ final class AppStateAccountsTests: SeveralAccountsTestCase {
         XCTAssertFalse(state.hasSeveralAccounts)
     }
 
+    // MARK: - List picker counts
+
+    func testPickerCountsAskEachAccountOnlyForItsOwnLists() async {
+        let state = await makeLoadedState()
+
+        await state.refreshPickerCounts()
+
+        let counts = state.taskLists.map { state.openTaskCount(ofListID: $0.id) }
+        XCTAssertFalse(counts.contains(nil))
+        XCTAssertEqual(state.openTaskCount(ofListID: "list3"), 2)
+        XCTAssertEqual(state.openTaskCount(ofListID: "list4"), 1)
+        let first = await api.fetches
+        let second = await secondAPI.fetches
+        XCTAssertEqual(Set(first), ["list1", "list2"])
+        XCTAssertEqual(second, ["list3", "list4"])
+    }
+
+    func testOneAccountsTroubleLeavesTheOtherAccountsCounts() async {
+        let state = await makeLoadedState()
+        await secondAPI.setRefusesSignIn(true)
+
+        await state.refreshPickerCounts()
+
+        XCTAssertNotNil(state.openTaskCount(ofListID: "list2"))
+        XCTAssertNil(state.openTaskCount(ofListID: "list3"))
+        XCTAssertTrue(state.isSignedIn)
+        XCTAssertNil(state.errorMessage)
+    }
+
+    func testNoAccountIsAskedForTheListsOfOneRemovedMeanwhile() async {
+        let state = await makeLoadedState()
+        await api.pauseFetch(ofList: "list2")
+        let counting = Task { await state.refreshPickerCounts() }
+        await waitUntil { [api] in await api?.isPaused == true }
+
+        await state.removeAccount("222")
+        await api.resume()
+        await counting.value
+
+        let first = await api.fetches
+        XCTAssertEqual(Set(first), ["list1", "list2"])
+        XCTAssertNil(state.openTaskCount(ofListID: "list3"))
+    }
+
     // MARK: - One account's sign-in expires
 
     func testARefusedSignInHidesOnlyThatAccountsLists() async throws {

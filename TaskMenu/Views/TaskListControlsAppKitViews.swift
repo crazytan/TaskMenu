@@ -1,8 +1,13 @@
 import AppKit
 
 @MainActor
-final class TaskListHeaderView: NSView {
+final class TaskListHeaderView: NSView, NSMenuDelegate {
     var onSelectList: ((String) -> Void)?
+    /// How many open tasks a list has, for the picker; nil while that is not
+    /// known.
+    var openTaskCountOfList: ((String) -> Int?)?
+    /// The picker opened. Refreshes what `openTaskCountOfList` counts.
+    var onRefreshCounts: (() async -> Void)?
     var onOpenSettings: (() -> Void)?
     /// "Support TaskMenu…" was chosen from the "…" menu.
     var onOpenSupport: (() -> Void)?
@@ -47,6 +52,8 @@ final class TaskListHeaderView: NSView {
     private let newListField = TaskMenuTextField(placeholder: "List name")
     /// The picker's items that act instead of switching lists.
     private var newListMenuItems: [NSMenuItem] = []
+    /// The picker's menu while its counts are being fetched.
+    private weak var countingMenu: NSMenu?
     private weak var renameListMenuItem: NSMenuItem?
     private weak var deleteListMenuItem: NSMenuItem?
     /// Active while composing: asks for more width than the header has at a
@@ -404,6 +411,7 @@ final class TaskListHeaderView: NSView {
         representedListIDs = [:]
         let menu = NSMenu()
         menu.autoenablesItems = false
+        menu.delegate = self
 
         let sections = TaskListPickerSection.sections(taskLists: taskLists, accounts: accounts)
         for (list, header, headerToolTip) in sections.flatMap(\.rows) {
@@ -454,6 +462,47 @@ final class TaskListHeaderView: NSView {
         if let selectedListID,
            let selectedIndex = menu.items.firstIndex(where: { ($0.representedObject as? String) == selectedListID }) {
             listPopup.selectItem(at: selectedIndex)
+        }
+    }
+
+    /// Counted as the picker opens, so it isn't redrawn whenever tasks change.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        updateCounts(in: menu, isFetching: onRefreshCounts != nil)
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        guard onRefreshCounts != nil else { return }
+        countingMenu = menu
+        showCountsAsTheyArrive()
+        Task { [weak self, weak menu] in
+            await self?.onRefreshCounts?()
+            guard let self, let menu else { return }
+            if countingMenu === menu { countingMenu = nil }
+            updateCounts(in: menu, isFetching: false)
+        }
+    }
+
+    /// So that one slow list doesn't hold back the others.
+    private func showCountsAsTheyArrive() {
+        guard let countingMenu else { return }
+        withObservationTracking {
+            updateCounts(in: countingMenu, isFetching: true)
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.showCountsAsTheyArrive() }
+        }
+    }
+
+    /// No number for an empty list, or one that could not be fetched. "…"
+    /// holds the place of one still on its way: AppKit doesn't draw a badge
+    /// added to an item while the menu is open, only a change to one.
+    private func updateCounts(in menu: NSMenu, isFetching: Bool) {
+        for item in menu.items {
+            guard let listID = item.representedObject as? String else { continue }
+            switch openTaskCountOfList?(listID) {
+            case let count? where count > 0: item.badge = NSMenuItemBadge(count: count)
+            case nil where isFetching: item.badge = NSMenuItemBadge(string: "…")
+            default: item.badge = nil
+            }
         }
     }
 
