@@ -283,6 +283,20 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
                 )
             }
         }
+        // `--view <name>` opens on a view: today, scheduled, all or completed.
+        if let flagIndex = arguments.firstIndex(of: "--view"),
+           arguments.indices.contains(flagIndex + 1),
+           let view = FixedView.allCases.first(where: { $0.name.lowercased() == arguments[flagIndex + 1] }) {
+            Task { @MainActor in
+                var remainingPolls = 200
+                while !state.hasCompletedInitialTaskLoad, remainingPolls > 0 {
+                    remainingPolls -= 1
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                guard state.hasCompletedInitialTaskLoad else { return }
+                await state.selectView(view.id)
+            }
+        }
         // `--list <id>` switches to that seeded list (e.g. `seeded-due-dates`)
         // once the first load lands, so screenshots need no clicking, and
         // `--secondary-list <id>` does the same for the second pane. The
@@ -782,7 +796,8 @@ private actor TestingWindowTasksAPI: TasksAPIProtocol {
                     title: title,
                     notes: nil,
                     status: .needsAction,
-                    due: nil,
+                    // So the views have something from this account.
+                    due: index == 0 ? DateFormatting.formatGoogleTaskDueDate(Date()) : nil,
                     selfLink: nil,
                     parent: nil,
                     position: String(format: "%020d", index),

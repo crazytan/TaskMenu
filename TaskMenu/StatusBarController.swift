@@ -100,6 +100,8 @@ final class StatusBarController: NSObject {
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.updateStatusItemTitle()
+                // Today and the overdue tasks are others now.
+                self?.appState.rebuildViews()
             }
         }
     }

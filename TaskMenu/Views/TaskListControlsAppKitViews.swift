@@ -3,10 +3,12 @@ import AppKit
 @MainActor
 final class TaskListHeaderView: NSView, NSMenuDelegate {
     var onSelectList: ((String) -> Void)?
-    /// How many open tasks a list has, for the picker; nil while that is not
-    /// known.
+    var onSelectView: ((FixedView) -> Void)?
+    /// How many open tasks a list or a view has, for the picker; nil while
+    /// that is not known.
     var openTaskCountOfList: ((String) -> Int?)?
-    /// The picker opened. Refreshes what `openTaskCountOfList` counts.
+    var openTaskCountOfView: ((FixedView) -> Int?)?
+    /// The picker opened. Refreshes what these two count.
     var onRefreshCounts: (() async -> Void)?
     var onOpenSettings: (() -> Void)?
     /// "Support TaskMenu…" was chosen from the "…" menu.
@@ -43,7 +45,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     /// Current reverse flag, reflected as the "Reverse order" checkmark.
     private var isSortReversed = false
 
-    private let listPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let listPopup = ListPickerButton(frame: .zero, pullsDown: false)
     /// Hosts both the list picker and the inline new-list field so hiding one
     /// never detaches it from the layout (an `NSStackView` drops hidden
     /// arranged subviews, which would change the header height).
@@ -86,6 +88,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     /// Selected list from the last render, restored after "New List…",
     /// "Rename List…" or "Delete List…" moves the popup's selection onto itself.
     private var lastSelectedListID: String?
+    private var lastSelectedView: FixedView?
     private let refreshButton = TaskMenuActionButton(
         symbolName: "arrow.clockwise",
         pointSize: 14,
@@ -128,6 +131,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         listTitle: String,
         taskLists: [TaskList],
         selectedListID: String?,
+        selectedView: FixedView? = nil,
         sortOrder: TaskSortOrder,
         isSortReversed: Bool = false,
         isLoading: Bool,
@@ -143,6 +147,9 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         self.isSortReversed = isSortReversed
         updateSortButton()
         lastSelectedListID = selectedListID
+        lastSelectedView = selectedView
+        // A view has its own order.
+        sortButton.superview?.isHidden = selectedView != nil
         let selectedTitle = taskLists.first { $0.id == selectedListID }?.title
         self.canRenameList = canRenameList
         self.canDeleteList = canDeleteList
@@ -150,6 +157,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         rebuildListMenu(
             taskLists: taskLists,
             selectedListID: selectedListID,
+            selectedView: selectedView,
             pendingListIDs: pendingListIDs,
             accounts: accounts
         )
@@ -405,6 +413,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     private func rebuildListMenu(
         taskLists: [TaskList],
         selectedListID: String?,
+        selectedView: FixedView?,
         pendingListIDs: Set<String>,
         accounts: [SignedInAccount]
     ) {
@@ -412,6 +421,19 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.delegate = self
+
+        if !taskLists.isEmpty {
+            for view in FixedView.allCases {
+                let item = NSMenuItem(title: view.name, action: #selector(viewMenuItemSelected(_:)), keyEquivalent: "")
+                item.target = self
+                item.state = view == selectedView ? .on : .off
+                item.representedObject = view
+                item.image = NSImage(systemSymbolName: view.symbolName, accessibilityDescription: nil)
+                Self.showImage(of: item)
+                menu.addItem(item)
+            }
+            menu.addItem(.separator())
+        }
 
         let sections = TaskListPickerSection.sections(taskLists: taskLists, accounts: accounts)
         for (list, header, headerToolTip) in sections.flatMap(\.rows) {
@@ -431,11 +453,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
                     systemSymbolName: PendingEditPresentation.pendingMarkerSymbol,
                     accessibilityDescription: PendingEditPresentation.pendingMarkerLabel
                 )
-                #if compiler(>=6.4)
-                // macOS 27 hides menu item images unless asked. The older
-                // SDKs don't have the property.
-                if #available(macOS 27.0, *) { item.preferredImageVisibility = .visible }
-                #endif
+                Self.showImage(of: item)
                 item.toolTip = PendingEditPresentation.pendingMarkerLabel
             }
             menu.addItem(item)
@@ -459,10 +477,26 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         }
 
         listPopup.menu = menu
-        if let selectedListID,
-           let selectedIndex = menu.items.firstIndex(where: { ($0.representedObject as? String) == selectedListID }) {
+        if let selectedIndex = indexOfShownItem(in: menu.items) {
             listPopup.selectItem(at: selectedIndex)
         }
+    }
+
+    /// macOS 27 hides menu item images unless asked. The older SDKs don't
+    /// have the property.
+    private static func showImage(of item: NSMenuItem) {
+        #if compiler(>=6.4)
+        if #available(macOS 27.0, *) { item.preferredImageVisibility = .visible }
+        #endif
+    }
+
+    /// The item of the list or view on screen.
+    private func indexOfShownItem(in items: [NSMenuItem]) -> Int? {
+        if let lastSelectedView {
+            return items.firstIndex { $0.representedObject as? FixedView == lastSelectedView }
+        }
+        guard let lastSelectedListID else { return nil }
+        return items.firstIndex { $0.representedObject as? String == lastSelectedListID }
     }
 
     /// Counted as the picker opens, so it isn't redrawn whenever tasks change.
@@ -497,8 +531,14 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     /// added to an item while the menu is open, only a change to one.
     private func updateCounts(in menu: NSMenu, isFetching: Bool) {
         for item in menu.items {
-            guard let listID = item.representedObject as? String else { continue }
-            switch openTaskCountOfList?(listID) {
+            let count: Int?
+            switch item.representedObject {
+            case let listID as String: count = openTaskCountOfList?(listID)
+            // None on Completed, whose number only grows.
+            case let view as FixedView where view != .completed: count = openTaskCountOfView?(view)
+            default: continue
+            }
+            switch count {
             case let count? where count > 0: item.badge = NSMenuItemBadge(count: count)
             case nil where isFetching: item.badge = NSMenuItemBadge(string: "…")
             default: item.badge = nil
@@ -649,6 +689,8 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     @objc private func listSelectionChanged(_ sender: NSPopUpButton) {
         if let listID = sender.selectedItem?.representedObject as? String {
             onSelectList?(listID)
+        } else if let view = sender.selectedItem?.representedObject as? FixedView {
+            onSelectView?(view)
         } else if let selectedItem = sender.selectedItem {
             // AppKit may dispatch through the item's action, the popup's
             // action, or both; the controller side is idempotent.
@@ -665,6 +707,11 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     @objc private func listMenuItemSelected(_ sender: NSMenuItem) {
         guard let listID = sender.representedObject as? String else { return }
         onSelectList?(listID)
+    }
+
+    @objc private func viewMenuItemSelected(_ sender: NSMenuItem) {
+        guard let view = sender.representedObject as? FixedView else { return }
+        onSelectView?(view)
     }
 
     @objc private func newListMenuItemSelected(_ sender: NSMenuItem) {
@@ -698,12 +745,54 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     /// The popup just moved its selection to an action item; put it back on
     /// the current list so the picker keeps naming it.
     private func restoreSelectedList() {
-        if let lastSelectedListID,
-           let index = listPopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == lastSelectedListID }) {
+        if let index = indexOfShownItem(in: listPopup.itemArray) {
             listPopup.selectItem(at: index)
         } else {
             listPopup.select(nil)
         }
+    }
+}
+
+/// Opens its menu below itself. A pop-up button puts the chosen item over
+/// itself, and right under the menu bar the items above it, such as Today,
+/// then start out of sight.
+@MainActor
+final class ListPickerButton: NSPopUpButton {
+    /// Replaced in tests, where an open menu would wait for a click.
+    var popUpMenu: (_ menu: NSMenu, _ point: NSPoint, _ view: NSView) -> Void = { menu, point, view in
+        menu.popUp(positioning: nil, at: point, in: view)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        showMenu()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.specialKey == .upArrow || event.specialKey == .downArrow {
+            showMenu()
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+
+    /// Space comes here too.
+    override func performClick(_ sender: Any?) {
+        showMenu()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        showMenu()
+        return isEnabled
+    }
+
+    override func accessibilityPerformShowMenu() -> Bool {
+        showMenu()
+        return isEnabled
+    }
+
+    private func showMenu() {
+        guard isEnabled, let menu else { return }
+        popUpMenu(menu, NSPoint(x: 0, y: isFlipped ? bounds.maxY + 4 : bounds.minY - 4), self)
     }
 }
 

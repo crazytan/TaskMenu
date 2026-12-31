@@ -63,6 +63,8 @@ enum Constants {
         /// Last list each pane showed, restored on launch when it still exists.
         static let primarySelectedListIdKey = "primarySelectedListId"
         static let secondarySelectedListIdKey = "secondarySelectedListId"
+        /// The widget's default list while the first pane shows a view.
+        static let widgetListIdKey = "widgetListId"
         /// The one-time thank-you card (`SupportCard`).
         static let supportCardFirstUseKey = "supportCardFirstUse"
         static let supportCardCompletionsKey = "supportCardCompletions"

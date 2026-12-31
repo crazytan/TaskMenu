@@ -108,7 +108,8 @@ class SeveralAccountsTestCase: OfflineEditTestCase {
     }
 
     func makeAccountsState(
-        notifications: TestDueDateNotificationService = TestDueDateNotificationService()
+        notifications: TestDueDateNotificationService = TestDueDateNotificationService(),
+        currentDate: @escaping @Sendable () -> Date = { Date() }
     ) -> AppState {
         AppState(
             authService: GoogleAuthService(
@@ -124,6 +125,7 @@ class SeveralAccountsTestCase: OfflineEditTestCase {
             widgetSnapshotPublisher: widgetPublisher ?? NoOpTaskWidgetSnapshotPublisher(),
             taskCacheStore: cacheStore,
             taskCacheSaveDelay: .zero,
+            currentDate: currentDate,
             pendingEditStore: editStore,
             widgetPendingCompletions: widgetCompletions ?? NoOpTaskWidgetPendingCompletionStore(),
             networkMonitor: monitor,

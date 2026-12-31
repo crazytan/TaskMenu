@@ -33,6 +33,14 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// The pane this editor was pushed from; every read and mutation goes
     /// through it, so the second pane's editor never touches the first's list.
     private let pane: TaskListPane
+    /// The task's own list, which a view mixes with others.
+    private var listID: String? { appState.listID(ofTaskID: task.id, in: pane) }
+    /// All of the task's subtasks, those a view hides included.
+    private var subtasks: [TaskItem] {
+        tasksSortedByGooglePosition(
+            appState.siblingTasks(ofTaskID: task.id, in: pane).filter { $0.parent == task.id }
+        )
+    }
     private var task: TaskItem
     private let onDismiss: () -> Void
     /// Back button label; defaults to the list title. A subtask editor pushed
@@ -132,7 +140,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         self.deadlineField = TaskDetailDateField(date: task.deadlineDate, calendarLabel: "Choose a deadline")
         self.originalDeadline = task.deadlineDate
         self.openedTask = task
-        self.openedListID = self.pane.selectedListId
+        self.openedListID = appState.listID(ofTaskID: task.id, in: self.pane)
         self.backTitle = backTitle
         self.formatsMarkdown = appState.markdownNotesEnabled
         self.textScale = CGFloat(appState.taskTextScale)
@@ -244,7 +252,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             insets: NSEdgeInsets(top: 9, left: 10, bottom: 8, right: 10)
         )
 
-        let backButton = TaskMenuActionButton(title: backTitle ?? appState.selectedList(in: pane)?.title ?? "Tasks", symbolName: "chevron.left", pointSize: 12, weight: .medium, accessibilityDescription: "Back") { [weak self] in
+        let backButton = TaskMenuActionButton(title: backTitle ?? appState.paneTitle(pane), symbolName: "chevron.left", pointSize: 12, weight: .medium, accessibilityDescription: "Back") { [weak self] in
             self?.onDismiss()
         }
         backButton.imagePosition = .imageLeading
@@ -596,15 +604,15 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         let menu = NSMenu()
         menu.autoenablesItems = false
         // Google can't move a task to another account's list.
-        let destinationIDs = Set(appState.moveDestinationLists(in: pane).map(\.id))
-        let lists = appState.taskLists.filter { $0.id == pane.selectedListId || destinationIDs.contains($0.id) }
+        let destinationIDs = Set(appState.moveDestinationLists(for: task, in: pane).map(\.id))
+        let lists = appState.taskLists.filter { $0.id == listID || destinationIDs.contains($0.id) }
         for list in lists {
             let item = NSMenuItem(title: list.title, action: nil, keyEquivalent: "")
             item.representedObject = list.id
             menu.addItem(item)
         }
         listPopup.menu = menu
-        if let index = lists.firstIndex(where: { $0.id == pane.selectedListId }) {
+        if let index = lists.firstIndex(where: { $0.id == listID }) {
             listPopup.selectItem(at: index)
         }
         listPopup.controlSize = .small
@@ -619,7 +627,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
     @objc private func listPopupChanged(_ sender: NSPopUpButton) {
         guard let listID = sender.selectedItem?.representedObject as? String,
-              listID != pane.selectedListId
+              listID != self.listID
         else { return }
         moveTask(toList: listID)
     }
@@ -703,7 +711,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
         // The add row leads the section, so existing subtasks start below it.
         var index = 1
-        for child in subtasksWithCompletedLast(appState.subtasks(of: task.id, in: pane)) {
+        for child in subtasksWithCompletedLast(subtasks) {
             insertSubtaskRow(subtaskRow(for: child), at: index)
             index += 1
         }
@@ -892,7 +900,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private func observeAppState() {
         appStateObserver.observe { [appState, pane, task] in
             _ = pane.tasks
-            _ = appState.subtasks(of: task.id, in: pane)
+            _ = appState.siblingTasks(ofTaskID: task.id, in: pane)
         } onChange: { [weak self] in
             self?.syncTaskFromAppState()
             self?.renderSubtasks()
@@ -939,7 +947,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     }
 
     private func syncTaskFromAppState() {
-        guard let updated = pane.tasks.first(where: { $0.id == task.id }) else { return }
+        guard let updated = appState.siblingTasks(ofTaskID: task.id, in: pane).first(where: { $0.id == task.id }) else { return }
         task = updated
     }
 
@@ -994,7 +1002,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         isClosingFromReturn = false
         // A move that was waiting for the save did not happen.
         if let index = listPopup.itemArray.firstIndex(where: {
-            $0.representedObject as? String == pane.selectedListId
+            $0.representedObject as? String == listID
         }) {
             listPopup.selectItem(at: index)
         }
@@ -1051,12 +1059,13 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         guard !isClosing else { return }
         let updatedTask = editedTaskFromFields()
         isClosing = true
-        Task { [appState, pane, onDismiss, changesDeadline, openedTask] in
+        Task { [appState, pane, onDismiss, changesDeadline, openedTask, openedListID] in
             let outcome = await appState.updateTask(
                 updatedTask,
                 openedAs: openedTask,
                 changesDeadline: changesDeadline,
-                in: pane
+                in: pane,
+                openedInListID: openedListID
             )
             if outcome == .deadlineRefused {
                 self.keepEditingAfterRefusedDeadline()
@@ -1094,15 +1103,15 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private func askToDeleteTask() {
         guard !isClosing else { return }
         closeCalendar()
-        let listID = pane.selectedListId
+        let listID = self.listID
         let alert = TaskDetailEditing.deleteAlert(
             title: TaskDetailEditing.effectiveTitle(fieldText: titleField.stringValue, existingTitle: task.title),
-            subtaskCount: appState.subtasks(of: task.id, in: pane).count
+            subtaskCount: subtasks.count
         )
         appState.alerts.present(alert) { [weak self] button in
             // A refresh can move the pane to another list meanwhile, where
             // this task isn't.
-            guard let self, button.role == .destructive, pane.selectedListId == listID else { return }
+            guard let self, button.role == .destructive, self.listID == listID else { return }
             deleteTask()
         }
     }
