@@ -51,7 +51,7 @@ final class TaskCompletionSettleTests: OfflineEditTestCase {
         guard let outline = descendants(NSOutlineView.self, in: view).first else { return [] }
         return (0..<outline.numberOfRows).compactMap { row in
             guard let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: true) else { return nil }
-            return descendants(NSButton.self, in: cell).compactMap { button in
+            return descendants(NSButton.self, in: cell).compactMap { button -> String? in
                 guard let label = button.toolTip, label.hasPrefix("Mark ") else { return nil }
                 return label.hasSuffix(" incomplete")
                     ? "+" + label.dropFirst(5).dropLast(11)
@@ -194,6 +194,22 @@ final class TaskCompletionSettleTests: OfflineEditTestCase {
         await waitUntil { self.circles(in: view) == self.openRows }
         XCTAssertEqual(circles(in: view), openRows)
         XCTAssertEqual(liveTask("t2", in: state)?.isCompleted, false)
+    }
+
+    /// The row of a task deleted during the pause is still on screen.
+    func testAClickOnATaskDeletedMeanwhileSendsNothing() async throws {
+        let (state, view) = try await makeList(settleDelay: held)
+        try click("Call Sam", in: view)
+        await waitUntil { await self.isCompletedAtGoogle("t2") == true }
+        await state.deleteTask(try XCTUnwrap(liveTask("t3", in: state)))
+        let before = await api.writes
+
+        try click("Book flights", in: view)
+        await letRendersRun()
+
+        let after = await api.writes
+        XCTAssertEqual(after, before)
+        XCTAssertNil(state.errorMessage)
     }
 
     /// The circle still shows the tick when Google has already refused it: a
