@@ -67,8 +67,8 @@ final class TaskSelectionKeysTests: XCTestCase {
         XCTAssertEqual(harness.selectedIDs, ["today-inbox"])
         try harness.press(.space)
         await harness.wait("the task to be open") { self.harness.isCompleted("today-inbox") == false }
-        await harness.settle()
-        XCTAssertEqual(harness.selectedIDs, [], "no completed task is left to select")
+        // No completed task is left to select.
+        await harness.wait("the selection to go after the pause") { self.harness.selectedIDs.isEmpty }
     }
 
     func testAHeldSpaceCompletesOnlyOneTask() async throws {

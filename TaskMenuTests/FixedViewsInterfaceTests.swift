@@ -436,4 +436,113 @@ final class FixedViewsInterfaceTests: SeveralAccountsTestCase {
         XCTAssertNotNil(circle("undated", in: page))
         XCTAssertNil(circle("due", in: page))
     }
+
+    // MARK: - Selected tasks
+
+    private func press(_ keyCode: UInt16, _ characters: String, in outline: TaskListOutlineView) throws {
+        outline.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: outline.window?.windowNumber ?? 0, context: nil, characters: characters,
+            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
+        )))
+    }
+
+    /// Today with t2 and "due" of one account, p1 of the other, and a third
+    /// task that is already done elsewhere in the list.
+    private func makeSelection() async throws -> (AppState, TaskListAppKitViewController, TaskListContentView, TaskListOutlineView) {
+        await api.addElsewhere("due", in: "list1", updated: "2026-12-01T10:00:00.000Z", isCompleted: false, dueDate: Date())
+        let (state, page) = try await makePage(showing: .today)
+        let content = try XCTUnwrap(subviews(TaskListContentView.self, in: page.view).first)
+        let outline = try XCTUnwrap(subviews(TaskListOutlineView.self, in: page.view).first)
+        window?.makeFirstResponder(outline)
+        return (state, page, content, outline)
+    }
+
+    private func open(_ state: AppState) -> [String] {
+        ["list1", "list3"].flatMap { state.tasks(in: $0) }.filter { !$0.isCompleted && ["t2", "due", "p1"].contains($0.id) }.map(\.id).sorted()
+    }
+
+    func testSpaceInAViewWaitsAndASecondSpaceUndoes() async throws {
+        let (state, _, content, outline) = try await makeSelection()
+        content.settleDelay = 60
+        for ids in [["t2"], ["t2", "p1"]] {
+            content.selectTasks(withIDs: ids)
+            try press(49, " ", in: outline)
+            await waitUntil { self.open(state) == ["due", "p1", "t2"].filter { !ids.contains($0) } }
+            XCTAssertEqual(open(state), ["due", "p1", "t2"].filter { !ids.contains($0) })
+            XCTAssertEqual(Set(content.selectedTasks.map(\.id)), Set(ids), "the rows wait")
+            try press(49, " ", in: outline)
+            await waitUntil { self.open(state) == ["due", "p1", "t2"] }
+            XCTAssertEqual(open(state), ["due", "p1", "t2"])
+            await state.waitForPendingEditSync()
+        }
+    }
+
+    func testSpaceInAViewSelectsTheNextTaskAfterThePause() async throws {
+        let (state, _, content, outline) = try await makeSelection()
+        content.settleDelay = 0.05
+        let shown = (0..<outline.numberOfRows).compactMap { content.task(atRow: $0)?.id }
+        content.selectTasks(withIDs: [shown[0]])
+        try press(49, " ", in: outline)
+        await waitUntil { content.selectedTasks.map(\.id) == [shown[1]] }
+        XCTAssertEqual(content.selectedTasks.map(\.id), [shown[1]])
+        await state.waitForPendingEditSync()
+    }
+
+    /// Undoing brings back only what the first press changed.
+    func testUndoLeavesTasksThatWereAlreadyDone() async throws {
+        let (state, page) = try await makePage()
+        let content = try XCTUnwrap(subviews(TaskListContentView.self, in: page.view).first)
+        let outline = try XCTUnwrap(subviews(TaskListOutlineView.self, in: page.view).first)
+        await state.toggleTask(try XCTUnwrap(state.tasks.first { $0.id == "t3" }))
+        await state.waitForPendingEditSync()
+        content.onToggleCompletedSection?()
+        await waitUntil { (0..<outline.numberOfRows).contains { content.task(atRow: $0)?.id == "t3" } }
+        content.settleDelay = 60
+        window?.makeFirstResponder(outline)
+        content.selectTasks(withIDs: ["t1", "t2", "t3"])
+        XCTAssertEqual(content.selectedTasks.count, 3)
+
+        try press(49, " ", in: outline)
+        await waitUntil { state.tasks.allSatisfy(\.isCompleted) }
+        XCTAssertTrue(state.tasks.allSatisfy(\.isCompleted))
+        try press(49, " ", in: outline)
+        await waitUntil { state.tasks.filter(\.isCompleted).map(\.id) == ["t3"] }
+        XCTAssertEqual(state.tasks.filter(\.isCompleted).map(\.id), ["t3"], "with the subtask the first press ticked")
+    }
+
+    func testDeleteInAViewAsksAndIsDroppedInAnother() async throws {
+        let (state, _, content, outline) = try await makeSelection()
+        content.selectTasks(withIDs: ["t2", "p1"])
+        try press(51, "\u{7f}", in: outline)
+        XCTAssertEqual(state.alerts.current?.title, "Delete 2 tasks?")
+        await state.selectView(FixedView.scheduled.id)
+        state.alerts.answer(.init(title: "Delete", role: .destructive))
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(open(state), ["due", "p1", "t2"])
+
+        await state.selectView(FixedView.today.id)
+        await waitUntil { content.selectedTasks.isEmpty && outline.numberOfRows > 0 }
+        content.selectTasks(withIDs: ["t2", "p1"])
+        try press(51, "\u{7f}", in: outline)
+        state.alerts.answer(.init(title: "Delete", role: .destructive))
+        await waitUntil { self.open(state) == ["due"] }
+        XCTAssertEqual(open(state), ["due"])
+        await state.waitForPendingEditSync()
+    }
+
+    /// Completed has no add field, before and after several are selected.
+    func testTheSelectionBarInCompleted() async throws {
+        for id in ["done 1", "done 2"] { await api.addElsewhere(id, in: "list1", updated: "2026-12-01T10:00:00.000Z") }
+        let (_, page) = try await makePage(showing: .completed)
+        let content = try XCTUnwrap(subviews(TaskListContentView.self, in: page.view).first)
+        let bar = try XCTUnwrap(subviews(TaskSelectionBar.self, in: page.view).first)
+        XCTAssertTrue(page.isQuickAddHidden)
+        XCTAssertTrue(bar.isHiddenOrHasHiddenAncestor)
+        content.selectTasks(withIDs: ["done 1", "done 2"])
+        XCTAssertFalse(bar.isHiddenOrHasHiddenAncestor)
+        content.selectTasks(withIDs: [])
+        XCTAssertTrue(bar.isHiddenOrHasHiddenAncestor)
+        XCTAssertTrue(page.isQuickAddHidden)
+    }
 }

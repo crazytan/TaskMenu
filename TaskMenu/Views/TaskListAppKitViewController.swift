@@ -840,14 +840,6 @@ final class TaskListAppKitViewController: NSViewController {
         }
     }
 
-    private func focusAddFieldIfNeeded() {
-        if quickAddView.isHidden {
-            focusAddField()
-        } else {
-            quickAddView.focusFieldIfNeeded()
-        }
-    }
-
     /// Shown from two selected tasks; one has its own row menu and keys.
     private func renderSelectionBar(for tasks: [TaskItem]) {
         let isShown = tasks.count > 1
@@ -1053,7 +1045,7 @@ final class TaskListAppKitViewController: NSViewController {
             if button.role == .destructive {
                 deleteList(summary.listID)
             } else {
-                focusAddFieldIfNeeded()
+                focusAddField()
             }
         }
         deleteQuestion = alertID.map { ($0, summary.listID) }
@@ -1070,7 +1062,7 @@ final class TaskListAppKitViewController: NSViewController {
     /// `AppState` moves the pane to the next list once Google confirms.
     private func deleteList(_ listID: String) {
         resetPerListUIState()
-        focusAddFieldIfNeeded()
+        focusAddField()
         Task { [appState] in
             await appState.deleteTaskList(listID)
         }

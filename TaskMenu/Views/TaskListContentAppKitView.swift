@@ -340,7 +340,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     func changeCompletion(of tasks: [TaskItem], selectsNeighbor: Bool) {
         let completed = completionTarget(for: tasks)
         var changed = tasks.filter { isShownCompleted($0) != completed }
-        let undone = changed.filter { shownCompletion[$0.id] != nil }
+        // The rows still hold the tasks as they were before the pause.
+        let undone = changed.filter { isShownCompleted($0) != $0.isCompleted }
         if !undone.isEmpty { changed = undone }
         guard !changed.isEmpty else { return }
         if undone.isEmpty {
