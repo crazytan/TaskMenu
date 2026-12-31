@@ -93,6 +93,118 @@ final class AppStateAccountsTests: SeveralAccountsTestCase {
         XCTAssertNil(state.openTaskCount(ofListID: "list3"))
     }
 
+    // MARK: - Reminders for every list
+
+    private func makeRemindingState() async -> (AppState, TestDueDateNotificationService) {
+        let service = TestDueDateNotificationService()
+        let state = makeAccountsState(notifications: service)
+        state.remindsAboutEveryList = true
+        await state.loadTaskLists()
+        await waitUntil { await Set(service.syncCalls.map(\.list.id)).count == 4 }
+        return (state, service)
+    }
+
+    func testRemindersCoverEveryAccountsLists() async {
+        let (state, service) = await makeRemindingState()
+        defer { state.dueDateNotificationsEnabled = false }
+
+        let calls = await service.syncCalls
+        XCTAssertEqual(Set(calls.map(\.list.id)), ["list1", "list2", "list3", "list4"])
+        XCTAssertEqual(calls.last { $0.list.id == "list3" }?.tasks.map(\.id), ["p1", "p2"])
+        let first = await api.fetches
+        let second = await secondAPI.fetches
+        XCTAssertEqual(Set(first), ["list1", "list2"])
+        XCTAssertEqual(Set(second), ["list3", "list4"])
+    }
+
+    func testRemovingAnAccountDropsOnlyItsReminders() async {
+        let (state, service) = await makeRemindingState()
+        defer { state.dueDateNotificationsEnabled = false }
+        let callsBefore = await service.syncCalls.count
+
+        await state.removeAccount("222")
+        await waitUntil { await service.removedAllForListIDs.count == 2 }
+        await state.addTask(title: "New")
+
+        let removed = await service.removedAllForListIDs
+        XCTAssertEqual(Set(removed), ["list3", "list4"])
+        let removeAll = await service.removeAllCallCount
+        XCTAssertEqual(removeAll, 0)
+        let later = await service.syncCalls.dropFirst(callsBefore).map(\.list.id)
+        XCTAssertFalse(later.isEmpty)
+        XCTAssertTrue(Set(later).isSubset(of: ["list1", "list2"]), "\(later)")
+    }
+
+    func testAnExpiredAccountDropsOnlyItsReminders() async {
+        let (state, service) = await makeRemindingState()
+        defer { state.dueDateNotificationsEnabled = false }
+
+        await expireSecondAccount(state)
+        await waitUntil { await service.removedAllForListIDs.count == 2 }
+
+        let removed = await service.removedAllForListIDs
+        XCTAssertEqual(Set(removed), ["list3", "list4"])
+        let removeAll = await service.removeAllCallCount
+        XCTAssertEqual(removeAll, 0)
+    }
+
+    /// Not a list deleted elsewhere: its account just didn't answer.
+    func testAnUnreachableAccountKeepsItsReminders() async {
+        let (state, service) = await makeRemindingState()
+        defer { state.dueDateNotificationsEnabled = false }
+        await secondAPI.setOffline(true)
+
+        await state.loadTaskLists()
+        await waitUntil { !state.isMenuBarCountSweepInFlight }
+
+        let removed = await service.removedAllForListIDs
+        XCTAssertEqual(removed, [])
+    }
+
+    /// An editor left for a clicked reminder saves to the list it was opened
+    /// from, whose account may have been removed meanwhile.
+    func testASaveToAnAccountThatLeftGoesToNoOther() async throws {
+        let state = await makeLoadedState()
+        await state.selectList("list3")
+        let opened = try XCTUnwrap(state.tasks.first)
+        await state.removeAccount("222")
+
+        var edited = opened
+        edited.title = "Changed"
+        let outcome = await state.updateTask(edited, openedAs: opened, openedInListID: "list3")
+
+        XCTAssertEqual(outcome, .failed)
+        let first = await api.writes
+        XCTAssertEqual(first, [])
+        XCTAssertEqual(state.pendingEditCount, 0)
+        XCTAssertEqual(state.errorMessage, "Changes to “Changed” weren’t saved: its list is no longer here.")
+    }
+
+    func testAReminderOfAnAccountThatLeftOpensNoTask() async {
+        final class Presenter: ReminderTaskPresenting {
+            var events: [String] = []
+            func presentForReminder() { events.append("present") }
+            func openTask(_ taskID: String, inList listID: String) async { events.append("open \(taskID) in \(listID)") }
+        }
+        let state = await makeLoadedState()
+        let presenter = Presenter()
+        func click(_ taskID: String, _ listID: String) async {
+            await ReminderClickRouter.route(
+                identifier: DueDateNotificationService.identifier(forTaskID: taskID, listID: listID),
+                activate: {},
+                appState: state,
+                presenter: presenter
+            )
+        }
+
+        await click("p1", "list3")
+        XCTAssertEqual(presenter.events, ["present", "open p1 in list3"])
+        presenter.events = []
+        await state.removeAccount("222")
+        await click("p1", "list3")
+        XCTAssertEqual(presenter.events, ["present"])
+    }
+
     // MARK: - One account's sign-in expires
 
     func testARefusedSignInHidesOnlyThatAccountsLists() async throws {

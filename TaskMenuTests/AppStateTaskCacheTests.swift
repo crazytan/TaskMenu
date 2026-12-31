@@ -82,12 +82,16 @@ final class AppStateTaskCacheTests: XCTestCase {
         try? keychain.save(key: Constants.Keychain.expirationKey, string: futureExpiration)
     }
 
-    private func makeState(cacheStore: (any TaskCacheStoring)? = nil, saveDelay: Duration = .zero) -> AppState {
+    private func makeState(
+        cacheStore: (any TaskCacheStoring)? = nil,
+        saveDelay: Duration = .zero,
+        notifications: TestDueDateNotificationService = TestDueDateNotificationService()
+    ) -> AppState {
         AppState(
             authService: GoogleAuthService(keychain: keychain, session: MockURLProtocol.mockSession()),
             api: api,
             userDefaults: userDefaults,
-            dueDateNotificationService: TestDueDateNotificationService(),
+            dueDateNotificationService: notifications,
             widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher(),
             taskCacheStore: cacheStore ?? self.cacheStore,
             taskCacheSaveDelay: saveDelay,
@@ -153,6 +157,37 @@ final class AppStateTaskCacheTests: XCTestCase {
         XCTAssertEqual(state.selectedListId, "list2")
         // list2 was never fully fetched, so the pane shows the placeholder.
         XCTAssertTrue(state.tasks.isEmpty)
+    }
+
+    /// A task finished on the phone since must not remind at launch.
+    func testASavedListOffScreenGivesNoRemindersUntilItIsFetched() async {
+        for isFetchFailing in [false, true] {
+            signIn()
+            var snapshot = savedSnapshot()
+            snapshot.tasksByListID["list2"] = [makeTask("finished", "Finished elsewhere")]
+            cacheStore.snapshot = snapshot
+            let service = TestDueDateNotificationService()
+            let state = makeState(notifications: service)
+            state.remindsAboutEveryList = true
+            defer { state.dueDateNotificationsEnabled = false }
+            await api.setTaskFetches(failing: isFetchFailing, delay: .milliseconds(20))
+
+            await state.loadTaskLists()
+            // As any change to a task does.
+            state.dueDateNotificationsEnabled = false
+            state.dueDateNotificationsEnabled = true
+            await waitUntil { !state.isMenuBarCountSweepInFlight }
+            // The syncs still queued run before this one.
+            await state.addTask(title: "New")
+
+            let work = await service.syncCalls.filter { $0.list.id == "list2" }.map { $0.tasks.map(\.id) }
+            if isFetchFailing {
+                XCTAssertEqual(work, [])
+            } else {
+                XCTAssertFalse(work.isEmpty)
+                XCTAssertTrue(work.allSatisfy { $0 == ["w1"] }, "\(work)")
+            }
+        }
     }
 
     // MARK: - Review notes (#17)

@@ -2859,6 +2859,11 @@ final class AppState {
         let pane = pane ?? primaryPane
         let openedListID = openedInListID.map { adoptedListIDs[$0] ?? $0 }
         guard let listId = openedListID ?? pane.selectedListId else { return .failed }
+        // Gone with its account: the request would go to another one.
+        if openedListID != nil, !taskLists.contains(where: { $0.id == listId }) {
+            errorMessage = "Changes to “\(task.title)” weren’t saved: its list is no longer here."
+            return .failed
+        }
         // Taken now: by the time the request fails, the task on screen may
         // hold a newer change.
         let before = tasks(in: listId).first { $0.id == task.id } ?? task
@@ -3625,7 +3630,9 @@ final class AppState {
         if let listID {
             targetListIDs = [listID]
         } else if remindsAboutEveryList {
-            targetListIDs = taskLists.map(\.id).filter { taskCacheByListID[$0] != nil }
+            targetListIDs = taskLists.map(\.id).filter { listID in
+                taskCacheByListID[listID] != nil && (isUpToDate(listID) || isOnScreen(listID))
+            }
         } else {
             for pane in visiblePanes {
                 if let id = pane.selectedListId, !targetListIDs.contains(id) {
@@ -3644,6 +3651,18 @@ final class AppState {
             else { continue }
             await dueDateNotificationService.syncNotifications(for: tasks(in: targetListID), in: list)
         }
+    }
+
+    /// Whether a list's tasks came from Google, in this session and since the
+    /// connection last returned. An older copy may have tasks that were
+    /// finished elsewhere, so it gives no new reminders: the sweep syncs the
+    /// list once it is fetched.
+    private func isUpToDate(_ listID: String) -> Bool {
+        !savedOnlyListIDs.contains(listID) && !staleListIDs.contains(listID)
+    }
+
+    private func isOnScreen(_ listID: String) -> Bool {
+        visiblePanes.contains { $0.selectedListId == listID }
     }
 
     /// Lists deleted elsewhere are never synced again, so their reminders
