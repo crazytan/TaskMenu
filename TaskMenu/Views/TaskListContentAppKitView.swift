@@ -83,6 +83,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// The pane's tasks at render time, so the row menu can tell which Move
     /// commands apply without reaching back into `AppState`.
     private var moveCommandTasks: [TaskItem] = []
+    /// The tasks of the list a task is in.
+    private var siblingTasks: (TaskItem) -> [TaskItem] = { _ in [] }
     /// Set by a Move command: the row that should stay selected once the list
     /// re-renders in its new order.
     private var taskIDToKeepSelected: String?
@@ -193,7 +195,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             )
         }
         let holdKey = [
-            pane.selectedListId ?? "",
+            pane.selectionID ?? "",
             pane.searchText,
             pane.sortOrder.rawValue,
             String(pane.isSortReversed),
@@ -219,6 +221,10 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         allowsAddingSubtasks = appState.savedView(in: pane)?.show.isFlat != true
         rootsReversed = pane.isSortReversed
         moveCommandTasks = pane.tasks
+        siblingTasks = { [weak appState, weak pane] task in
+            guard let appState, let pane else { return [] }
+            return appState.siblingTasks(ofTaskID: task.id, in: pane)
+        }
         // Collapse state is ignored while searching so matching subtasks stay visible.
         let newCollapsedTaskIDs = isSearching ? [] : pane.collapsedTaskIDs
         self.expandedCompletedSubtaskParentIDs = expandedCompletedSubtaskParentIDs
@@ -335,7 +341,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             var changed = [task]
             if completed {
                 // `AppState.toggleTask` completes these with their parent.
-                let children = moveCommandTasks.filter {
+                // A view may not show them.
+                let children = siblingTasks(task).filter {
                     $0.parent == task.id && !(shownCompletion[$0.id] ?? $0.isCompleted)
                 }
                 childrenTickedWithParent[task.id] = children

@@ -3032,7 +3032,8 @@ final class AppState {
     /// or was deleted while its row was still on screen.
     func setTask(_ task: TaskItem, completed: Bool, in pane: TaskListPane? = nil) async {
         let taskID = currentTaskID(task.id)
-        let current = (pane ?? primaryPane).tasks.first { $0.id == taskID }
+        // Looked up in its list: a view may show it no longer.
+        let current = siblingTasks(ofTaskID: taskID, in: pane ?? primaryPane).first { $0.id == taskID }
         guard let current, current.isCompleted != completed else { return }
         await toggleTask(task, in: pane)
     }
