@@ -116,6 +116,88 @@ final class FixedViewsInterfaceTests: SeveralAccountsTestCase {
         XCTAssertEqual(font?.pointSize ?? 0, 17.25, accuracy: 0.01)
     }
 
+    /// The text under a task's title in a view: its list's name, then its notes.
+    private func lineUnderTitle(of title: String, on page: TaskListAppKitViewController) throws -> (
+        label: NSTextField, rowHeight: CGFloat
+    ) {
+        let outline = try XCTUnwrap(subviews(TaskListOutlineView.self, in: page.view).first)
+        for row in 0..<outline.numberOfRows {
+            guard let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: true) else { continue }
+            let labels = subviews(NSTextField.self, in: cell)
+            guard labels.contains(where: { $0.stringValue == title }) else { continue }
+            cell.layoutSubtreeIfNeeded()
+            let label = try XCTUnwrap(labels.first { $0.accessibilityLabel()?.hasPrefix("List: ") == true })
+            XCTAssertTrue(cell.bounds.contains(label.frame), "\(title): the text leaves the row")
+            return (label, outline.rect(ofRow: row).height)
+        }
+        return try XCTUnwrap(nil, "no row named \(title)")
+    }
+
+    private func resize(_ page: TaskListAppKitViewController, width: CGFloat) {
+        page.view.window?.setContentSize(NSSize(width: width, height: 480))
+        page.view.window?.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    private nonisolated static let longNotes = String(repeating: "Ask about the invoice and the delivery date. ", count: 12)
+
+    func testAWideViewShowsMoreOfTheNotesAfterTheListName() async throws {
+        await api.changeElsewhere("t2", in: "list1") { $0.notes = Self.longNotes }
+        let (_, page) = try await makePage(showing: .today)
+
+        for (width, lines) in [(320, 1), (400, 2), (560, 3), (400, 2), (320, 1)] as [(CGFloat, Int)] {
+            resize(page, width: width)
+
+            let long = try lineUnderTitle(of: "Call Sam", on: page)
+            XCTAssertEqual(long.label.maximumNumberOfLines, lines, "\(width)")
+            XCTAssertEqual(long.rowHeight, TaskRowNotesPreviewLayout.rowHeight(previewLines: lines), "\(width)")
+            XCTAssertTrue(long.label.stringValue.hasPrefix("Inbox  –  Ask about the invoice"), "\(width)")
+
+            let short = try lineUnderTitle(of: "Draft plan", on: page)
+            XCTAssertEqual(short.label.maximumNumberOfLines, 1, "\(width)")
+            XCTAssertEqual(short.rowHeight, TaskRowNotesPreviewLayout.rowHeight(previewLines: 1), "\(width)")
+            XCTAssertEqual(short.label.stringValue, "Projects", "\(width)")
+        }
+    }
+
+    /// The list's name counts when the lines are measured: these notes fit on
+    /// one line without it.
+    func testTheListNameCountsTowardsTheLines() async throws {
+        await api.changeElsewhere("t2", in: "list1") { $0.notes = "Ask" }
+        let (state, page) = try await makePage(showing: .today)
+        resize(page, width: 560)
+        let label = try lineUnderTitle(of: "Call Sam", on: page).label
+        let font = try XCTUnwrap(label.attributedStringValue.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+        var notes = "Ask"
+        while (notes + " a").size(withAttributes: [.font: font]).width < label.frame.width - 20 { notes += " a" }
+        let longer = notes
+        await api.changeElsewhere("t2", in: "list1") { $0.notes = longer }
+
+        await state.refreshTasks()
+        await waitUntil { (try? self.lineUnderTitle(of: "Call Sam", on: page).label.maximumNumberOfLines) == 2 }
+
+        let row = try lineUnderTitle(of: "Call Sam", on: page)
+        XCTAssertEqual(row.label.maximumNumberOfLines, 2)
+        XCTAssertEqual(row.rowHeight, TaskRowNotesPreviewLayout.rowHeight(previewLines: 2))
+    }
+
+    func testWithoutNotesPreviewsAViewStillNamesTheLists() async throws {
+        await api.changeElsewhere("t2", in: "list1") { $0.notes = Self.longNotes }
+        let (state, page) = try await makePage(showing: .today)
+        resize(page, width: 560)
+
+        state.notesPreviewEnabled = false
+        await waitUntil { (try? self.lineUnderTitle(of: "Call Sam", on: page).label.stringValue) == "Inbox" }
+
+        for width in [560, 400, 320] as [CGFloat] {
+            resize(page, width: width)
+            let row = try lineUnderTitle(of: "Call Sam", on: page)
+            XCTAssertEqual(row.label.stringValue, "Inbox", "\(width)")
+            XCTAssertEqual(row.label.toolTip, "Inbox", "\(width)")
+            XCTAssertEqual(row.label.maximumNumberOfLines, 1, "\(width)")
+            XCTAssertEqual(row.rowHeight, TaskRowNotesPreviewLayout.rowHeight(previewLines: 1), "\(width)")
+        }
+    }
+
     func testANewTextSizeKeepsASubtaskBeingTypedInAll() async throws {
         let (state, page) = try await makePage(showing: .all)
         let content = try XCTUnwrap(subviews(TaskListContentView.self, in: page.view).first)
