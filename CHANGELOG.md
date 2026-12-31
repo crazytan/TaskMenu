@@ -13,6 +13,7 @@
 - **Text size** — make the text of your task lists and the task editor bigger or smaller, from 80% to 150%, with ⌘+, ⌘− and ⌘0 or in Settings > Tasks. It is remembered, and the widget keeps its own size.
 - **Longer notes previews** — a wider list shows more of a task's notes under its title: up to two lines from 400 points, up to three from 560. At the usual size it stays one line.
 - **Open tasks per list** — the list picker shows how many open tasks each list has, subtasks included.
+- **Extra Large widget** — a wide desktop widget that shows a long list in two columns, keeping a task and its subtasks together when they fit.
 
 ### Changed
 - **Shorter "…" menu** — it now has only Settings, Support TaskMenu and Quit. To leave your account, use Disconnect in Settings > Account. To leave the demo, use Exit Demo at the top of the list.

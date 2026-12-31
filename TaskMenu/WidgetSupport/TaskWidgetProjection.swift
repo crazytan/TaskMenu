@@ -7,6 +7,8 @@ enum TaskWidgetProjectionConstants {
     static let smallRowBudget = 3
     static let mediumRowBudget = 6
     static let largeRowBudget = 10
+    /// In two columns.
+    static let extraLargeRowBudget = 24
 }
 
 /// Compact due-date presentation bucket for one row. Computed with the
@@ -44,6 +46,95 @@ struct TaskWidgetProjectedList: Sendable, Equatable {
     let rows: [TaskWidgetProjectedRow]
     /// Count backing the "+N more" affordance. Zero when everything fit.
     let remainderCount: Int
+}
+
+/// Where a list breaks between the two columns of the Extra Large widget.
+/// Works from estimated row heights; the view still measures the real columns.
+enum TaskWidgetColumns {
+    // Measured with `TaskListWidgetView`'s fonts, where a row with a due date
+    // has a second line. They vary by half a point with the version of macOS.
+    // Update them with the fonts.
+    static let datedRowHeight: Double = 32.75
+    static let undatedRowHeight: Double = 21.5
+    static let rowSpacing: Double = 4
+    /// What parting a task from its subtasks costs, so it happens only when
+    /// a group is too tall to stay in one column.
+    private static let splitGroupPenalty: Double = 60
+
+    static func height(of rows: some Collection<TaskWidgetProjectedRow>) -> Double {
+        rows.reduce(0) { $0 + ($1.dueTreatment == .undated ? undatedRowHeight : datedRowHeight) }
+            + rowSpacing * Double(max(rows.count - 1, 0))
+    }
+
+    /// How many of `rows` go in the first column: the break that keeps the
+    /// taller column shortest, the first column being the longer one when it
+    /// can. `footerHeight` is what follows the rows in the second column.
+    static func firstColumnCount(of rows: [TaskWidgetProjectedRow], footerHeight: Double) -> Int {
+        guard rows.count > 1 else { return rows.count }
+        var best = (count: rows.count, cost: Double.infinity)
+        for count in 1..<rows.count {
+            let cost = max(height(of: rows.prefix(count)), height(of: rows.dropFirst(count)) + footerHeight)
+                + (rows[count].isSubtask ? splitGroupPenalty : 0)
+            if cost <= best.cost { best = (count, cost) }
+        }
+        return best.count
+    }
+}
+
+/// One way to lay out the first `visibleCount` rows of the Extra Large
+/// widget: in one column, or with the first `firstColumnCount` of them in the
+/// first of two.
+struct TaskWidgetArrangement: Hashable, Sendable {
+    let visibleCount: Int
+    var firstColumnCount: Int? = nil
+
+    /// How far the estimated height of a layout may be from the real one.
+    static let tolerance: Double = 10
+    /// The header is 19 to 23, and 6 parts it from the rows.
+    private static let headerHeight: Double = 26
+    private static let footerSpacing: Double = 6
+    private static let footerLineHeight: Double = 15
+
+    /// The few layouts to measure in `height`, from the most rows to none;
+    /// the last one, without rows, always fits. Two columns only once the
+    /// rows do not fit in one. `ViewThatFits` builds every layout it is
+    /// given, so one per possible row count would mean some 300 rows here.
+    /// Instead, the heights are estimated first, and only the layouts that
+    /// may fit are measured, down to the first that fits even if the estimate
+    /// is off by `tolerance`. `remainderCount` is what the row budget left out.
+    static func candidates(
+        rows: [TaskWidgetProjectedRow], remainderCount: Int, showsLastUpdated: Bool, height: Double
+    ) -> [TaskWidgetArrangement] {
+        func footerHeight(visibleCount: Int) -> Double {
+            let lines = (showsLastUpdated ? 1 : 0) + (remainderCount + rows.count - visibleCount > 0 ? 1 : 0)
+            return lines == 0 ? 0 : footerSpacing + footerLineHeight * Double(lines)
+        }
+        func estimatedHeight(_ arrangement: TaskWidgetArrangement) -> Double {
+            let visible = rows.prefix(arrangement.visibleCount)
+            let first = arrangement.firstColumnCount ?? 0
+            let content = max(
+                TaskWidgetColumns.height(of: visible.prefix(first)),
+                TaskWidgetColumns.height(of: visible.dropFirst(first)) + footerHeight(visibleCount: arrangement.visibleCount)
+            )
+            return headerHeight + content
+        }
+
+        var all = [TaskWidgetArrangement(visibleCount: rows.count)]
+        for count in stride(from: rows.count, to: 1, by: -1) {
+            all.append(TaskWidgetArrangement(visibleCount: count, firstColumnCount: TaskWidgetColumns.firstColumnCount(
+                of: Array(rows.prefix(count)), footerHeight: footerHeight(visibleCount: count)
+            )))
+        }
+        if rows.count > 1 { all.append(TaskWidgetArrangement(visibleCount: 1)) }
+        var measured: [TaskWidgetArrangement] = []
+        for arrangement in all where arrangement.visibleCount > 0 {
+            let estimate = estimatedHeight(arrangement)
+            guard estimate <= height + tolerance else { continue }
+            measured.append(arrangement)
+            if estimate <= height - tolerance { break }
+        }
+        return measured + [TaskWidgetArrangement(visibleCount: 0)]
+    }
 }
 
 /// Turns a list's minimized, unordered task cache into the rows one widget

@@ -16,6 +16,6 @@ struct TaskListWidget: Widget {
         }
         .configurationDisplayName("TaskMenu")
         .description("View and complete a Google Tasks list from your desktop.")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
     }
 }

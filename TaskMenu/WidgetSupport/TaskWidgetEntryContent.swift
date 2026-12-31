@@ -51,7 +51,7 @@ struct TaskWidgetEntryContent: Sendable, Equatable {
             return DateFormatting.formatGoogleTaskDueDate(date, calendar: calendar)
         }
 
-        let sampleTasks: [TaskWidgetTaskSnapshot] = [
+        var sampleTasks: [TaskWidgetTaskSnapshot] = [
             TaskWidgetTaskSnapshot(id: "sample-1", title: "Draft the quarterly outline", due: due(-1), position: "00001"),
             TaskWidgetTaskSnapshot(id: "sample-2", title: "Reply to Sam about the offsite", due: due(0), position: "00002"),
             TaskWidgetTaskSnapshot(id: "sample-3", title: "Book the dentist appointment", position: "00003"),
@@ -59,6 +59,17 @@ struct TaskWidgetEntryContent: Sendable, Equatable {
             TaskWidgetTaskSnapshot(id: "sample-4", title: "Pack for the trip", due: due(1), position: "00004"),
             TaskWidgetTaskSnapshot(id: "sample-5", title: "Review the open pull request", position: "00005"),
         ]
+        if rowBudget > TaskWidgetProjectionConstants.largeRowBudget {
+            // Enough to show the Extra Large widget's two columns.
+            sampleTasks += [
+                TaskWidgetTaskSnapshot(id: "sample-6", title: "Plan the team dinner", due: due(3), position: "00006"),
+                TaskWidgetTaskSnapshot(id: "sample-6a", title: "Ask about food allergies", parent: "sample-6", position: "00001"),
+                TaskWidgetTaskSnapshot(id: "sample-6b", title: "Reserve a table", parent: "sample-6", position: "00002"),
+                TaskWidgetTaskSnapshot(id: "sample-7", title: "Return the library books", due: due(5), position: "00007"),
+                TaskWidgetTaskSnapshot(id: "sample-8", title: "Update the shared calendar", position: "00008"),
+                TaskWidgetTaskSnapshot(id: "sample-9", title: "Renew the parking permit", due: due(9), position: "00009"),
+            ]
+        }
         let projection = TaskWidgetProjection.project(
             tasks: sampleTasks,
             sortOrder: .myOrder,

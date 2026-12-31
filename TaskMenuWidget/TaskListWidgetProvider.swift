@@ -30,6 +30,7 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
         switch family {
         case .systemSmall: TaskWidgetProjectionConstants.smallRowBudget
         case .systemLarge: TaskWidgetProjectionConstants.largeRowBudget
+        case .systemExtraLarge: TaskWidgetProjectionConstants.extraLargeRowBudget
         default: TaskWidgetProjectionConstants.mediumRowBudget
         }
     }

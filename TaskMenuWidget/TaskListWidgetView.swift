@@ -13,16 +13,17 @@ struct TaskListWidgetView: View {
     }
 
     var body: some View {
-        ViewThatFits(in: .vertical) {
-            // Measure complete layouts, including due dates and the remainder
-            // footer. A family row budget alone cannot predict their height.
-            ForEach((0...rowCount).reversed(), id: \.self) { visibleCount in
-                VStack(alignment: .leading, spacing: 6) {
-                    header
-                    content(visibleCount: visibleCount)
-                    footer(hiddenRows: rowCount - visibleCount)
+        Group {
+            if entry.family == .systemExtraLarge {
+                extraLargeLayout
+            } else {
+                ViewThatFits(in: .vertical) {
+                    // Measure complete layouts, including due dates and the remainder
+                    // footer. A family row budget alone cannot predict their height.
+                    ForEach((0...rowCount).reversed(), id: \.self) { visibleCount in
+                        singleColumn(visibleCount: visibleCount)
+                    }
                 }
-                .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.vertical, 2)
@@ -34,6 +35,59 @@ struct TaskListWidgetView: View {
             Color(uiColor: .systemBackground)
             #endif
         }
+    }
+
+    private func singleColumn(visibleCount: Int) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            header
+            content(visibleCount: visibleCount)
+            footer(hiddenRows: rowCount - visibleCount)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    // MARK: Extra Large — two columns, once the rows do not fit in one.
+
+    private var extraLargeLayout: some View {
+        GeometryReader { geometry in
+            ViewThatFits(in: .vertical) {
+                ForEach(arrangements(height: geometry.size.height), id: \.self) { arrangement in
+                    if let firstCount = arrangement.firstColumnCount, let projection = entry.content.projection {
+                        twoColumns(projection.rows.prefix(arrangement.visibleCount), firstCount: firstCount)
+                    } else {
+                        singleColumn(visibleCount: arrangement.visibleCount)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+
+    private func arrangements(height: CGFloat) -> [TaskWidgetArrangement] {
+        var showsLastUpdated = false
+        if case .stale = entry.content.status { showsLastUpdated = true }
+        return TaskWidgetArrangement.candidates(
+            rows: rowCount == 0 ? [] : entry.content.projection?.rows ?? [],
+            remainderCount: entry.content.projection?.remainderCount ?? 0,
+            showsLastUpdated: showsLastUpdated,
+            height: height
+        )
+    }
+
+    private func twoColumns(_ visibleRows: ArraySlice<TaskWidgetProjectedRow>, firstCount: Int) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            header
+            HStack(alignment: .top, spacing: 24) {
+                rows(visibleRows.prefix(firstCount))
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                VStack(alignment: .leading, spacing: 6) {
+                    rows(visibleRows.dropFirst(firstCount))
+                    footer(hiddenRows: rowCount - visibleRows.count)
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var rowCount: Int {
@@ -78,7 +132,7 @@ struct TaskListWidgetView: View {
                 if projection.rows.isEmpty {
                     messageBody(systemImage: "checkmark.circle", text: "No open tasks — nice work")
                 } else {
-                    rows(projection, visibleCount: visibleCount)
+                    rows(projection.rows.prefix(visibleCount))
                 }
             } else {
                 messageBody(systemImage: "tray", text: "Open TaskMenu to load this list")
@@ -104,16 +158,16 @@ struct TaskListWidgetView: View {
         }
     }
 
-    private func rows(_ projection: TaskWidgetProjectedList, visibleCount: Int) -> some View {
+    private func rows(_ rows: ArraySlice<TaskWidgetProjectedRow>) -> some View {
         let listID = entry.content.listID ?? ""
-        return VStack(alignment: .leading, spacing: 4) {
-            ForEach(projection.rows.prefix(visibleCount)) { row in
+        return VStack(alignment: .leading, spacing: TaskWidgetColumns.rowSpacing) {
+            ForEach(rows) { row in
                 TaskListWidgetRowView(row: row, listID: listID, deepLinkURL: deepLinkURL)
             }
         }
     }
 
-    // MARK: Footer — "Last updated" (medium/large only) and "+N more".
+    // MARK: Footer — "Last updated" (every family but small) and "+N more".
 
     @ViewBuilder
     private func footer(hiddenRows: Int) -> some View {
@@ -236,8 +290,9 @@ private struct CompletionCircleStyle: ToggleStyle {
 #if DEBUG
 /// Fixture builders for previews only — never used by production code.
 /// Required states per `implementation-spec.md`: signed-out, empty,
-/// offline-cache, overdue, subtasks, and truncated, across all three
-/// families, plus list-unavailable and no-cache for completeness.
+/// offline-cache, overdue, subtasks, and truncated, across the first three
+/// families, plus list-unavailable and no-cache for completeness, and two
+/// columns for Extra Large.
 private enum WidgetPreviewFixture {
     static let listID = "preview-list"
     static let listTitle = "Personal"
@@ -314,7 +369,7 @@ private enum WidgetPreviewFixture {
     }
 
     static func truncated(_ family: WidgetFamily) -> TaskListWidgetEntry {
-        let tasks = (1...12).map { index in
+        let tasks = (1...30).map { index in
             TaskWidgetTaskSnapshot(
                 id: "\(index)",
                 title: "Follow up on item number \(index) from the planning meeting",
@@ -434,6 +489,24 @@ private enum WidgetPreviewFixture {
     TaskListWidget()
 } timeline: {
     WidgetPreviewFixture.truncated(.systemLarge)
+}
+
+#Preview("Subtasks — Extra Large", as: .systemExtraLarge) {
+    TaskListWidget()
+} timeline: {
+    WidgetPreviewFixture.subtasks(.systemExtraLarge)
+}
+
+#Preview("Truncated — Extra Large", as: .systemExtraLarge) {
+    TaskListWidget()
+} timeline: {
+    WidgetPreviewFixture.truncated(.systemExtraLarge)
+}
+
+#Preview("Sample — Extra Large", as: .systemExtraLarge) {
+    TaskListWidget()
+} timeline: {
+    TaskListWidgetEntry.placeholder(family: .systemExtraLarge)
 }
 
 #Preview("List Unavailable — Medium", as: .systemMedium) {

@@ -45,6 +45,9 @@ final class TaskWidgetProviderTests: XCTestCase {
     func testPlaceholderSampleIsFaithfulToRowBudget() {
         let small = TaskWidgetEntryContent.placeholderSample(rowBudget: TaskWidgetProjectionConstants.smallRowBudget)
         XCTAssertLessThanOrEqual(small.projection?.rows.count ?? .max, TaskWidgetProjectionConstants.smallRowBudget)
+
+        let extraLarge = TaskWidgetEntryContent.placeholderSample(rowBudget: TaskWidgetProjectionConstants.extraLargeRowBudget)
+        XCTAssertEqual(extraLarge.projection?.rows.count, 12, "enough to fill two columns")
     }
 
     // MARK: Cached (gallery/preview) content — never touches the network
