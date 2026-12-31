@@ -129,7 +129,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// Identifies the list/search/sort context of the last render; a context
     /// switch (different list, search keystroke, sort or reverse change)
     /// re-renders without row animations.
-    private var lastRenderViewDay: Date?
+    private var lastRenderDay: Date?
     /// How many tasks Completed draws; more after each "Show Older".
     private var completedRowsShown = TaskListContentView.completedRowLimit
     private var lastCompletedRowsShown = TaskListContentView.completedRowLimit
@@ -256,21 +256,23 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         }
         formatsMarkdownPreviews = appState.markdownNotesEnabled
         let changesTextSize = hasRenderedOnce && newTextScale != textScale
-        // Neither is something the user did in the list.
+        // Rows say "Today": a popover pinned open can see midnight pass.
+        let day = pane.viewDay ?? Calendar.current.startOfDay(for: Date())
+        // None of these is something the user did in the list.
         let keepsPlace = changesTextSize || completedRowsShown > lastCompletedRowsShown
-            || (hasRenderedOnce && lastRenderViewDay != nil && pane.viewDay != nil && lastRenderViewDay != pane.viewDay)
-        lastRenderViewDay = pane.viewDay
+            || (hasRenderedOnce && lastRenderDay != nil && lastRenderDay != day)
+        lastRenderDay = day
         lastCompletedRowsShown = completedRowsShown
         textScale = newTextScale
 
         // The previews setting is in the key so turning previews on or off
         // reloads every row (and its height) instead of diffing; so is the
         // text size, and the reverse flag, which reorders every root like a
-        // sort change does. A view's day too: every row may name its date
+        // sort change does. The day too: every row may name its date
         // differently. And the older tasks of Completed, 200 at a time.
         let contextKey = [
             pane.selectionID ?? "",
-            pane.viewDay.map { String($0.timeIntervalSinceReferenceDate) } ?? "",
+            String(day.timeIntervalSinceReferenceDate),
             pane.searchText,
             String(completedRowsShown),
             pane.sortOrder.rawValue,
