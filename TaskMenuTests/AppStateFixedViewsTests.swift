@@ -359,4 +359,175 @@ final class AppStateFixedViewsTests: SeveralAccountsTestCase {
         XCTAssertEqual(state.tasks, [])
         XCTAssertNil(userDefaults.string(forKey: Constants.UserDefaults.primarySelectedListIdKey))
     }
+
+    // MARK: - Refreshing many lists
+
+    private final class Clock: @unchecked Sendable { var now = Date() }
+
+    /// "a" to "d" are fetched first, "list3" and "list4" (the other account)
+    /// after them.
+    private func showingSixLists(
+        _ view: FixedView, clock: Clock = Clock(), notifications: TestDueDateNotificationService = .init()
+    ) async -> AppState {
+        api = ServerTasksAPI(
+            taskLists: ["a", "b", "c", "d"].map { Self.list($0, $0) },
+            tasksByListID: ["a": [dated("in a", 0)], "b": [dated("in b", 0)]]
+        )
+        secondAPI = ServerTasksAPI(
+            taskLists: [Self.list("list3", "Inbox"), Self.list("list4", "Plans")],
+            tasksByListID: ["list3": [dated("in 3", 0)], "list4": [dated("in 4", 0)]]
+        )
+        provider.apis["222"] = secondAPI
+        let state = makeAccountsState(notifications: notifications, currentDate: { clock.now })
+        await state.loadTaskLists()
+        await state.selectView(view.id)
+        return state
+    }
+
+    private func fetchCount() async -> Int {
+        let first = await api.fetches.count
+        let second = await secondAPI.fetches.count
+        return first + second
+    }
+
+    func testARefreshIsDrawnOnce() async {
+        let state = await showingSixLists(.today)
+        let before = state.rootTasks.map(\.title)
+        XCTAssertEqual(before, ["in a", "in b", "in 3", "in 4"], "known tasks show at once")
+        await api.editElsewhere("in a", in: "a", title: "changed a")
+        await secondAPI.editElsewhere("in 3", in: "list3", title: "changed 3")
+        await secondAPI.pauseFetch(ofList: "list4")
+
+        let refresh = Task { await state.refreshTasks() }
+        await waitUntil { state.cachedTasks(forListID: "list3")?.first?.title == "changed 3" }
+        XCTAssertEqual(state.rootTasks.map(\.title), before, "not for each list")
+
+        for _ in 0..<50 where state.rootTasks.first?.title != "changed a" {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertEqual(state.rootTasks.first?.title, "changed a")
+        XCTAssertTrue(state.primaryPane.isLoading, "a list that hangs doesn't hold back the others for long")
+        await secondAPI.resume()
+        await refresh.value
+        XCTAssertEqual(state.rootTasks.map(\.title), ["changed a", "in b", "changed 3", "in 4"])
+    }
+
+    func testOpeningThePopoverLeavesRecentlyFetchedListsAlone() async {
+        let clock = Clock()
+        let state = await showingSixLists(.today, clock: clock)
+        let first = await fetchCount()
+        XCTAssertEqual(first, 6)
+
+        await state.refreshForMenuPresentation()
+        await state.selectView(FixedView.all.id)
+        let opened = await fetchCount()
+        XCTAssertEqual(opened, 6)
+
+        await state.refreshTasks()
+        let refreshed = await fetchCount()
+        XCTAssertEqual(refreshed, 12, "the Refresh button asks for all of them")
+
+        clock.now += 6 * 60
+        await state.refreshForMenuPresentation()
+        let later = await fetchCount()
+        XCTAssertEqual(later, 18)
+    }
+
+    func testAnOfflineEditDuringARefreshStaysOnScreen() async throws {
+        let state = await showingSixLists(.today)
+        await api.pauseFetch(ofList: "a")
+        let refresh = Task { await state.refreshTasks() }
+        await waitUntil { [api] in await api!.isPaused }
+
+        monitor.send(false)
+        await state.toggleTask(try task("in 4", in: state))
+        await api.resume()
+        await refresh.value
+
+        XCTAssertEqual(state.pendingEditCount, 1)
+        XCTAssertFalse(rows(state).contains("in 4"))
+        monitor.send(true)
+        await state.waitForPendingEditSync()
+        XCTAssertFalse(rows(state).contains("in 4"))
+    }
+
+    /// The lists left out because of the edit were not fetched: the
+    /// connection is gone, not one list's answer.
+    func testLosingTheConnectionDuringARefreshBlamesNoList() async throws {
+        let state = await showingSixLists(.today)
+        await api.setOffline(true)
+        await secondAPI.setOffline(true)
+        await api.pauseFetch(ofList: "a")
+        let refresh = Task { await state.refreshTasks() }
+        await waitUntil { [api] in await api!.isPaused }
+        await state.toggleTask(try task("in 4", in: state))
+        XCTAssertEqual(state.pendingEditCount, 1)
+        await api.resume()
+        await refresh.value
+
+        XCTAssertNotEqual(state.errorMessage?.hasPrefix("Couldn’t refresh"), true, state.errorMessage ?? "")
+    }
+
+    func testAMoveOnItsWayStaysOnScreen() async throws {
+        let state = await showingSixLists(.today)
+        await api.pauseFetch(ofList: "a")
+        let refresh = Task { await state.refreshTasks() }
+        await waitUntil { [api] in await api!.isPaused }
+
+        await secondAPI.pause(beforeWrite: 1)
+        let moved = try task("in 3", in: state)
+        let move = Task { await state.moveTask(moved, toList: "list4") }
+        await waitUntil { [secondAPI] in await secondAPI!.isPaused }
+        await api.resume()
+        await refresh.value
+        XCTAssertEqual(state.listID(ofTaskID: "in 3", in: state.primaryPane), "list4")
+
+        await secondAPI.resume()
+        await move.value
+        XCTAssertEqual(state.listID(ofTaskID: "in 3", in: state.primaryPane), "list4")
+        XCTAssertEqual(rows(state).filter { $0 == "in 3" }.count, 1)
+    }
+
+    // MARK: - Reminders
+
+    /// A task finished on the phone since must not remind.
+    func testAViewsOldCopiesGiveNoReminders() async {
+        for coversEveryList in [true, false] {
+            await secondAPI.setOffline(false)
+            _ = await showing(.today)
+            // The next launch, without the second account.
+            await secondAPI.setOffline(true)
+            let service = TestDueDateNotificationService()
+            let state = makeAccountsState(notifications: service)
+            state.remindsAboutEveryList = coversEveryList
+            XCTAssertTrue(rows(state).contains("other today"), "shown from the saved copy")
+
+            await state.bootstrapSignedInState()
+            await waitUntil { await service.syncCalls.contains { $0.list.id == "list1" } }
+            state.dueDateNotificationsEnabled = false
+            state.dueDateNotificationsEnabled = true
+            await state.addTask(title: "New")
+
+            let lists = await Set(service.syncCalls.map(\.list.id))
+            XCTAssertTrue(lists.isSuperset(of: ["list1", "list2"]))
+            XCTAssertFalse(lists.contains("list3"))
+            state.dueDateNotificationsEnabled = false
+        }
+    }
+
+    func testATaskAddedOfflineInTodayGetsItsReminder() async throws {
+        let service = TestDueDateNotificationService()
+        let state = makeAccountsState(notifications: service)
+        await state.loadTaskLists()
+        await state.selectView(FixedView.today.id)
+        monitor.send(false)
+
+        let result = await state.addTask(title: "Added offline")
+
+        let added = try XCTUnwrap(result)
+        await waitUntil { await service.syncCalls.contains { $0.tasks.contains { $0.id == added.id } } }
+        let dayAfter = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 3, to: Date()))
+        let chosen = await state.addTask(title: "Later", dueDate: dayAfter)
+        XCTAssertEqual(chosen?.dueDate.map { Calendar.current.isDate($0, inSameDayAs: dayAfter) }, true, "the chosen date wins")
+    }
 }

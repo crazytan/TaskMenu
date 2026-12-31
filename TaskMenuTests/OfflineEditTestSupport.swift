@@ -127,6 +127,17 @@ actor ServerTasksAPI: TasksAPIProtocol {
     }
 
     /// Deletes a task the way another device would.
+    func addElsewhere(
+        _ taskID: String, in listID: String, updated: String, isCompleted: Bool = true, dueDate: Date? = nil
+    ) {
+        var task = TaskItem(
+            id: taskID, title: taskID, notes: nil, status: isCompleted ? .completed : .needsAction, due: nil,
+            selfLink: nil, parent: nil, position: nil, updated: updated
+        )
+        task.dueDate = dueDate
+        tasksByListID[listID, default: []].append(task)
+    }
+
     func deleteElsewhere(_ taskID: String, in listID: String) {
         tasksByListID[listID]?.removeAll { $0.id == taskID }
     }
@@ -269,6 +280,8 @@ actor ServerTasksAPI: TasksAPIProtocol {
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
         fetches.append(listId)
         if let fetchError { throw fetchError }
+        // A lost connection can take a while to be noticed.
+        if isOffline { await pauseIfAsked(fetching: listId) }
         try failIfOffline()
         guard taskLists.contains(where: { $0.id == listId }) else {
             throw APIError.serverError(404, nil)

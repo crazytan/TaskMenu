@@ -17,7 +17,7 @@ final class TaskListAppKitViewController: NSViewController {
     private var dayChangeObserver: (any NSObjectProtocol)?
     /// A task Google refused after this pane moved to another list: it goes
     /// back in the add field once its own list is shown again.
-    private var refusedDraft: (listID: String?, draft: TaskQuickAddDraft)?
+    private var refusedDraft: (selectionID: String?, draft: TaskQuickAddDraft)?
 
     private var showCompleted = false
     private var expandedCompletedSubtaskParentIDs: Set<String> = []
@@ -293,11 +293,11 @@ final class TaskListAppKitViewController: NSViewController {
             guard let self else { return }
             // Clear any active filter so the new task is visible and can flash.
             pane.searchText = ""
-            let listID = pane.selectedListId
+            let selectionID = pane.selectionID
             Task { [weak self] in
                 guard let self else { return }
                 guard let task = await appState.addTask(title: draft.title, dueDate: draft.dueDate, in: pane) else {
-                    refusedDraft = (listID, draft)
+                    refusedDraft = (selectionID, draft)
                     restoreRefusedDraft()
                     return
                 }
@@ -1046,7 +1046,7 @@ final class TaskListAppKitViewController: NSViewController {
     }
 
     private func restoreRefusedDraft() {
-        guard let refusedDraft, refusedDraft.listID == pane.selectedListId else { return }
+        guard let refusedDraft, refusedDraft.selectionID == pane.selectionID else { return }
         self.refusedDraft = nil
         quickAddView.restore(refusedDraft.draft)
     }
@@ -1087,6 +1087,7 @@ final class TaskListAppKitViewController: NSViewController {
             _ = pane.selectedListId
             _ = pane.selectedViewID
             _ = pane.viewListIDByTaskID
+            _ = pane.viewDay
             _ = pane.tasks
             _ = pane.collapsedTaskIDs
             _ = pane.searchText

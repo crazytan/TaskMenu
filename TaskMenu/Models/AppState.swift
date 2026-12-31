@@ -883,7 +883,7 @@ final class AppState {
         pane.selectedViewID = id
         userDefaults.set(Self.viewSelectionPrefix + id.uuidString, forKey: Self.selectedListIdKey(for: pane.id))
         rebuildView(in: pane)
-        await refreshTasks(in: pane)
+        await refreshTasks(in: pane, skippingRecent: true)
     }
 
     /// Fills every visible view from the lists' caches. Runs whenever those
@@ -907,7 +907,32 @@ final class AppState {
         }
         if pane.viewListIDByTaskID != listIDByTaskID { pane.viewListIDByTaskID = listIDByTaskID }
         if pane.tasks != merged { pane.tasks = merged }
+        // The same tasks are under other headings the next day.
+        let today = Calendar.current.startOfDay(for: now)
+        if pane.viewDay != today { pane.viewDay = today }
     }
+
+    /// Draws a refresh once, not for each list that arrives: a view of many
+    /// tasks takes a while. A slow one shows what it has every second.
+    private func rebuildViewsSoon() {
+        guard viewRebuildTask == nil else { return }
+        viewRebuildTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let self else { return }
+            viewRebuildTask = nil
+            rebuildViews()
+        }
+    }
+
+    private func rebuildViewsNow() {
+        viewRebuildTask?.cancel()
+        viewRebuildTask = nil
+        rebuildViews()
+    }
+
+    @ObservationIgnored private var viewRebuildTask: Task<Void, Never>?
+    /// While a refresh of a view stores one of its lists.
+    @ObservationIgnored private var storesViewAnswer = false
 
     /// Top-level rows of `tasks`: by `pane`'s sort, or by its view's rules.
     private func sortedRoots(of tasks: [TaskItem], in pane: TaskListPane) -> [TaskItem] {
@@ -976,8 +1001,9 @@ final class AppState {
     }
 
     /// Refreshes every list `panes` show, at least one of them a view, a few
-    /// at a time. `rebuildViews()` shows each as it arrives.
-    private func loadViews(in panes: [TaskListPane]) async {
+    /// at a time. `skippingRecent` leaves out a view's lists that were
+    /// fetched in the last few minutes: each is a request.
+    private func loadViews(in panes: [TaskListPane], skippingRecent: Bool) async {
         // Same reason as `loadTaskLists()`: queued edits are sent first.
         if !isDemoMode, !pendingEdits.isEmpty {
             startPendingEditSync()
@@ -987,7 +1013,10 @@ final class AppState {
         for pane in panes {
             pane.taskLoadRequestID += 1
             pane.isLoading = true
-            listIDs += shownListIDs(in: pane).filter { !listIDs.contains($0) }
+            listIDs += shownListIDs(in: pane).filter { listID in
+                !listIDs.contains(listID)
+                    && !(skippingRecent && pane.selectedViewID != nil && wasFetchedRecently(listID))
+            }
         }
         isLoading = true
         let requests = panes.map { (pane: $0, id: $0.taskLoadRequestID) }
@@ -999,28 +1028,39 @@ final class AppState {
         }
 
         var failures: [(listID: String, error: any Error)] = []
+        var fetchedAny = false
         for start in stride(from: 0, to: listIDs.count, by: Self.viewFetchesAtOnce) {
             let batch = listIDs[start..<min(start + Self.viewFetchesAtOnce, listIDs.count)]
             let fetches = batch.map { listID in
-                (listID: listID, error: Task { [weak self] in await self?.fetchIntoCache(listID) })
+                (listID: listID, result: Task { [weak self] in await self?.fetchIntoCache(listID) })
             }
             for fetch in fetches {
-                if let error = await fetch.error.value { failures.append((fetch.listID, error)) }
+                switch await fetch.result.value {
+                case .success: fetchedAny = true
+                case .failure(let error): failures.append((fetch.listID, error))
+                case nil: break
+                }
             }
         }
+        rebuildViewsNow()
         guard isSignedIn, requests.contains(where: { $0.pane.taskLoadRequestID == $0.id }) else { return }
-        await handleViewFailures(failures, fetchedAny: failures.count < listIDs.count)
+        await handleViewFailures(failures, fetchedAny: fetchedAny)
         guard isSignedIn else { return }
         await syncDueDateNotificationsIfNeeded()
     }
 
     private static let viewFetchesAtOnce = 4
 
-    /// Fetches one of a view's lists. Returns what went wrong, if anything.
-    private func fetchIntoCache(_ listID: String) async -> (any Error)? {
+    /// Fetches one of a view's lists. Nil when it wasn't asked for, or is no
+    /// longer needed.
+    private func fetchIntoCache(_ listID: String) async -> Result<Void, any Error>? {
         // Its account may have been removed since the refresh started.
         func isListed() -> Bool { taskLists.contains { $0.id == listID } }
         guard isSignedIn, isListed() else { return nil }
+        // Checked before each: Google's answer would not have a change made
+        // since the refresh started and still on its way there, and would
+        // undo it on screen.
+        guard pendingEdits.isEmpty, !hasUnconfirmedMove(in: listID), !hasUnansweredChange(in: listID) else { return nil }
         let generation = taskStateGeneration
         let requestStartedAt = Date()
         do {
@@ -1028,10 +1068,13 @@ final class AppState {
             // Dropped as in `loadTasks(for:into:)`.
             guard isSignedIn, generation == taskStateGeneration, isListed() else { return nil }
             for pane in visiblePanes where pane.selectedListId == listID { pane.tasks = fetched }
+            storesViewAnswer = true
             cacheFetchedTasks(fetched, for: listID, requestStartedAt: requestStartedAt)
-            return nil
+            storesViewAnswer = false
+            rebuildViewsSoon()
+            return .success(())
         } catch {
-            return isSignedIn && isListed() ? error : nil
+            return isSignedIn && isListed() ? .failure(error) : nil
         }
     }
 
@@ -1131,7 +1174,7 @@ final class AppState {
 
     /// In-memory cache of visible tasks keyed by task list.
     private var taskCacheByListID: [String: [TaskItem]] = [:] {
-        didSet { rebuildViews() }
+        didSet { if !storesViewAnswer { rebuildViews() } }
     }
     /// Lists whose locally known tasks are not the list: a cache entry seeded
     /// by `moveTask(_:toList:)` before the list was ever fetched (only the
@@ -2565,16 +2608,20 @@ final class AppState {
     }
 
     private func fetchPickerCounts() async {
-        let now = currentDate()
-        let listIDs = taskLists.map(\.id).filter { listID in
-            guard !PendingEditQueue.isTemporaryID(listID) else { return false }
-            guard openTaskCount(ofListID: listID) != nil, let savedAt = taskSavedAtByListID[listID] else { return true }
-            return now.timeIntervalSince(savedAt) > Self.pickerCountLifetime
-        }
+        let listIDs = taskLists.map(\.id).filter { !PendingEditQueue.isTemporaryID($0) && !wasFetchedRecently($0) }
         await fetchQuietly(listIDs, includingSelectedList: false) { true }
     }
 
-    private static let pickerCountLifetime: TimeInterval = 5 * 60
+    /// Whether the picker's counts and the views can do without fetching a
+    /// list again.
+    private func wasFetchedRecently(_ listID: String) -> Bool {
+        guard openTaskCount(ofListID: listID) != nil, isUpToDate(listID),
+              let savedAt = taskSavedAtByListID[listID]
+        else { return false }
+        return currentDate().timeIntervalSince(savedAt) <= Self.recentFetchLifetime
+    }
+
+    private static let recentFetchLifetime: TimeInterval = 5 * 60
     @ObservationIgnored private var pickerCountRefreshTask: Task<Void, Never>?
 
     /// Fetches lists into `taskCacheByListID` for counting, and brings their
@@ -2710,18 +2757,19 @@ final class AppState {
             await loadTaskLists()
         } else {
             ensureSecondaryPaneSelection()
-            await refreshTasks()
+            await refreshTasks(skippingRecent: true)
         }
     }
 
     /// Explicit refresh: fetches both active and completed tasks fresh from
     /// the server for every visible pane, one request per distinct list
     /// (concurrently when the panes show different lists).
-    func refreshTasks() async {
+    /// `skippingRecent` is for views, which show many lists (`loadViews`).
+    func refreshTasks(skippingRecent: Bool = false) async {
         // A fetch would otherwise overwrite an order Google does not have yet.
         await flushPendingMoves()
         if visiblePanes.contains(where: { $0.selectedViewID != nil }) {
-            await loadViews(in: visiblePanes)
+            await loadViews(in: visiblePanes, skippingRecent: skippingRecent)
             return
         }
         var listIDs: [String] = []
@@ -2751,10 +2799,10 @@ final class AppState {
 
     /// Refreshes the list `pane` shows, applying the response to every visible
     /// pane showing that list as well.
-    func refreshTasks(in pane: TaskListPane) async {
+    func refreshTasks(in pane: TaskListPane, skippingRecent: Bool = false) async {
         await flushPendingMoves()
         if pane.selectedViewID != nil {
-            await loadViews(in: [pane])
+            await loadViews(in: [pane], skippingRecent: skippingRecent)
             return
         }
         guard let listId = pane.selectedListId else { return }
@@ -3913,8 +3961,8 @@ final class AppState {
             for pane in visiblePanes {
                 for id in shownListIDs(in: pane) where !targetListIDs.contains(id) {
                     // A view's list that was never fetched has no tasks to
-                    // go by, only reminders to lose.
-                    if pane.selectedViewID != nil, taskCacheByListID[id] == nil { continue }
+                    // go by, only reminders to lose. An old copy waits too.
+                    if pane.selectedViewID != nil, taskCacheByListID[id] == nil || !isUpToDate(id) { continue }
                     targetListIDs.append(id)
                 }
             }
@@ -3940,6 +3988,7 @@ final class AppState {
         !savedOnlyListIDs.contains(listID) && !staleListIDs.contains(listID)
     }
 
+    /// By itself: a list that only a view shows waits for its fetch too.
     private func isOnScreen(_ listID: String) -> Bool {
         visiblePanes.contains { $0.selectedListId == listID }
     }
@@ -4403,6 +4452,12 @@ final class AppState {
             return answer
         } catch {
             throw isAwaited() ? error : SessionEndedError()
+        }
+    }
+
+    private func hasUnansweredChange(in listID: String) -> Bool {
+        unansweredRequests.values.contains { request in
+            request.listIDs.contains(listID) || request.edits.contains { $0.listID == listID }
         }
     }
 

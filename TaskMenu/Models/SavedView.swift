@@ -113,6 +113,9 @@ enum SavedViewSorting {
     ) -> [TaskItem] {
         let listIndex = Dictionary(lists.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
         let listTitle = Dictionary(lists.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+        // Read from text for every task, so only where the sort asks for it.
+        let usesDue = sort == .dueDate || sort == .list
+        let usesUpdated = sort == .lastModified
         // Google's order first, so every comparison can fall back on it.
         let keyed = tasksSortedByGooglePosition(tasks).enumerated().map { offset, task in
             let listID = listIDByTaskID[task.id] ?? ""
@@ -121,8 +124,8 @@ enum SavedViewSorting {
                 task: task,
                 list: listIndex[listID] ?? Int.max,
                 listTitle: listTitle[listID] ?? "",
-                due: task.dueDate(in: calendar),
-                updated: task.updated.flatMap(DateFormatting.parseRFC3339)
+                due: usesDue ? task.dueDate(in: calendar) : nil,
+                updated: usesUpdated ? task.updated.flatMap(DateFormatting.parseRFC3339) : nil
             )
         }
         typealias Entry = (offset: Int, task: TaskItem, list: Int, listTitle: String, due: Date?, updated: Date?)

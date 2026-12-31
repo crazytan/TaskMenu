@@ -95,13 +95,13 @@ enum SavedViewFilter: String, Codable, Sendable, CaseIterable {
     case completed
 
     func includes(
-        isCompleted: Bool, dueDate: Date?, now: Date = Date(), calendar: Calendar = .current
+        isCompleted: Bool, dueDate: @autoclosure () -> Date?, now: Date = Date(), calendar: Calendar = .current
     ) -> Bool {
         switch self {
         case .all: true
         case .dueToday:
-            !isCompleted && dueDate.map { calendar.compare($0, to: now, toGranularity: .day) != .orderedDescending } ?? false
-        case .scheduled: !isCompleted && dueDate != nil
+            !isCompleted && dueDate().map { calendar.compare($0, to: now, toGranularity: .day) != .orderedDescending } ?? false
+        case .scheduled: !isCompleted && dueDate() != nil
         case .open: !isCompleted
         case .completed: isCompleted
         }

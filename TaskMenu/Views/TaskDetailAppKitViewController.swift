@@ -140,7 +140,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         self.deadlineField = TaskDetailDateField(date: task.deadlineDate, calendarLabel: "Choose a deadline")
         self.originalDeadline = task.deadlineDate
         self.openedTask = task
-        self.openedListID = self.pane.selectedListId
+        self.openedListID = appState.listID(ofTaskID: task.id, in: self.pane)
         self.backTitle = backTitle
         self.formatsMarkdown = appState.markdownNotesEnabled
         self.textScale = CGFloat(appState.taskTextScale)
@@ -1059,12 +1059,13 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         guard !isClosing else { return }
         let updatedTask = editedTaskFromFields()
         isClosing = true
-        Task { [appState, pane, onDismiss, changesDeadline, openedTask] in
+        Task { [appState, pane, onDismiss, changesDeadline, openedTask, openedListID] in
             let outcome = await appState.updateTask(
                 updatedTask,
                 openedAs: openedTask,
                 changesDeadline: changesDeadline,
-                in: pane
+                in: pane,
+                openedInListID: openedListID
             )
             if outcome == .deadlineRefused {
                 self.keepEditingAfterRefusedDeadline()

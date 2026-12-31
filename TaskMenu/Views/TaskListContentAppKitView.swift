@@ -111,6 +111,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// Identifies the list/search/sort context of the last render; a context
     /// switch (different list, search keystroke, sort or reverse change)
     /// re-renders without row animations.
+    private var lastRenderViewDay: Date?
     private var lastRenderContextKey = ""
     /// Whether the last `render` took the keyed animated-diff path rather than
     /// a plain reload. Read by tests; rendering never consults it.
@@ -178,14 +179,20 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         }
         formatsMarkdownPreviews = appState.markdownNotesEnabled
         let changesTextSize = hasRenderedOnce && newTextScale != textScale
+        // Neither is something the user did in the list.
+        let keepsPlace = changesTextSize || (hasRenderedOnce && lastRenderViewDay != nil && pane.viewDay != nil
+            && lastRenderViewDay != pane.viewDay)
+        lastRenderViewDay = pane.viewDay
         textScale = newTextScale
 
         // The previews setting is in the key so turning previews on or off
         // reloads every row (and its height) instead of diffing; so is the
         // text size, and the reverse flag, which reorders every root like a
-        // sort change does.
+        // sort change does. A view's day too: every row may name its date
+        // differently.
         let contextKey = [
-            pane.selectedListId ?? pane.selectedViewID?.uuidString ?? "",
+            pane.selectionID ?? "",
+            pane.viewDay.map { String($0.timeIntervalSinceReferenceDate) } ?? "",
             pane.searchText,
             pane.sortOrder.rawValue,
             String(pane.isSortReversed),
@@ -210,9 +217,9 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         } else {
             // The shortcuts work mid-typing and with a row selected, so a new
             // text size keeps both.
-            let selectedTaskID = changesTextSize ? self.selectedTaskID : nil
+            let selectedTaskID = keepsPlace ? self.selectedTaskID : nil
             // With the field's row out of view, an earlier draft still stands.
-            if changesTextSize, let draft = subtaskComposerCell?.draft, draft.parentID == addingSubtaskParentID {
+            if keepsPlace, let draft = subtaskComposerCell?.draft, draft.parentID == addingSubtaskParentID {
                 subtaskDraft = draft
             }
             collapsedTaskIDs = newCollapsedTaskIDs
@@ -229,7 +236,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                     outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
                 }
             }
-            if changesTextSize {
+            if keepsPlace {
                 scrollSubtaskComposerToVisible()
             }
         }
@@ -711,11 +718,13 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         builder: NodeBuilder
     ) -> [TaskOutlineNode] {
         let now = appState.now
-        let roots = TaskListPresentation.displayRootTasks(from: appState, pane: pane)
+        let allRoots = TaskListPresentation.displayRootTasks(from: appState, pane: pane)
+        // Finished tasks add up over the years, and every row takes time.
+        let roots = view == .completed ? Array(allRoots.prefix(Self.completedRowLimit)) : allRoots
         let sections = FixedViewHeading.sections(roots) {
             FixedViewHeading.of($0, listID: pane.viewListIDByTaskID[$0.id], in: view, now: now)
         }
-        return sections.flatMap { section in
+        let rows = sections.flatMap { section in
             let title: String? = if case let .list(listID) = section.heading {
                 appState.listHeading(forListID: listID)
             } else {
@@ -729,7 +738,14 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
                 makeActiveNode(for: $0, appState: appState, pane: pane, level: 0, builder: builder, parentKey: nil)
             }
         }
+        guard roots.count < allRoots.count else { return rows }
+        let note = pane.isSearching
+            ? "Older matches aren’t shown."
+            : "Older tasks aren’t shown. Use the filter to find them."
+        return rows + [builder.node(kind: .note(note), parentKey: nil)]
     }
+
+    static let completedRowLimit = 200
 
     /// Two lists can have the same name, but not the same row.
     private func headingID(_ heading: FixedViewHeading?) -> String {
@@ -1068,7 +1084,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             return (TaskListRowLayout.completedSubtasksGroupRowHeight * textScale).rounded()
         case .subtaskComposer:
             return (TaskListRowLayout.subtaskComposerRowHeight * textScale).rounded()
-        case .heading:
+        case .heading, .note:
             return (TaskListRowLayout.headingRowHeight * textScale).rounded()
         case .task(let entry):
             return TaskRowNotesPreviewLayout.rowHeight(
@@ -1354,6 +1370,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             return row
         case .heading(_, let title):
             return TaskHeadingCellView(title: title, textScale: textScale)
+        case .note(let text):
+            return TaskHeadingCellView(title: text, isNote: true, textScale: textScale)
         case .task(let entry):
             let row = TaskOutlineTaskCellView(
                 entry: entry,
@@ -1425,6 +1443,8 @@ private final class TaskOutlineNode: NSObject {
         case subtaskComposer(parentID: String, indentLevel: Int)
         /// The day or list over the rows that follow, in a view.
         case heading(id: String, title: String)
+        /// A quiet line after the last row of a view.
+        case note(String)
         case task(TaskListTaskEntry)
     }
 
@@ -1453,6 +1473,8 @@ private final class TaskOutlineNode: NSObject {
             return "subtask-composer:\(parentID)"
         case .heading(let id, _):
             return "heading:\(id)"
+        case .note:
+            return "note"
         case .task(let entry):
             return key(forTaskID: entry.task.id)
         }
@@ -1476,6 +1498,8 @@ private final class TaskOutlineNode: NSObject {
             return "composer|\(parentID)|\(indentLevel)"
         case .heading(_, let title):
             return "heading|\(title)"
+        case .note(let text):
+            return "note|\(text)"
         case .task(let entry):
             let due = entry.task.due ?? ""
             let deadline = entry.task.deadlineDate.map { "\($0.timeIntervalSinceReferenceDate)" } ?? ""
@@ -1611,15 +1635,16 @@ private final class CompletedGroupCellView: NSTableCellView {
     }
 }
 
-/// A day or a list over the tasks that follow it in a view.
+/// A day or a list over the tasks that follow it in a view, or a note under
+/// them.
 @MainActor
 private final class TaskHeadingCellView: NSTableCellView {
-    init(title: String, textScale: CGFloat = 1) {
+    init(title: String, isNote: Bool = false, textScale: CGFloat = 1) {
         super.init(frame: .zero)
         let label = TaskMenuAppKit.label(
             title,
-            font: .systemFont(ofSize: 11 * textScale, weight: .semibold),
-            color: .secondaryLabelColor
+            font: .systemFont(ofSize: 11 * textScale, weight: isNote ? .regular : .semibold),
+            color: isNote ? .tertiaryLabelColor : .secondaryLabelColor
         )
         label.lineBreakMode = .byTruncatingTail
         label.toolTip = title
