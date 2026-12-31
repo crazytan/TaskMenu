@@ -190,6 +190,38 @@ final class StatusBarControllerPopoverTests: XCTestCase {
         return defaults
     }
 
+    func testThePopoverOpensFromTheIconWhileItIsVisible() {
+        XCTAssertNil(standInFrame(icon: NSRect(x: 1012, y: 770, width: 38, height: 30), isVisible: true))
+    }
+
+    func testInAHiddenMenuBarThePopoverOpensWhereTheIconWouldBe() {
+        let icon = NSRect(x: 1012, y: 770, width: 38, height: 30)
+        XCTAssertEqual(standInFrame(icon: icon, isVisible: false), icon)
+    }
+
+    func testWithoutRoomForTheIconThePopoverOpensAtTheRightEndOfTheMenuBar() {
+        let icon = NSRect(x: 0, y: -30, width: 38, height: 30)
+        let expected = NSRect(x: 1280 - 173 - 19, y: 770, width: 38, height: 30)
+        XCTAssertEqual(standInFrame(icon: icon, isOnAScreen: false, isVisible: false), expected)
+        XCTAssertEqual(
+            standInFrame(icon: icon, isOnAScreen: false, isVisible: false, menuBarHeight: 0), expected,
+            "a menu bar that is hidden as well"
+        )
+    }
+
+    private func standInFrame(
+        icon: NSRect, isOnAScreen: Bool = true, isVisible: Bool, menuBarHeight: CGFloat = 30
+    ) -> NSRect? {
+        PopoverPlacement.standInFrame(
+            iconFrame: icon,
+            isIconOnAScreen: isOnAScreen,
+            isIconVisible: isVisible,
+            screenFrame: NSRect(x: 0, y: 0, width: 1280, height: 800),
+            visibleFrame: NSRect(x: 0, y: 0, width: 1280, height: 800 - menuBarHeight),
+            popoverWidth: 346
+        )
+    }
+
     private func click(
         isShown: Bool, isClosing: Bool = false, reopensWhenClosed: Bool = false, closedByThisClick: Bool = false,
         isOnAnotherDesktop: Bool = false

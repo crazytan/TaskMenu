@@ -649,6 +649,66 @@ final class AppState {
         }
     }
 
+    /// Opens and closes the popover from any app; nil until the user records
+    /// one in Settings. Persisted.
+    private(set) var globalShortcut: GlobalShortcut?
+    /// Why the shortcut last recorded, or the saved one at launch, was
+    /// refused. Cleared by the next one that works.
+    private(set) var globalShortcutRefusal: GlobalShortcutRefusal?
+    /// What a press does, once the menu bar app has asked for presses. Until
+    /// then (tests, `--testing-window`) the shortcut is only stored.
+    @ObservationIgnored private var globalShortcutHandler: (@MainActor () -> Void)?
+
+    /// Makes the saved shortcut work, and any recorded later.
+    func activateGlobalShortcut(onPress: @escaping @MainActor () -> Void) {
+        globalShortcutHandler = onPress
+        registerSavedGlobalShortcut()
+    }
+
+    /// nil removes the shortcut. One that is refused leaves the previous one
+    /// in place and says why in `globalShortcutRefusal`.
+    func setGlobalShortcut(_ shortcut: GlobalShortcut?) {
+        if let shortcut {
+            guard shortcut.hasRequiredModifier else { return }
+            if systemShortcuts?.isReservedBySystem(shortcut) == true {
+                globalShortcutRefusal = .usedByMacOS
+                return
+            }
+            guard registerGlobalShortcut(shortcut) else {
+                globalShortcutRefusal = .usedByAnotherApp
+                return
+            }
+            userDefaults.set(try? JSONEncoder().encode(shortcut), forKey: Constants.UserDefaults.globalShortcutKey)
+        } else {
+            globalHotKeys?.unregister()
+            userDefaults.removeObject(forKey: Constants.UserDefaults.globalShortcutKey)
+        }
+        globalShortcut = shortcut
+        globalShortcutRefusal = nil
+    }
+
+    /// While Settings records a shortcut, the current one must not open the
+    /// popover: pressing it again is a way to keep it.
+    func setGlobalShortcutPaused(_ isPaused: Bool) {
+        if isPaused {
+            globalHotKeys?.unregister()
+            globalShortcutRefusal = nil
+        } else {
+            registerSavedGlobalShortcut()
+        }
+    }
+
+    private func registerSavedGlobalShortcut() {
+        guard let globalShortcut else { return }
+        globalShortcutRefusal = registerGlobalShortcut(globalShortcut) ? nil : .usedByAnotherApp
+    }
+
+    /// True as well when nobody has asked for presses yet.
+    private func registerGlobalShortcut(_ shortcut: GlobalShortcut) -> Bool {
+        guard let globalHotKeys, let globalShortcutHandler else { return true }
+        return globalHotKeys.register(shortcut, onPress: globalShortcutHandler)
+    }
+
     /// Account-wide count for the current `menuBarCounterMode`: 0 when signed
     /// out or Off. Reads each visible pane's live `tasks` for the list it
     /// shows and `taskCacheByListID` for every other known list, so local
@@ -1176,6 +1236,9 @@ final class AppState {
     @ObservationIgnored private var takenWidgetCompletions: [UUID: String] = [:]
     /// Reports network path changes; nil means "always online".
     private let networkMonitor: (any NetworkPathMonitoring)?
+    /// The Mac's hot keys and its own shortcuts; nil where there are none.
+    private let globalHotKeys: (any GlobalHotKeyRegistering)?
+    private let systemShortcuts: (any SystemShortcutChecking)?
     /// The one-time thank-you card. Demo mode neither counts toward it nor
     /// shows it.
     private let supportCard: SupportCard
@@ -1225,6 +1288,8 @@ final class AppState {
         pendingEditStore: any PendingEditStoring = NoOpPendingEditStore(),
         widgetPendingCompletions: any TaskWidgetPendingCompletionStoring = NoOpTaskWidgetPendingCompletionStore(),
         networkMonitor: (any NetworkPathMonitoring)? = nil,
+        globalHotKeys: (any GlobalHotKeyRegistering)? = nil,
+        systemShortcuts: (any SystemShortcutChecking)? = nil,
         menuBarCountRefreshInterval: Duration = .seconds(5 * 60),
         currentAppVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0",
         currentBuildCommit: String? = Bundle.main.infoDictionary?["GITCommitHash"] as? String,
@@ -1248,6 +1313,8 @@ final class AppState {
         self.pendingEditStore = pendingEditStore
         self.widgetPendingCompletions = widgetPendingCompletions
         self.networkMonitor = networkMonitor
+        self.globalHotKeys = globalHotKeys
+        self.systemShortcuts = systemShortcuts
         self.supportCard = SupportCard(userDefaults: userDefaults)
         self.menuBarCountRefreshInterval = menuBarCountRefreshInterval
         self.currentAppVersion = currentAppVersion
@@ -1274,6 +1341,8 @@ final class AppState {
         }
         self.menuBarCounterMode = userDefaults.string(forKey: Constants.UserDefaults.menuBarCounterModeKey)
             .flatMap(MenuBarCounterMode.init(rawValue:)) ?? .off
+        self.globalShortcut = userDefaults.data(forKey: Constants.UserDefaults.globalShortcutKey)
+            .flatMap { try? JSONDecoder().decode(GlobalShortcut.self, from: $0) }
         self.sideBySideListsEnabled = userDefaults.object(
             forKey: Constants.UserDefaults.sideBySideListsEnabledKey
         ) as? Bool ?? false
