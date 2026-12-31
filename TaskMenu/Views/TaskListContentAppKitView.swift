@@ -32,6 +32,10 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     /// Says which way rather than "toggle", because the circle can be ahead of
     /// the task (see `clickCompletion`).
     var onSetCompleted: ((TaskItem, Bool) -> Void)?
+    /// Space on the selected task.
+    var onToggleSelected: ((TaskItem) -> Void)?
+    /// Delete or Forward Delete on the selected task.
+    var onDeleteSelected: ((TaskItem) -> Void)?
     var onDeleteTask: ((TaskItem) -> Void)?
     /// Right-click "Move to <list>": (task, destination list ID).
     var onMoveTaskToList: ((TaskItem, String) -> Void)?
@@ -93,6 +97,8 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
     private var placementBeforeMove: TaskMoveDestination?
     /// True inside `render`, whose row changes move the selection by themselves.
     private var isRenderingRows = false
+    /// Set by Space and Delete: what to select once their task has left its row.
+    private var selectionAfterLeaving: SelectionAfterLeaving?
     private var pendingFlashTaskIDs: Set<String> = []
     private var flashingTaskIDs: Set<String> = []
     private var suppressExpansionCallbacks = false
@@ -309,6 +315,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         updateEmptyState(appState: appState, pane: pane)
         applyPendingFlashes()
         reselectMovedTask()
+        advanceSelection()
         hasRenderedOnce = true
     }
 
@@ -387,6 +394,15 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         (outlineView.item(atRow: outlineView.selectedRow) as? TaskOutlineNode)?.task?.id
     }
 
+    /// The selected tasks, in row order.
+    var selectedTasks: [TaskItem] {
+        outlineView.selectedRowIndexes.compactMap { task(atRow: $0) }
+    }
+
+    func task(atRow row: Int) -> TaskItem? {
+        (outlineView.item(atRow: row) as? TaskOutlineNode)?.task
+    }
+
     /// The inline subtask field's row, while it is on screen.
     private var subtaskComposerCell: SubtaskComposerCellView? {
         for row in 0..<outlineView.numberOfRows {
@@ -427,6 +443,56 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         if showsMove {
             outlineView.scrollRowToVisible(row)
         }
+    }
+
+    /// A task about to be completed, reopened or deleted from the keyboard,
+    /// and the rows to select once that shows, best first.
+    private struct SelectionAfterLeaving {
+        let taskID: String
+        let wasCompleted: Bool
+        let candidateIDs: [String]
+    }
+
+    /// Call just before changing `task`: once it has left its row, the next
+    /// task of the same kind (open or completed) is selected, or else the one
+    /// above it. A selection the user makes first is left alone.
+    func selectNeighbor(afterLeaving task: TaskItem) {
+        guard let node = nodeByTaskID[task.id] else { return }
+        let row = outlineView.row(forItem: node)
+        guard row >= 0 else { return }
+        // Its subtasks go with it.
+        let candidate = { [outlineView] (row: Int) -> String? in
+            guard let other = (outlineView.item(atRow: row) as? TaskOutlineNode)?.task,
+                  other.isCompleted == task.isCompleted, other.parent != task.id
+            else { return nil }
+            return other.id
+        }
+        selectionAfterLeaving = SelectionAfterLeaving(
+            taskID: task.id,
+            wasCompleted: task.isCompleted,
+            candidateIDs: ((row + 1)..<max(row + 1, outlineView.numberOfRows)).compactMap(candidate)
+                + (0..<row).reversed().compactMap(candidate)
+        )
+    }
+
+    /// Waits through renders that don't show the change yet: a delete stays on
+    /// screen until Google answers.
+    private func advanceSelection() {
+        guard let leaving = selectionAfterLeaving else { return }
+        if let task = moveCommandTasks.first(where: { $0.id == leaving.taskID }),
+           task.isCompleted == leaving.wasCompleted {
+            return
+        }
+        selectionAfterLeaving = nil
+        for id in leaving.candidateIDs {
+            guard let node = nodeByTaskID[id], node.task?.isCompleted == leaving.wasCompleted else { continue }
+            let row = outlineView.row(forItem: node)
+            guard row >= 0 else { continue }
+            outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            outlineView.scrollRowToVisible(row)
+            return
+        }
+        outlineView.deselectAll(nil)
     }
 
     /// Row animations look wrong when the whole list swaps with the empty
@@ -629,6 +695,9 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             guard let self else { return }
             self.openTask(atRow: self.outlineView.selectedRow)
         }
+        outlineView.onSelectionCommand = { [weak self] command in
+            self?.performSelectionCommand(command) ?? false
+        }
         outlineView.onOpenLink = { [weak self] url in
             self?.linkOpener.open(url)
         }
@@ -786,6 +855,18 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
             return false
         }
         requestMove(entry.task, command)
+        return true
+    }
+
+    /// Space and Delete on the selected task; false when none is selected.
+    private func performSelectionCommand(_ command: TaskListKeyboardCommands.SelectionCommand) -> Bool {
+        guard let task = (outlineView.item(atRow: outlineView.selectedRow) as? TaskOutlineNode)?.task else {
+            return false
+        }
+        switch command {
+        case .toggleCompletion: onToggleSelected?(task)
+        case .delete: onDeleteSelected?(task)
+        }
         return true
     }
 
@@ -1271,9 +1352,12 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         }
     }
 
-    /// A selection the user makes ends the "keep the moved row selected" rule.
+    /// A selection the user makes ends the "keep the moved row selected" rule,
+    /// and stands instead of the neighbor Space or Delete would select.
     func outlineViewSelectionDidChange(_ notification: Notification) {
-        guard !isRenderingRows, let taskID = taskIDToKeepSelected else { return }
+        guard !isRenderingRows else { return }
+        selectionAfterLeaving = nil
+        guard let taskID = taskIDToKeepSelected else { return }
         let selectedTaskID = (outlineView.item(atRow: outlineView.selectedRow) as? TaskOutlineNode)?.task?.id
         if selectedTaskID != taskID {
             taskIDToKeepSelected = nil
@@ -2412,8 +2496,29 @@ extension TaskMoveCommand {
     }
 }
 
-/// Keys that activate (open) the selected task row.
+/// Keys that act on the selected task row.
 enum TaskListKeyboardCommands {
+    enum SelectionCommand: Equatable {
+        /// Space: mark the task done, or not done.
+        case toggleCompletion
+        /// Delete or Forward Delete: delete the task, after asking.
+        case delete
+    }
+
+    private static let spaceKeyCode: UInt16 = 49
+    private static let deleteKeyCode: UInt16 = 51
+    private static let forwardDeleteKeyCode: UInt16 = 117
+
+    /// The plain keys only: with ⌘, ⌥, ⌃ or ⇧ they are something else's.
+    static func selectionCommand(keyCode: UInt16, modifierFlags: NSEvent.ModifierFlags) -> SelectionCommand? {
+        guard modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]) else { return nil }
+        return switch keyCode {
+        case spaceKeyCode: .toggleCompletion
+        case deleteKeyCode, forwardDeleteKeyCode: .delete
+        default: nil
+        }
+    }
+
     private static let returnKeyCode: UInt16 = 36
     private static let keypadEnterKeyCode: UInt16 = 76
 
@@ -2427,6 +2532,8 @@ enum TaskListKeyboardCommands {
 final class TaskListOutlineView: NSOutlineView {
     var menuForRow: ((Int) -> NSMenu?)?
     var onActivateSelectedRow: (() -> Void)?
+    /// Space or Delete; returns whether there was a task to act on.
+    var onSelectionCommand: ((TaskListKeyboardCommands.SelectionCommand) -> Bool)?
     /// A Move shortcut was pressed. The key is used up whatever this does.
     var onMoveCommand: ((TaskMoveCommand) -> Void)?
     var onOpenLink: ((URL) -> Void)?
@@ -2539,6 +2646,13 @@ final class TaskListOutlineView: NSOutlineView {
         if TaskListKeyboardCommands.isActivationKeyCode(event.keyCode), selectedRow >= 0 {
             onActivateSelectedRow?()
             return
+        }
+        if let command = TaskListKeyboardCommands.selectionCommand(
+            keyCode: event.keyCode,
+            modifierFlags: event.modifierFlags
+        ) {
+            // A held Space would go down the list completing everything.
+            if event.isARepeat || onSelectionCommand?(command) == true { return }
         }
         if handleMoveShortcut(event) { return }
         super.keyDown(with: event)
