@@ -33,6 +33,12 @@ struct GlobalShortcut: Codable, Sendable, Equatable {
         modifierFlagsRawValue & (Modifier.command | Modifier.control) != 0
     }
 
+    /// ⌘C, ⌘V, ⌘Q and the like would stop working in every app. macOS lets
+    /// TaskMenu take them, and doesn't tell.
+    var isLeftToApps: Bool {
+        modifierFlagsRawValue == Modifier.command
+    }
+
     /// In the order macOS menus use: ⌃⌥⇧⌘.
     var displayString: String {
         var result = ""
@@ -54,11 +60,13 @@ enum GlobalShortcutRefusal: Equatable, Sendable {
     case usedByAnotherApp
     /// macOS takes its own shortcuts before any app sees them.
     case usedByMacOS
+    case leftToApps
 
     var message: String {
         switch self {
         case .usedByAnotherApp: "Used by another app. Choose another shortcut."
         case .usedByMacOS: "Used by macOS. Choose another shortcut."
+        case .leftToApps: "Apps use ⌘ with one key themselves. Add ⌃, ⌥ or ⇧."
         }
     }
 }

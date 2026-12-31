@@ -90,6 +90,23 @@ final class SettingsGlobalShortcutTests: XCTestCase {
         XCTAssertEqual(hotKeys.registered, second)
     }
 
+    /// ⌘C would no longer copy in any app.
+    func testCommandAndOneKeyIsLeftToApps() {
+        appState.setGlobalShortcut(first)
+        for (key, label) in [(kVK_ANSI_C, "C"), (kVK_ANSI_V, "V"), (kVK_ANSI_Q, "Q"), (kVK_Return, "↩")] {
+            appState.setGlobalShortcut(GlobalShortcut(keyCode: UInt16(key), modifiers: [.command], keyLabel: label))
+            XCTAssertEqual(appState.globalShortcutRefusal, .leftToApps, label)
+            XCTAssertEqual(hotKeys.registered, first, label)
+            XCTAssertEqual(makeState().globalShortcut, first, label)
+        }
+        for modifiers in [[.command, .shift], [.command, .option], [.command, .control], [.control]] as [NSEvent.ModifierFlags] {
+            let shortcut = GlobalShortcut(keyCode: UInt16(kVK_ANSI_C), modifiers: modifiers, keyLabel: "C")
+            appState.setGlobalShortcut(shortcut)
+            XCTAssertNil(appState.globalShortcutRefusal)
+            XCTAssertEqual(hotKeys.registered, shortcut)
+        }
+    }
+
     /// Another app took it while TaskMenu wasn't running.
     func testAShortcutRefusedAtLaunchIsKeptAndSaysWhy() {
         appState.setGlobalShortcut(first)

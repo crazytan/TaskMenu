@@ -674,6 +674,10 @@ final class AppState {
                 globalShortcutRefusal = .usedByMacOS
                 return
             }
+            guard !shortcut.isLeftToApps else {
+                globalShortcutRefusal = .leftToApps
+                return
+            }
             guard registerGlobalShortcut(shortcut) else {
                 globalShortcutRefusal = .usedByAnotherApp
                 return
