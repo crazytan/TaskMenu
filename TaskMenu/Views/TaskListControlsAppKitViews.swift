@@ -52,6 +52,8 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     private let newListField = TaskMenuTextField(placeholder: "List name")
     /// The picker's items that act instead of switching lists.
     private var newListMenuItems: [NSMenuItem] = []
+    /// The picker's menu while its counts are being fetched.
+    private weak var countingMenu: NSMenu?
     private weak var renameListMenuItem: NSMenuItem?
     private weak var deleteListMenuItem: NSMenuItem?
     /// Active while composing: asks for more width than the header has at a
@@ -465,23 +467,42 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
 
     /// Counted as the picker opens, so it isn't redrawn whenever tasks change.
     func menuNeedsUpdate(_ menu: NSMenu) {
-        updateCounts(in: menu)
+        updateCounts(in: menu, isFetching: onRefreshCounts != nil)
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        guard onRefreshCounts != nil else { return }
+        countingMenu = menu
+        showCountsAsTheyArrive()
         Task { [weak self, weak menu] in
             await self?.onRefreshCounts?()
-            guard let menu else { return }
-            self?.updateCounts(in: menu)
+            guard let self, let menu else { return }
+            if countingMenu === menu { countingMenu = nil }
+            updateCounts(in: menu, isFetching: false)
         }
     }
 
-    /// No number for an empty list, or one not fetched yet.
-    private func updateCounts(in menu: NSMenu) {
+    /// So that one slow list doesn't hold back the others.
+    private func showCountsAsTheyArrive() {
+        guard let countingMenu else { return }
+        withObservationTracking {
+            updateCounts(in: countingMenu, isFetching: true)
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.showCountsAsTheyArrive() }
+        }
+    }
+
+    /// No number for an empty list, or one that could not be fetched. "…"
+    /// holds the place of one still on its way: AppKit doesn't draw a badge
+    /// added to an item while the menu is open, only a change to one.
+    private func updateCounts(in menu: NSMenu, isFetching: Bool) {
         for item in menu.items {
             guard let listID = item.representedObject as? String else { continue }
-            let count = openTaskCountOfList?(listID) ?? 0
-            item.badge = count > 0 ? NSMenuItemBadge(count: count) : nil
+            switch openTaskCountOfList?(listID) {
+            case let count? where count > 0: item.badge = NSMenuItemBadge(count: count)
+            case nil where isFetching: item.badge = NSMenuItemBadge(string: "…")
+            default: item.badge = nil
+            }
         }
     }
 

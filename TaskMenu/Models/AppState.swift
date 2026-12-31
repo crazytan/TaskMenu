@@ -2221,7 +2221,10 @@ final class AppState {
         guard menuBarCountRefreshTask == nil else { return }
         menuBarCountSweepID += 1
         let sweepID = menuBarCountSweepID
+        // One after the other: an older answer must not replace a newer one.
+        let pickerRefresh = pickerCountRefreshTask
         menuBarCountRefreshTask = Task { [weak self] in
+            await pickerRefresh?.value
             guard let self else { return }
             await self.refreshMenuBarCounts(includingSelectedList: includingSelectedList)
             // Off → On (or sign-out → sign-in) cancels this sweep and may start
@@ -2268,12 +2271,28 @@ final class AppState {
     }
 
     /// The list picker opened: its counts need every list, and with the menu
-    /// bar count off nothing else fetches those not on screen. Lists fetched
-    /// in the last few minutes are left alone.
+    /// bar count off nothing else fetches those not on screen. Waits for a
+    /// sweep or an earlier call still running; lists fetched in the last few
+    /// minutes are left alone.
     func refreshPickerCounts() async {
-        guard isSignedIn, !isRefreshingPickerCounts, menuBarCountRefreshTask == nil else { return }
-        isRefreshingPickerCounts = true
-        defer { isRefreshingPickerCounts = false }
+        if let running = pickerCountRefreshTask {
+            await running.value
+            return
+        }
+        guard isSignedIn else { return }
+        // Each waits only for one that started before it, so the two can't
+        // end up waiting for each other.
+        let sweep = menuBarCountRefreshTask
+        let refresh = Task { [weak self] in
+            await sweep?.value
+            await self?.fetchPickerCounts()
+        }
+        pickerCountRefreshTask = refresh
+        await refresh.value
+        pickerCountRefreshTask = nil
+    }
+
+    private func fetchPickerCounts() async {
         let now = currentDate()
         let listIDs = taskLists.map(\.id).filter { listID in
             guard !PendingEditQueue.isTemporaryID(listID) else { return false }
@@ -2284,7 +2303,7 @@ final class AppState {
     }
 
     private static let pickerCountLifetime: TimeInterval = 5 * 60
-    @ObservationIgnored private var isRefreshingPickerCounts = false
+    @ObservationIgnored private var pickerCountRefreshTask: Task<Void, Never>?
 
     /// Fetches lists into `taskCacheByListID` for counting. Off the
     /// visible load path on purpose: never toggles `isLoading`, never sets
@@ -2309,6 +2328,9 @@ final class AppState {
             // Fetched lists would overwrite queued edits shown in the caches.
             // Checked before each fetch: an edit may be queued during one.
             guard pendingEdits.isEmpty else { return }
+            // Gone with its account or deleted meanwhile: another account must
+            // not be asked for it.
+            guard taskLists.contains(where: { $0.id == listID }) else { continue }
             let showingPanes = visiblePanes.filter { $0.selectedListId == listID }
             let wasShown = !showingPanes.isEmpty
             if wasShown && !includingSelectedList { continue }

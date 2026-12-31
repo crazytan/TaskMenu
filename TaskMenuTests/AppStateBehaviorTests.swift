@@ -2539,6 +2539,55 @@ final class AppStateBehaviorTests: XCTestCase {
         XCTAssertEqual(state.openTaskCount(ofListID: "l2"), 4)
     }
 
+    func testPickerCountsWaitForARunningSweepInsteadOfFetchingTwice() async {
+        let api = makeCounterAPI(delaysByListID: ["l2": .milliseconds(100)])
+        let state = makeState(api: api)
+        state.menuBarCounterMode = .openTasks
+        defer { state.menuBarCounterMode = .off }
+        await state.loadTaskLists()
+        XCTAssertTrue(state.isMenuBarCountSweepInFlight)
+
+        await state.refreshPickerCounts()
+
+        XCTAssertEqual(state.openTaskCount(ofListID: "l2"), 3)
+        XCTAssertEqual(state.openTaskCount(ofListID: "l3"), 1)
+        let calls = await api.listTasksCallsByListID
+        XCTAssertEqual(calls, ["l1": 1, "l2": 1, "l3": 1])
+    }
+
+    /// The answer the picker waits for is older than the sweep's.
+    func testASweepWaitsForThePickersFetchSoItsNewerCountStays() async {
+        let api = makeCounterAPI(delaysByListID: ["l2": .milliseconds(150)])
+        let state = makeState(api: api)
+        await state.loadTaskLists()
+        let picker = Task { await state.refreshPickerCounts() }
+        await waitUntil { await api.listTasksCallsByListID["l2"] == 1 }
+        await api.setTasks([makeTask(id: "b1")], for: "l2")
+        await api.setDelay(nil, for: "l2")
+
+        state.menuBarCounterMode = .openTasks
+        defer { state.menuBarCounterMode = .off }
+        await picker.value
+        await waitUntil { !state.isMenuBarCountSweepInFlight }
+
+        XCTAssertEqual(state.openTaskCount(ofListID: "l2"), 1)
+    }
+
+    func testOpeningThePickerAgainWaitsForTheCountsOnTheirWay() async {
+        let api = makeCounterAPI(delaysByListID: ["l2": .milliseconds(100)])
+        let state = makeState(api: api)
+        await state.loadTaskLists()
+        let first = Task { await state.refreshPickerCounts() }
+        await waitUntil { await api.listTasksCallsByListID["l2"] == 1 }
+
+        await state.refreshPickerCounts()
+
+        XCTAssertEqual(state.openTaskCount(ofListID: "l2"), 3)
+        await first.value
+        let calls = await api.listTasksCallsByListID
+        XCTAssertEqual(calls, ["l1": 1, "l2": 1, "l3": 1])
+    }
+
     func testAFailedPickerCountIsSilentAndLeavesTheOthers() async {
         let api = makeCounterAPI()
         await api.setListTasksError(.unauthorized, for: "l2")
@@ -2830,6 +2879,10 @@ private actor DelayedTasksAPI: TasksAPIProtocol {
     }
 
     func deleteTaskList(listId: String) async throws {}
+
+    func setDelay(_ delay: Duration?, for listID: String) {
+        delaysByListID[listID] = delay
+    }
 
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
         listTasksCallsByListID[listId, default: 0] += 1

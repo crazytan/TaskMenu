@@ -244,10 +244,10 @@ final class TaskListManagementViewTests: XCTestCase {
         let menu = try XCTUnwrap(page.listPickerMenu)
         let work = try XCTUnwrap(menu.items.first { $0.representedObject as? String == "demo-work" })
         menu.delegate?.menuNeedsUpdate?(menu)
-        XCTAssertNil(work.badge)
+        XCTAssertEqual(work.badge?.stringValue, "…")
 
         menu.delegate?.menuWillOpen?(menu)
-        for _ in 0..<200 where work.badge == nil {
+        for _ in 0..<200 where work.badge?.stringValue == "…" {
             try await Task.sleep(for: .milliseconds(10))
         }
 
@@ -258,6 +258,51 @@ final class TaskListManagementViewTests: XCTestCase {
         XCTAssertEqual(state.selectedListId, "demo-today")
         withExtendedLifetime(page) {}
     }
+
+    /// AppKit doesn't draw a badge added while the menu is open, so one that
+    /// is on its way has a "…" from the start.
+    func testCountsOnTheirWayHoldTheirPlaceUntilTheyArriveOrFail() throws {
+        let header = makeHostedHeader()
+        render(header)
+        let menu = try XCTUnwrap(header.listPickerMenu)
+        let counts = PickerCounts()
+        var finish: CheckedContinuation<Void, Never>?
+        header.openTaskCountOfList = { counts.byListID[$0] }
+        header.onRefreshCounts = { await withCheckedContinuation { finish = $0 } }
+
+        menu.delegate?.menuNeedsUpdate?(menu)
+        XCTAssertEqual(badgeTexts(menu), ["…", "…"])
+        menu.delegate?.menuWillOpen?(menu)
+        wait("the refresh to start") { finish != nil }
+
+        counts.byListID["list-default"] = 4
+        wait("the first count") { menu.items[0].badge?.itemCount == 4 }
+        XCTAssertEqual(menu.items[1].badge?.stringValue, "…", "still on its way")
+
+        finish?.resume()
+        wait("the placeholder to go") { menu.items[1].badge == nil }
+        XCTAssertEqual(menu.items[0].badge?.itemCount, 4)
+    }
+
+    func testAnEmptyListLosesItsPlaceholder() throws {
+        let header = makeHostedHeader()
+        render(header)
+        let menu = try XCTUnwrap(header.listPickerMenu)
+        let counts = PickerCounts()
+        var finish: CheckedContinuation<Void, Never>?
+        header.openTaskCountOfList = { counts.byListID[$0] }
+        header.onRefreshCounts = { await withCheckedContinuation { finish = $0 } }
+        menu.delegate?.menuNeedsUpdate?(menu)
+        menu.delegate?.menuWillOpen?(menu)
+        wait("the refresh to start") { finish != nil }
+
+        counts.byListID["list-groceries"] = 0
+        wait("the placeholder to go") { menu.items[1].badge == nil }
+        XCTAssertEqual(menu.items[0].badge?.stringValue, "…")
+        finish?.resume()
+    }
+
+    private func badgeTexts(_ menu: NSMenu) -> [String?] { menu.items.prefix(2).map { $0.badge?.stringValue } }
 
     func testPickerOffersRenameAndDeleteUnderNewList() throws {
         let header = makeHostedHeader()
@@ -575,4 +620,10 @@ final class TaskListManagementViewTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertNil(state.alerts.current)
     }
+}
+
+@MainActor
+@Observable
+private final class PickerCounts {
+    var byListID: [String: Int] = [:]
 }
