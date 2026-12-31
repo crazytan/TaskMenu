@@ -18,7 +18,9 @@ security boundary and invariants agents must preserve.
   stale-write-protected `replaceList(_:requestStartedAt:)`.
 - `TaskWidgetProjection.swift` - open-task filtering, root ordering (reusing
   `tasksSorted(_:by:reversed:calendar:)`), direct-subtask flattening/indentation, row
-  budgets, and `+N more` remainder counting.
+  budgets, and `+N more` remainder counting. Also `TaskWidgetColumns` (where a
+  list breaks between the Extra Large widget's two columns) and
+  `TaskWidgetArrangement` (the few layouts its view measures).
 - `TaskWidgetDeepLink.swift` - strict `taskmenu://widget/list?id=...`
   construction and parsing only. It has no side effects and does not touch
   `AppState`, `StatusBarController`, or `NSAppleEventManager` — app-side
