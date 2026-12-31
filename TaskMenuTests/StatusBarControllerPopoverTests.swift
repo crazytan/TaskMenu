@@ -57,11 +57,98 @@ final class StatusBarControllerPopoverTests: XCTestCase {
         ), "never closed")
     }
 
+    func testAnIconClickBringsThePopoverFromAnotherDesktop() {
+        XCTAssertEqual(click(isShown: true, isOnAnotherDesktop: true), .bringHere)
+        XCTAssertEqual(click(isShown: true, isClosing: true, isOnAnotherDesktop: true), .reopenOnceClosed)
+    }
+
+    // MARK: - Pinning
+
+    func testAPinnedPopoverIsClosedOnlyByTaskMenu() {
+        XCTAssertEqual(PopoverPinning.behavior(isPinned: false), .transient)
+        XCTAssertEqual(PopoverPinning.behavior(isPinned: true), .applicationDefined)
+
+        XCTAssertTrue(PopoverPinning.shouldClose(isPinned: false, isClosingItself: false, justMissedAnEdge: false))
+        XCTAssertFalse(PopoverPinning.shouldClose(isPinned: false, isClosingItself: false, justMissedAnEdge: true))
+        XCTAssertFalse(PopoverPinning.shouldClose(isPinned: true, isClosingItself: false, justMissedAnEdge: false))
+        XCTAssertTrue(PopoverPinning.shouldClose(isPinned: true, isClosingItself: true, justMissedAnEdge: true))
+    }
+
+    func testSettingsOpensBesideAPinnedPopover() {
+        let screen = NSRect(x: 0, y: 0, width: 1280, height: 770)
+        let settings = NSRect(x: 390, y: 300, width: 500, height: 330)
+        func x(_ popover: NSRect) -> CGFloat {
+            let origin = PopoverPinning.origin(of: settings, beside: popover, in: screen)
+            XCTAssertEqual(origin.y, settings.minY)
+            return origin.x
+        }
+
+        XCTAssertEqual(x(NSRect(x: 900, y: 280, width: 320, height: 480)), 390, "not touching")
+        XCTAssertEqual(x(NSRect(x: 626, y: 280, width: 640, height: 480)), 114, "to its left")
+        XCTAssertEqual(x(NSRect(x: 100, y: 280, width: 320, height: 480)), 432, "to its right")
+        XCTAssertEqual(x(NSRect(x: 400, y: 280, width: 860, height: 480)), 0, "no room: at the screen's edge")
+    }
+
+    @MainActor
+    func testThePinIsOffAtFirstAndRemembered() throws {
+        let defaults = try makeDefaults()
+        let state = AppState(api: nil, userDefaults: defaults)
+        XCTAssertFalse(state.isPopoverPinned)
+
+        state.isPopoverPinned = true
+        XCTAssertTrue(AppState(api: nil, userDefaults: defaults).isPopoverPinned)
+    }
+
+    @MainActor
+    func testTheSignInScreenIgnoresThePin() throws {
+        let state = AppState(api: nil, userDefaults: try makeDefaults())
+        state.isPopoverPinned = true
+        XCTAssertFalse(PopoverPinning.isPinned(state))
+
+        state.isSignedIn = true
+        XCTAssertTrue(PopoverPinning.isPinned(state))
+        state.isPopoverPinned = false
+        XCTAssertFalse(PopoverPinning.isPinned(state))
+    }
+
+    @MainActor
+    func testTheHeadersPinTurnsItOnAndOff() async throws {
+        let state = AppState(api: nil, userDefaults: try makeDefaults())
+        let list = makeList(state)
+        XCTAssertFalse(list.isPinShownOn)
+
+        list.pressPin()
+        XCTAssertTrue(state.isPopoverPinned)
+        for _ in 0..<20 where !list.isPinShownOn { await Task.yield() }
+        XCTAssertTrue(list.isPinShownOn)
+
+        list.pressPin()
+        XCTAssertFalse(state.isPopoverPinned)
+    }
+
+    @MainActor
+    private func makeList(_ state: AppState) -> TaskListAppKitViewController {
+        let list = TaskListAppKitViewController(
+            appState: state, pane: state.primaryPane, onOpenSettings: {}, onRequestClose: {}
+        )
+        _ = list.view
+        return list
+    }
+
+    private func makeDefaults() throws -> UserDefaults {
+        let name = "dev.crazytan.TaskMenu.tests.pin.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: name) }
+        return defaults
+    }
+
     private func click(
-        isShown: Bool, isClosing: Bool = false, reopensWhenClosed: Bool = false, closedByThisClick: Bool = false
+        isShown: Bool, isClosing: Bool = false, reopensWhenClosed: Bool = false, closedByThisClick: Bool = false,
+        isOnAnotherDesktop: Bool = false
     ) -> PopoverPresentationDecision.IconClick {
         PopoverPresentationDecision.iconClick(
-            isShown: isShown, isClosing: isClosing, reopensWhenClosed: reopensWhenClosed, closedByThisClick: closedByThisClick
+            isShown: isShown, isClosing: isClosing, reopensWhenClosed: reopensWhenClosed, closedByThisClick: closedByThisClick,
+            isOnAnotherDesktop: isOnAnotherDesktop
         )
     }
 }

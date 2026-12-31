@@ -13,6 +13,7 @@ final class StatusBarController: NSObject {
     private let menuPresentationRefreshTrigger: MenuPresentationRefreshTrigger
     private let appState: AppState
     private let appStateObserver = TaskMenuAppStateObserver()
+    private let pinObserver = TaskMenuAppStateObserver()
     /// Lives for the process, like the controller itself; a `deinit` that
     /// removes it would need main-actor access the compiler will not grant.
     private var dayChangeObserver: (any NSObjectProtocol)?
@@ -114,12 +115,18 @@ final class StatusBarController: NSObject {
     }
 
     private func configurePopover(appState: AppState) {
-        popover.behavior = .transient
+        popover.behavior = PopoverPinning.behavior(isPinned: isPinned)
+        // Also while it is open: unpinned, the next click elsewhere closes it.
+        pinObserver.observe {
+            _ = PopoverPinning.isPinned(appState)
+        } onChange: { [popover] in
+            popover.behavior = PopoverPinning.behavior(isPinned: PopoverPinning.isPinned(appState))
+        }
         popover.delegate = self
         let controller = TaskPopoverViewController(
             appState: appState,
             onRequestClose: { [weak self] in
-                self?.closePopover()
+                self?.closePopoverUnlessPinned()
             }
         )
         controller.resizeSurroundings = { [weak self] in self?.popoverSurroundings() }
@@ -186,9 +193,11 @@ final class StatusBarController: NSObject {
             isShown: popover.isShown,
             isClosing: isPopoverClosing,
             reopensWhenClosed: reopensWhenClosed,
-            closedByThisClick: closedByThisClick
+            closedByThisClick: closedByThisClick,
+            isOnAnotherDesktop: isPopoverOnAnotherDesktop
         ) {
         case .open: presentPopover(from: button)
+        case .bringHere: bringPopoverHere(from: button)
         case .close:
             isClosingForIconClick = true
             closePopover()
@@ -204,6 +213,23 @@ final class StatusBarController: NSObject {
               let screen = NSScreen.screens.first(where: { NSMouseInRect(pointer, $0.frame, false) })
         else { return false }
         return pointer.y >= screen.frame.maxY - barHeight
+    }
+
+    /// A popover stays on the desktop, or beside the full-screen app, where it
+    /// was opened.
+    private var isPopoverOnAnotherDesktop: Bool {
+        popover.isShown && taskViewController?.view.window?.isOnActiveSpace == false
+    }
+
+    /// Closes the popover where nobody sees it and opens it on this desktop.
+    private func bringPopoverHere(from button: NSStatusBarButton) {
+        isClosingForIconClick = true
+        closePopover()
+        if popover.isShown {
+            reopenOnceClosed()
+        } else {
+            presentPopover(from: button)
+        }
     }
 
     private func reopenOnceClosed() {
@@ -233,14 +259,17 @@ final class StatusBarController: NSObject {
             reopenOnceClosed()
             return
         }
-        guard PopoverPresentationDecision.shouldPresent(isPopoverAlreadyShown: popover.isShown),
-              let button = statusItem.button
-        else { return }
+        guard let button = statusItem.button else { return }
+        if isPopoverOnAnotherDesktop {
+            bringPopoverHere(from: button)
+            return
+        }
+        guard PopoverPresentationDecision.shouldPresent(isPopoverAlreadyShown: popover.isShown) else { return }
         presentPopover(from: button)
     }
 
     private func showContextMenu(from button: NSStatusBarButton) {
-        closePopover()
+        closePopoverUnlessPinned()
 
         statusItem.menu = contextMenu
         button.performClick(nil)
@@ -279,6 +308,7 @@ final class StatusBarController: NSObject {
 
     /// `eventWindow` is nil for a click in another app (the global monitor).
     private func closePopoverIfClickIsOutside(eventWindow: NSWindow?) {
+        guard !isPinned else { return }
         if let content = popoverContentFrame, PopoverClickHandling.justMissesAnEdge(NSEvent.mouseLocation, of: content) {
             lastEdgeMiss = ProcessInfo.processInfo.systemUptime
             return
@@ -312,6 +342,24 @@ final class StatusBarController: NSObject {
 
     var isPopoverShown: Bool { popover.isShown }
 
+    private var isPinned: Bool { PopoverPinning.isPinned(appState) }
+
+    /// Opening Settings, Escape and the icon's right-click menu leave a pinned
+    /// popover open. Clicking the icon closes it, pinned or not.
+    private func closePopoverUnlessPinned() {
+        guard !isPinned else { return }
+        closePopover()
+    }
+
+    /// A pinned popover stays above other windows, so one that opens under it
+    /// moves to its side.
+    func moveOutFromUnderPinnedPopover(_ window: NSWindow) {
+        guard isPinned, popover.isShown, let content = popoverContentFrame,
+              let screen = window.screen, screen == statusItem.button?.window?.screen
+        else { return }
+        window.setFrameOrigin(PopoverPinning.origin(of: window.frame, beside: content, in: screen.visibleFrame))
+    }
+
     private func closePopover() {
         reopensWhenClosed = false
         isClosingPopover = true
@@ -326,7 +374,7 @@ final class StatusBarController: NSObject {
     }
 
     @objc private func openSettings() {
-        closePopover()
+        closePopoverUnlessPinned()
         NSApp.activate(ignoringOtherApps: true)
         NSApp.sendAction(#selector(TaskMenuAppDelegate.showSettingsWindow(_:)), to: NSApp.delegate, from: nil)
     }
@@ -350,7 +398,11 @@ extension StatusBarController: NSPopoverDelegate {
     /// A `.transient` popover also closes on its own, right after the press
     /// the monitors saw. One that just missed an edge leaves it open.
     func popoverShouldClose(_ popover: NSPopover) -> Bool {
-        isClosingPopover || ProcessInfo.processInfo.systemUptime - lastEdgeMiss > 0.5
+        PopoverPinning.shouldClose(
+            isPinned: isPinned,
+            isClosingItself: isClosingPopover,
+            justMissedAnEdge: ProcessInfo.processInfo.systemUptime - lastEdgeMiss <= 0.5
+        )
     }
 
     func popoverDidShow(_ notification: Notification) {
@@ -415,7 +467,7 @@ enum PopoverPresentationDecision {
     }
 
     enum IconClick: Equatable {
-        case open, close, reopenOnceClosed, stayClosed
+        case open, close, bringHere, reopenOnceClosed, stayClosed
     }
 
     /// Whether the popover closed for the very press this click belongs to,
@@ -434,16 +486,54 @@ enum PopoverPresentationDecision {
     /// and counts as shown until that ends: a click meanwhile reopens it, and
     /// one more takes that back. `closedByThisClick` is when the popover
     /// closed by itself as the button went down, which is all the click is
-    /// for, however long the button is held.
+    /// for, however long the button is held. One open on another desktop
+    /// comes to this one.
     static func iconClick(
         isShown: Bool,
         isClosing: Bool,
         reopensWhenClosed: Bool,
-        closedByThisClick: Bool
+        closedByThisClick: Bool,
+        isOnAnotherDesktop: Bool
     ) -> IconClick {
         if closedByThisClick { return .stayClosed }
         if isClosing { return reopensWhenClosed ? .stayClosed : .reopenOnceClosed }
-        return isShown ? .close : .open
+        guard isShown else { return .open }
+        return isOnAnotherDesktop ? .bringHere : .close
+    }
+}
+
+/// What the pin in the popover's header changes.
+enum PopoverPinning {
+    /// The sign-in screen has no pin to turn off, so it ignores a remembered
+    /// one. The demo counts as signed in.
+    @MainActor
+    static func isPinned(_ appState: AppState) -> Bool {
+        appState.isPopoverPinned && appState.isSignedIn
+    }
+
+    /// macOS closes a transient popover on the next click elsewhere. A pinned
+    /// one only closes when TaskMenu says so.
+    static func behavior(isPinned: Bool) -> NSPopover.Behavior {
+        isPinned ? .applicationDefined : .transient
+    }
+
+    /// Whether a closing goes ahead. `isClosingItself` is for one TaskMenu
+    /// asked for, such as a click on the icon, which nothing refuses.
+    static func shouldClose(isPinned: Bool, isClosingItself: Bool, justMissedAnEdge: Bool) -> Bool {
+        isClosingItself || (!isPinned && !justMissedAnEdge)
+    }
+
+    /// Where `window` goes so that `popover` does not cover it: where it is if
+    /// they don't touch, else to the side with more room, and never off
+    /// `screen`. All in screen coordinates.
+    static func origin(of window: NSRect, beside popover: NSRect, in screen: NSRect) -> NSPoint {
+        guard window.intersects(popover) else { return window.origin }
+        let gap: CGFloat = 12
+        let isMoreRoomOnTheLeft = popover.minX - screen.minX >= screen.maxX - popover.maxX
+        let x = isMoreRoomOnTheLeft
+            ? max(popover.minX - gap - window.width, screen.minX)
+            : min(popover.maxX + gap, screen.maxX - window.width)
+        return NSPoint(x: x, y: window.minY)
     }
 }
 

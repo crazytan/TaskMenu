@@ -12,6 +12,7 @@
 - **A date while adding a task** — start typing in the add-task field and a calendar button appears. It sets the day the task is scheduled for: Today, Tomorrow, Next Week or any date. Return adds the task as before.
 - **Today, Scheduled, All and Completed** — four views at the top of the list picker that show the tasks of all your lists together, from every account, with the number of open tasks. Today also has what is overdue. Scheduled goes by day, All by list, and Completed shows the 200 latest, with Show Older for the rest. Tasks added in Today or Scheduled go to your default list with today's date. Completing, editing and deleting work as in the task's own list, offline too.
 - **Resizable popover** — drag the sides, the bottom or a bottom corner to make it bigger. It stays under its icon and remembers its size, with a width of its own for two lists side by side. The lists and the task editor use the new width. Reset in Settings > Tasks brings the usual size back.
+- **Pin the popover open** — with the pin in its header on, the popover stays under its icon when you click in another app or open Settings or Support, until you turn the pin off. Clicking the icon still closes and opens it, and TaskMenu remembers the pin.
 - **Support TaskMenu** — a window for leaving a tip, in the "…" menu and in Settings › About. The Mac App Store version now has tips too, as three one-time In-App Purchases. The direct download and Homebrew versions open Buy Me a Coffee. Tips unlock nothing. After 50 completed tasks and two weeks, a card under the list mentions it once and never returns after you answer. The count stays on your Mac.
 - **Text size** — make the text of your task lists and the task editor bigger or smaller, from 80% to 150%, with ⌘+, ⌘− and ⌘0 or in Settings > Tasks. It is remembered, and the widget keeps its own size.
 - **Select several tasks** — ⌘-click, ⇧-click or ⌘A in the list, then mark them all done, move them to another list or delete them, from the bar that shows at the bottom or with a right-click.
@@ -27,6 +28,7 @@
 - **The widget ticks at once** — clicking a circle in the desktop widget fills it right away, while the task is sent to Google. If that fails, it opens again.
 - **Completing a task shows the tick** — a clicked circle fills at once and the task keeps its place for half a second before it moves, instead of leaving the list right away. A second click in that time undoes it, subtasks included.
 - Sign-ins are now stored per account. You stay signed in.
+- When the popover is open on another desktop, one click on the icon brings it to this one.
 
 ### Fixed
 - With no connection, completing a task in the desktop widget no longer takes about 7 seconds. The widget checks for a network first instead of waiting for an old connection to fail.

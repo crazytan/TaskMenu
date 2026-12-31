@@ -46,6 +46,9 @@ final class TaskListAppKitViewController: NSViewController {
     var isRefreshButtonEnabled: Bool { headerView.isRefreshEnabled }
     var completionTogglesEnabled: [Bool] { contentView.completionTogglesEnabled }
     func canOpenTasks() -> Bool { contentView.canOpenTasks }
+    /// The header's pin, for tests.
+    var isPinShownOn: Bool { headerView.isPinned }
+    func pressPin() { headerView.pressPin() }
     /// Presses the header's Refresh button, as a click would.
     func pressRefreshButton() { headerView.pressRefresh() }
     /// The list picker's menu as it would pop up now.
@@ -256,6 +259,9 @@ final class TaskListAppKitViewController: NSViewController {
         }
         headerView.onToggleSideBySide = { [appState] in
             appState.sideBySideListsEnabled.toggle()
+        }
+        headerView.onTogglePin = { [appState] in
+            appState.isPopoverPinned.toggle()
         }
         headerView.onBeginNewList = { [weak self] in
             self?.openNewListComposer()
@@ -1134,6 +1140,7 @@ final class TaskListAppKitViewController: NSViewController {
         }
         let selectedListID = pane.selectedListId
         headerView.isSideBySideEnabled = appState.sideBySideListsEnabled
+        headerView.isPinned = appState.isPopoverPinned
         headerView.render(
             listTitle: listTitle,
             taskLists: appState.taskLists,
@@ -1255,6 +1262,7 @@ final class TaskListAppKitViewController: NSViewController {
             _ = pane.sortOrder
             _ = pane.isSortReversed
             _ = appState.sideBySideListsEnabled
+            _ = appState.isPopoverPinned
             _ = appState.notesPreviewEnabled
             _ = appState.markdownNotesEnabled
             _ = appState.taskTextScale

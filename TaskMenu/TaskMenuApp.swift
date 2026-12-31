@@ -593,6 +593,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         settingsWindowController?.showSettings()
+        if let window = settingsWindowController?.window {
+            statusBarController?.moveOutFromUnderPinnedPopover(window)
+        }
     }
 
     /// The Support window, from the "…" menu, the thank-you card or Settings.
@@ -606,6 +609,9 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         supportWindowController?.showSupport()
+        if let window = supportWindowController?.window {
+            statusBarController?.moveOutFromUnderPinnedPopover(window)
+        }
     }
 }
 

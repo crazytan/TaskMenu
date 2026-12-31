@@ -40,6 +40,12 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     }
     /// The two-column layout button was pressed.
     var onToggleSideBySide: (() -> Void)?
+    /// Whether the popover is pinned open.
+    var isPinned = false {
+        didSet { updatePinButton() }
+    }
+    /// The pin button was pressed.
+    var onTogglePin: (() -> Void)?
     /// Current sort, reflected as the checkmark in the sort button's menu.
     private var sortOrder: TaskSortOrder = .myOrder
     /// Current reverse flag, reflected as the "Reverse order" checkmark.
@@ -106,6 +112,12 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         pointSize: 14,
         weight: .medium,
         accessibilityDescription: "Two lists side by side"
+    )
+    private let pinButton = TaskMenuActionButton(
+        symbolName: "pin",
+        pointSize: 13,
+        weight: .medium,
+        accessibilityDescription: "Keep open"
     )
     private let overflowButton = TaskMenuActionButton(
         symbolName: "ellipsis",
@@ -259,6 +271,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         stack.addArrangedSubview(refreshControlContainer())
         stack.addArrangedSubview(headerIconContainer(layoutButton))
         stack.addArrangedSubview(headerIconContainer(sortButton))
+        stack.addArrangedSubview(headerIconContainer(pinButton))
         stack.addArrangedSubview(headerIconContainer(overflowButton))
 
         refreshButton.onPress = { [weak self] in
@@ -270,6 +283,12 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         updateLayoutButton()
         layoutButton.onPress = { [weak self] in
             self?.onToggleSideBySide?()
+        }
+        pinButton.setButtonType(.pushOnPushOff)
+        pinButton.setAccessibilityLabel("Keep open")
+        updatePinButton()
+        pinButton.onPress = { [weak self] in
+            self?.onTogglePin?()
         }
         sortButton.setAccessibilityLabel("Sort tasks")
         sortButton.onPress = { [weak self] in
@@ -291,6 +310,21 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         layoutButton.contentTintColor = isSideBySideEnabled ? .controlAccentColor : .secondaryLabelColor
         layoutButton.toolTip = isSideBySideEnabled ? "Show one list" : "Show two lists side by side"
     }
+
+    private func updatePinButton() {
+        pinButton.state = isPinned ? .on : .off
+        pinButton.image = TaskMenuAppKit.symbol(
+            isPinned ? "pin.fill" : "pin",
+            pointSize: 13,
+            weight: .medium,
+            accessibilityDescription: "Keep open"
+        )
+        pinButton.contentTintColor = isPinned ? .controlAccentColor : .secondaryLabelColor
+        pinButton.toolTip = isPinned ? "Close when you click elsewhere" : "Keep open"
+    }
+
+    /// Presses the pin, as a click would. For tests.
+    func pressPin() { pinButton.performClick(nil) }
 
     /// Tints the sort button whenever the list is not in plain My order, so a
     /// reordered list is recognizable without opening the menu, and names the

@@ -396,6 +396,14 @@ final class AppState {
         sideBySideListsEnabled ? [primaryPane, secondaryPane] : [primaryPane]
     }
 
+    /// The pin in the popover's header: a pinned popover stays open under its
+    /// icon when something else is clicked. Persisted; off by default.
+    var isPopoverPinned: Bool {
+        didSet {
+            userDefaults.set(isPopoverPinned, forKey: Constants.UserDefaults.popoverPinnedKey)
+        }
+    }
+
     /// Uses a solid popover surface for easier reading over other windows.
     var reduceTransparency: Bool {
         didSet {
@@ -1273,6 +1281,7 @@ final class AppState {
             userDefaults.object(forKey: Self.popoverSizeKey(sideBySide: $0)) != nil
         }
         self.reduceTransparency = userDefaults.bool(forKey: Constants.UserDefaults.reduceTransparencyKey)
+        self.isPopoverPinned = userDefaults.bool(forKey: Constants.UserDefaults.popoverPinnedKey)
         self.notesPreviewEnabled = userDefaults.object(
             forKey: Constants.UserDefaults.notesPreviewEnabledKey
         ) as? Bool ?? true

@@ -56,6 +56,8 @@ enum Constants {
         /// with two side by side.
         static let popoverSizeKey = "popoverSize"
         static let sideBySidePopoverSizeKey = "sideBySidePopoverSize"
+        /// The popover stays open until it is unpinned.
+        static let popoverPinnedKey = "popoverPinned"
         static let notesPreviewEnabledKey = "notesPreviewEnabled"
         static let markdownNotesEnabledKey = "markdownNotesEnabled"
         /// Text size of the task lists and editor, a scale of the normal size.
