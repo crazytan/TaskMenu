@@ -223,6 +223,7 @@ final class TaskListAppKitViewController: NSViewController {
     /// quick-add focus in `viewDidAppear` never competes with the field.
     override func viewDidDisappear() {
         super.viewDidDisappear()
+        contentView.forgetOlderCompleted()
         quickAddView.closeCalendar()
         closeNewListComposer()
         closeRenameField()

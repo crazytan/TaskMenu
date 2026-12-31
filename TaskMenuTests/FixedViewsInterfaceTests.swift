@@ -271,13 +271,53 @@ final class FixedViewsInterfaceTests: SeveralAccountsTestCase {
         var rows = try rowTexts(page)
         XCTAssertEqual(rows.count, 201)
         XCTAssertTrue(rows[0].contains("done 249"))
-        XCTAssertEqual(rows.last, ["Older tasks aren’t shown. Use the filter to find them."])
+        XCTAssertNotNil(showOlder(page))
 
         state.primaryPane.searchText = "done 7"
         await waitUntil { (try? self.rowTexts(page))?.count == 11 }
         rows = try rowTexts(page)
         XCTAssertTrue(rows.contains { $0.contains("done 7") }, "older than the ones drawn")
-        XCTAssertFalse(rows.contains { $0.contains { $0.hasPrefix("Older") } })
+        XCTAssertNil(showOlder(page), "all of them are there")
+    }
+
+    private func showOlder(_ page: TaskListAppKitViewController) -> NSButton? {
+        _ = try? rowTexts(page)
+        return subviews(NSButton.self, in: page.view).first { $0.title == "Show Older" }
+    }
+
+    func testShowOlderAddsTwoHundredUntilTheViewIsReopened() async throws {
+        for index in 0..<450 {
+            await api.addElsewhere("done \(index)", in: "list1", updated: String(format: "2026-11-01T%02d:%02d:00.000Z", index / 60, index % 60))
+        }
+        let (state, page) = try await makePage(showing: .completed)
+        let outline = try XCTUnwrap(subviews(TaskListOutlineView.self, in: page.view).first)
+        XCTAssertEqual(outline.numberOfRows, 201)
+        outline.scrollRowToVisible(200)
+        let offset = outline.visibleRect.minY
+
+        try XCTUnwrap(showOlder(page)).performClick(nil)
+        XCTAssertEqual(outline.numberOfRows, 401)
+        XCTAssertEqual(outline.visibleRect.minY, offset, accuracy: 1, "the list stays where it was")
+        // A change elsewhere keeps them.
+        await state.toggleTask(try XCTUnwrap(state.tasks.first { $0.id == "done 449" }))
+        await waitUntil { outline.numberOfRows == 401 }
+        XCTAssertEqual(outline.numberOfRows, 401)
+
+        try XCTUnwrap(showOlder(page)).performClick(nil)
+        let all = state.tasks.count
+        XCTAssertGreaterThan(all, 400)
+        XCTAssertEqual(outline.numberOfRows, all, "no row to show more")
+
+        await state.selectView(FixedView.today.id)
+        await waitUntil { outline.numberOfRows < 200 }
+        await state.selectView(FixedView.completed.id)
+        await waitUntil { outline.numberOfRows == 201 }
+        XCTAssertEqual(outline.numberOfRows, 201)
+
+        // The popover closes and opens again.
+        try XCTUnwrap(showOlder(page)).performClick(nil)
+        page.viewDidDisappear()
+        XCTAssertEqual(outline.numberOfRows, 201)
     }
 
     func testHeadingsAndRowsChangeAtMidnight() async throws {
