@@ -3,7 +3,6 @@ import AppKit
 /// What the add field hands over when it adds a task.
 struct TaskQuickAddDraft: Equatable {
     var title: String
-    var notes: String?
     var dueDate: Date?
 }
 
@@ -31,9 +30,9 @@ enum TaskQuickAddDateChoice: CaseIterable {
 }
 
 /// The field at the bottom of a list that adds a task. Once something is
-/// typed it offers a scheduled date and notes.
+/// typed it offers a scheduled date.
 @MainActor
-final class TaskQuickAddView: NSView, NSTextViewDelegate {
+final class TaskQuickAddView: NSView {
     var onCommit: ((TaskQuickAddDraft) -> Void)?
     var onEscapeWithEmptyField: (() -> Void)?
     /// The view the calendar opens over: the whole list page, not this row.
@@ -51,14 +50,6 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
     )
     /// The chosen date, in place of `dateButton`.
     let dateChip = TaskQuickAddDateChip()
-    let notesButton = TaskMenuActionButton(
-        symbolName: "text.alignleft",
-        pointSize: 12,
-        weight: .medium,
-        accessibilityDescription: "Notes"
-    )
-    let notesTextView = TaskQuickAddNotesTextView(frame: .zero)
-    private let notesScrollView = NSScrollView()
     private(set) var dueDate: Date?
     private(set) var calendarOverlay: TaskCalendarOverlay?
 
@@ -95,17 +86,17 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
 
     // MARK: - Date
 
-    /// Built separately from `popUpDateMenu(from:)` so tests can read it.
-    func dateMenu(now: Date = Date()) -> NSMenu {
+    /// Built separately from `popUpDateMenu(from:)` so tests can read it. A
+    /// menu left open over midnight asks for the day again as it is used.
+    func dateMenu(now: @autoclosure @escaping () -> Date = Date()) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         for choice in TaskQuickAddDateChoice.allCases {
-            let date = choice.date(from: now)
             let item = ClosureMenuItem(title: choice.title) { [weak self] in
-                self?.setDueDate(date)
+                self?.setDueDate(choice.date(from: now()))
                 self?.focusField()
             }
-            item.state = date == dueDate ? .on : .off
+            item.state = choice.date(from: now()) == dueDate ? .on : .off
             menu.addItem(item)
         }
         menu.addItem(.separator())
@@ -122,7 +113,7 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
     func setDueDate(_ date: Date?) {
         dueDate = date
         refreshDateTitle()
-        updateDetails()
+        updateDate()
     }
 
     /// Also called when the day changes: "Tomorrow" is then "Today".
@@ -146,7 +137,7 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
         }
     }
 
-    /// For when the popover closes. The field takes the focus before the
+    /// For when the popover closes, or ⌘N or ⌘F is pressed. The field takes the focus before the
     /// calendar goes: after a calendar removed with the focus, reopening would
     /// leave no field to type in.
     func closeCalendar() {
@@ -158,69 +149,27 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
         overlay?.close()
     }
 
-    // MARK: - Notes
-
-    var isShowingNotes: Bool { !notesScrollView.isHidden }
-
-    /// Opens the notes, or goes to them. Closes them only while empty, so
-    /// that nothing typed is ever out of sight.
-    func toggleNotes() {
-        if isShowingNotes, notesTextView.string.isEmpty {
-            notesScrollView.isHidden = true
-            focusField()
-        } else {
-            notesScrollView.isHidden = false
-            window?.makeFirstResponder(notesTextView)
-        }
-    }
-
-    private func setNotes(_ notes: String) {
-        notesTextView.string = notes
-        notesScrollView.isHidden = notes.isEmpty
-    }
-
-    func textDidChange(_ notification: Notification) {
-        updateDetails()
-    }
-
-    func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        switch commandSelector {
-        case #selector(NSResponder.cancelOperation(_:)),
-             #selector(NSResponder.insertTab(_:)),
-             #selector(NSResponder.insertBacktab(_:)):
-            focusField()
-            return true
-        default:
-            return false
-        }
-    }
-
     // MARK: - Draft
 
     /// Whether nothing is typed or chosen for the next task.
-    var isEmpty: Bool {
-        field.stringValue.isEmpty && dueDate == nil && notesTextView.string.isEmpty
-    }
+    var isEmpty: Bool { field.stringValue.isEmpty && dueDate == nil }
 
     /// Puts back a task Google refused, unless the next one is started.
     func restore(_ draft: TaskQuickAddDraft) {
         guard isEmpty else { return }
         field.stringValue = draft.title
-        setNotes(draft.notes ?? "")
         setDueDate(draft.dueDate)
     }
 
     private func clear() {
         field.stringValue = ""
-        setNotes("")
         setDueDate(nil)
     }
 
     private func commit() {
         let title = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
-        let notes = notesTextView.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        let draft = TaskQuickAddDraft(title: title, notes: notes.isEmpty ? nil : notes, dueDate: dueDate)
+        let draft = TaskQuickAddDraft(title: title, dueDate: dueDate)
         clear()
         onCommit?(draft)
         focusField()
@@ -234,11 +183,9 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
         }
     }
 
-    private func updateDetails() {
-        let isOffered = !isEmpty || isShowingNotes
-        dateButton.isHidden = !isOffered || dueDate != nil
+    private func updateDate() {
+        dateButton.isHidden = isEmpty || dueDate != nil
         dateChip.isHidden = dueDate == nil
-        notesButton.isHidden = !isOffered
     }
 
     // MARK: - Setup
@@ -276,26 +223,18 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
             plus.heightAnchor.constraint(equalToConstant: 12)
         ])
         configureField()
-        configureDetails()
+        configureDate()
 
-        let row = NSStackView(views: [plus, field, dateButton, dateChip, notesButton])
+        let row = NSStackView(views: [plus, field, dateButton, dateChip])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 7
-        let column = NSStackView(views: [row, notesScrollView])
-        column.orientation = .vertical
-        column.alignment = .leading
-        column.spacing = 5
-        container.addSubview(column)
+        container.addSubview(row)
         TaskMenuAppKit.pin(
-            column,
+            row,
             to: container,
             insets: NSEdgeInsets(top: 5, left: 9, bottom: 5, right: 8)
         )
-        NSLayoutConstraint.activate([
-            row.widthAnchor.constraint(equalTo: column.widthAnchor),
-            notesScrollView.widthAnchor.constraint(equalTo: column.widthAnchor)
-        ])
 
         addSubview(container)
         TaskMenuAppKit.pin(
@@ -303,14 +242,14 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
             to: self,
             insets: NSEdgeInsets(top: 9, left: 10, bottom: 9, right: 10)
         )
-        updateDetails()
+        updateDate()
     }
 
     private func configureField() {
         field.font = .systemFont(ofSize: 13)
         field.setAccessibilityLabel("Add a task")
         field.onChange = { [weak self] _ in
-            self?.updateDetails()
+            self?.updateDate()
         }
         field.onCommit = { [weak self] _ in
             self?.commit()
@@ -320,11 +259,8 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
         }
     }
 
-    private func configureDetails() {
-        for button in [dateButton, notesButton] {
-            button.contentTintColor = .secondaryLabelColor
-            button.refusesFirstResponder = true
-        }
+    private func configureDate() {
+        dateButton.contentTintColor = .secondaryLabelColor
         dateButton.onPress = { [weak self] in
             guard let self else { return }
             popUpDateMenu(from: dateButton)
@@ -337,55 +273,6 @@ final class TaskQuickAddView: NSView, NSTextViewDelegate {
             self?.setDueDate(nil)
             self?.focusField()
         }
-        notesButton.onPress = { [weak self] in
-            self?.toggleNotes()
-        }
-
-        notesTextView.font = .systemFont(ofSize: 12)
-        notesTextView.textColor = .labelColor
-        notesTextView.isRichText = false
-        notesTextView.allowsUndo = true
-        notesTextView.drawsBackground = false
-        // Lines the text up with the title, which starts after the plus.
-        notesTextView.textContainerInset = NSSize(width: 14, height: 2)
-        notesTextView.isVerticallyResizable = true
-        notesTextView.isHorizontallyResizable = false
-        notesTextView.autoresizingMask = [.width]
-        notesTextView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        notesTextView.textContainer?.widthTracksTextView = true
-        notesTextView.delegate = self
-        notesTextView.setAccessibilityLabel("Notes for the new task")
-        notesTextView.onCommandReturn = { [weak self] in
-            self?.commit()
-        }
-
-        notesScrollView.documentView = notesTextView
-        notesScrollView.drawsBackground = false
-        notesScrollView.borderType = .noBorder
-        notesScrollView.hasVerticalScroller = true
-        notesScrollView.autohidesScrollers = true
-        notesScrollView.translatesAutoresizingMaskIntoConstraints = false
-        notesScrollView.heightAnchor.constraint(equalToConstant: 50).isActive = true
-        notesScrollView.isHidden = true
-    }
-}
-
-/// The add field's notes. Return starts a new line, so ⌘Return adds the task.
-@MainActor
-final class TaskQuickAddNotesTextView: NSTextView {
-    var onCommandReturn: (() -> Void)?
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
-        // AppKit offers key equivalents to every view in the window.
-        guard window?.firstResponder === self,
-              modifiers == .command,
-              ["\r", "\u{3}"].contains(event.charactersIgnoringModifiers)
-        else {
-            return super.performKeyEquivalent(with: event)
-        }
-        onCommandReturn?()
-        return true
     }
 }
 
@@ -422,10 +309,6 @@ final class TaskQuickAddDateChip: NSView {
         button.onPress = { [weak self] in self?.onPress?() }
         removeButton.contentTintColor = .secondaryLabelColor
         removeButton.onPress = { [weak self] in self?.onRemove?() }
-
-        for button in [button, removeButton] {
-            button.refusesFirstResponder = true
-        }
 
         let stack = NSStackView(views: [button, removeButton])
         stack.spacing = 4

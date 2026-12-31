@@ -2,7 +2,7 @@ import AppKit
 import XCTest
 @testable import TaskMenu
 
-/// Notes and a scheduled date in the add-task field, and tasks added with them.
+/// A scheduled date in the add-task field, and tasks added with one.
 @MainActor
 final class TaskQuickAddDetailsTests: OfflineEditTestCase {
     private var window: NSWindow?
@@ -73,19 +73,16 @@ final class TaskQuickAddDetailsTests: OfflineEditTestCase {
 
     // MARK: - The field
 
-    func testTheButtonsShowOnceSomethingIsTyped() throws {
+    func testTheDateButtonShowsOnceSomethingIsTyped() throws {
         let quickAdd = TaskQuickAddView()
         _ = hosted(quickAdd)
         XCTAssertTrue(quickAdd.dateButton.isHidden)
-        XCTAssertTrue(quickAdd.notesButton.isHidden)
 
         try type("Pick up the parcel", in: quickAdd)
         XCTAssertFalse(quickAdd.dateButton.isHidden)
-        XCTAssertFalse(quickAdd.notesButton.isHidden)
 
         try type("", in: quickAdd)
         XCTAssertTrue(quickAdd.dateButton.isHidden)
-        XCTAssertTrue(quickAdd.notesButton.isHidden)
     }
 
     func testReturnAddsTheTitleAloneAsBefore() throws {
@@ -117,14 +114,35 @@ final class TaskQuickAddDetailsTests: OfflineEditTestCase {
         XCTAssertTrue(quickAdd.dateButton.isHidden, "the date takes its place")
         XCTAssertFalse(quickAdd.dateChip.isHidden)
 
-        quickAdd.toggleNotes()
-        quickAdd.notesTextView.string = "Bring an ID\n"
         try pressReturn(in: quickAdd)
 
-        XCTAssertEqual(added, [TaskQuickAddDraft(title: "Pick up the parcel", notes: "Bring an ID", dueDate: date)])
-        XCTAssertTrue(quickAdd.isEmpty, "the next task starts without them")
-        XCTAssertFalse(quickAdd.isShowingNotes)
+        XCTAssertEqual(added, [TaskQuickAddDraft(title: "Pick up the parcel", dueDate: date)])
+        XCTAssertTrue(quickAdd.isEmpty, "the next task starts without it")
         XCTAssertTrue(quickAdd.dateChip.isHidden)
+    }
+
+    /// A menu opened before midnight and used after it.
+    func testTheMenuGoesByTheDayItIsUsed() throws {
+        let quickAdd = TaskQuickAddView()
+        _ = hosted(quickAdd)
+        let calendar = Calendar.current
+        let midnight = calendar.startOfDay(for: Date())
+        var now = midnight.addingTimeInterval(-60)
+        let menu = quickAdd.dateMenu(now: now)
+        now = midnight.addingTimeInterval(60)
+
+        menu.performActionForItem(at: 0)
+
+        XCTAssertEqual(quickAdd.dueDate, midnight)
+    }
+
+    /// With the system's keyboard navigation on, Tab stops at them, as at the
+    /// app's other buttons.
+    func testTheDateButtonsTakeTheKeyboard() {
+        let quickAdd = TaskQuickAddView()
+        let buttons = [quickAdd.dateButton] + descendants(of: TaskMenuActionButton.self, in: quickAdd.dateChip)
+        XCTAssertEqual(buttons.count, 3)
+        XCTAssertTrue(buttons.allSatisfy { !$0.refusesFirstResponder })
     }
 
     /// Whole days in the user's calendar, also when the clocks change.
@@ -177,57 +195,7 @@ final class TaskQuickAddDetailsTests: OfflineEditTestCase {
         XCTAssertNil(picker.window, "the calendar is gone")
     }
 
-    func testOpeningTheNotesMovesTheKeyboardAndAddsNothing() throws {
-        let quickAdd = TaskQuickAddView()
-        let window = hosted(quickAdd)
-        quickAdd.onCommit = { _ in XCTFail("added too early") }
-        window.makeFirstResponder(try titleField(in: quickAdd))
-        try type("Pick up the parcel", in: quickAdd)
-
-        quickAdd.notesButton.performClick(nil)
-
-        XCTAssertTrue(quickAdd.isShowingNotes)
-        XCTAssertTrue(window.firstResponder === quickAdd.notesTextView)
-    }
-
-    func testTheNotesButtonNeverHidesTypedNotes() throws {
-        let quickAdd = TaskQuickAddView()
-        _ = hosted(quickAdd)
-        try type("Pick up the parcel", in: quickAdd)
-        quickAdd.toggleNotes()
-        quickAdd.notesTextView.string = "Bring an ID"
-        quickAdd.toggleNotes()
-        XCTAssertTrue(quickAdd.isShowingNotes)
-
-        quickAdd.notesTextView.string = ""
-        quickAdd.toggleNotes()
-        XCTAssertFalse(quickAdd.isShowingNotes)
-    }
-
-    func testCommandReturnInTheNotesAddsTheTask() throws {
-        let quickAdd = TaskQuickAddView()
-        let window = hosted(quickAdd)
-        var added: [TaskQuickAddDraft] = []
-        quickAdd.onCommit = { added.append($0) }
-        try type("Pick up the parcel", in: quickAdd)
-        quickAdd.toggleNotes()
-        quickAdd.notesTextView.string = "One\nTwo"
-        let event = try XCTUnwrap(NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
-            windowNumber: window.windowNumber, context: nil, characters: "\r",
-            charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36
-        ))
-
-        window.makeFirstResponder(nil)
-        _ = quickAdd.notesTextView.performKeyEquivalent(with: event)
-        XCTAssertEqual(added, [], "only from the notes")
-
-        window.makeFirstResponder(quickAdd.notesTextView)
-        XCTAssertTrue(quickAdd.notesTextView.performKeyEquivalent(with: event))
-        XCTAssertEqual(added, [TaskQuickAddDraft(title: "Pick up the parcel", notes: "One\nTwo")])
-    }
-
-    /// Coming back from the notes or the date must not select the title: the
+    /// Coming back from the date must not select the title: the
     /// next key would replace it.
     func testTheCaretGoesAfterTheTitle() async throws {
         let quickAdd = TaskQuickAddView()
@@ -275,12 +243,11 @@ final class TaskQuickAddDetailsTests: OfflineEditTestCase {
     func testARefusedTaskGoesBackUnlessTheNextOneIsStarted() throws {
         let quickAdd = TaskQuickAddView()
         _ = hosted(quickAdd)
-        let draft = TaskQuickAddDraft(title: "Pay rent", notes: "By bank", dueDate: tomorrow)
+        let draft = TaskQuickAddDraft(title: "Pay rent", dueDate: tomorrow)
         var added: [TaskQuickAddDraft] = []
         quickAdd.onCommit = { added.append($0) }
 
         quickAdd.restore(draft)
-        XCTAssertTrue(quickAdd.isShowingNotes)
         try pressReturn(in: quickAdd)
         XCTAssertEqual(added, [draft])
 
@@ -291,20 +258,18 @@ final class TaskQuickAddDetailsTests: OfflineEditTestCase {
 
     // MARK: - In the list
 
-    func testTheTaskReachesGoogleWithItsNotesAndDate() async throws {
+    func testTheTaskReachesGoogleWithItsDate() async throws {
         let state = makeState()
         await state.loadTaskLists()
         let (list, quickAdd) = try hostedList(state)
         try type("Pick up the parcel", in: quickAdd)
         quickAdd.setDueDate(tomorrow)
-        quickAdd.notesTextView.string = "Bring an ID"
 
         try pressReturn(in: quickAdd)
         await waitUntil { await MainActor.run { state.tasks.contains { $0.title == "Pick up the parcel" } } }
 
         let server = await api.serverTasks(in: "list1")
         let task = try XCTUnwrap(server.first { $0.title == "Pick up the parcel" })
-        XCTAssertEqual(task.notes, "Bring an ID")
         XCTAssertEqual(task.dueDate, tomorrow)
         withExtendedLifetime(list) {}
     }
@@ -325,6 +290,47 @@ final class TaskQuickAddDetailsTests: OfflineEditTestCase {
         XCTAssertEqual(quickAdd.dueDate, tomorrow)
         XCTAssertNotNil(state.errorMessage)
         withExtendedLifetime(list) {}
+    }
+
+    /// The pane may show another list by the time Google answers.
+    func testARefusedTaskWaitsForItsOwnList() async throws {
+        let state = makeState()
+        await state.loadTaskLists()
+        let (list, quickAdd) = try hostedList(state)
+        await api.failWrite(startingWith: "create list1", with: APIError.serverError(400, "Refused"))
+        try type("Pay rent", in: quickAdd)
+        quickAdd.setDueDate(tomorrow)
+
+        await api.pause(beforeWrite: 1)
+        try pressReturn(in: quickAdd)
+        await waitUntil { [api] in await api!.isPaused }
+        await state.selectList("list2")
+        await api.resume()
+        await waitUntil { await MainActor.run { state.errorMessage != nil } }
+        // Whatever still had to run for the refusal has.
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(quickAdd.isEmpty, "not in another list")
+
+        await state.selectList("list1")
+        await waitUntil { await MainActor.run { !quickAdd.isEmpty } }
+        XCTAssertEqual(try titleField(in: quickAdd).stringValue, "Pay rent")
+        XCTAssertEqual(quickAdd.dueDate, tomorrow)
+        withExtendedLifetime(list) {}
+    }
+
+    func testNewTaskAndFilterCloseTheCalendar() async throws {
+        let state = makeState()
+        await state.loadTaskLists()
+        let (list, quickAdd) = try hostedList(state)
+        try type("Pay rent", in: quickAdd)
+
+        for press in [list.focusQuickAdd, list.focusFilterField] {
+            quickAdd.openCalendar()
+            XCTAssertNotNil(quickAdd.calendarOverlay)
+            press(nil)
+            XCTAssertNil(quickAdd.calendarOverlay)
+        }
+        XCTAssertEqual(try titleField(in: quickAdd).stringValue, "Pay rent")
     }
 
     /// The draft waits while the popover is closed, also overnight.
@@ -364,7 +370,7 @@ final class TaskQuickAddDetailsTests: OfflineEditTestCase {
 
     // MARK: - Offline
 
-    func testATaskAddedOfflineKeepsItsNotesDateAndReminder() async throws {
+    func testATaskAddedOfflineKeepsItsDateAndReminder() async throws {
         let notifications = TestDueDateNotificationService()
         let state = makeState(notifications: notifications)
         state.dueDateNotificationsEnabled = true
@@ -372,10 +378,9 @@ final class TaskQuickAddDetailsTests: OfflineEditTestCase {
         await api.setOffline(true)
         monitor.send(false)
 
-        let result = await state.addTask(title: "Water plants", notes: "Balcony too", dueDate: tomorrow)
+        let result = await state.addTask(title: "Water plants", dueDate: tomorrow)
 
         let added = try XCTUnwrap(result)
-        XCTAssertEqual(added.notes, "Balcony too")
         XCTAssertEqual(added.dueDate, tomorrow)
         XCTAssertEqual(state.pendingEditCount, 1)
         await waitUntil { await notifications.latestSyncCall()?.tasks.contains { $0.id == added.id } == true }
@@ -386,19 +391,18 @@ final class TaskQuickAddDetailsTests: OfflineEditTestCase {
 
         let server = await api.serverTasks(in: "list1")
         let sent = try XCTUnwrap(server.first { $0.title == "Water plants" })
-        XCTAssertEqual(sent.notes, "Balcony too")
         XCTAssertEqual(sent.dueDate, tomorrow)
         XCTAssertEqual(state.pendingEditCount, 0)
     }
 
     /// A refresh shows the task while the reply to its creation is lost: its
-    /// notes and date must not make it look like another task.
-    func testATaskWithDetailsWhoseReplyWasLostIsNotCreatedTwice() async throws {
+    /// date must not make it look like another task.
+    func testATaskWithADateWhoseReplyWasLostIsNotCreatedTwice() async throws {
         let state = makeState()
         await state.loadTaskLists()
         await api.loseReply(startingWith: "create list1 Water plants", hanging: true)
         let date = tomorrow
-        let adding = Task { await state.addTask(title: "Water plants", notes: "Balcony too", dueDate: date) }
+        let adding = Task { await state.addTask(title: "Water plants", dueDate: date) }
         await waitUntil { [api] in await api!.isPaused }
         await state.refreshTasks()
 
