@@ -85,7 +85,8 @@ final class AppStateTaskCacheTests: XCTestCase {
     private func makeState(
         cacheStore: (any TaskCacheStoring)? = nil,
         saveDelay: Duration = .zero,
-        notifications: TestDueDateNotificationService = TestDueDateNotificationService()
+        notifications: TestDueDateNotificationService = TestDueDateNotificationService(),
+        currentDate: (@Sendable () -> Date)? = nil
     ) -> AppState {
         AppState(
             authService: GoogleAuthService(keychain: keychain, session: MockURLProtocol.mockSession()),
@@ -95,7 +96,7 @@ final class AppStateTaskCacheTests: XCTestCase {
             widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher(),
             taskCacheStore: cacheStore ?? self.cacheStore,
             taskCacheSaveDelay: saveDelay,
-            currentDate: { [now] in now }
+            currentDate: currentDate ?? { [now] in now }
         )
     }
 
@@ -188,6 +189,44 @@ final class AppStateTaskCacheTests: XCTestCase {
                 XCTAssertTrue(work.allSatisfy { $0 == ["w1"] }, "\(work)")
             }
         }
+    }
+
+    /// Coming back to the iOS app. The lists screen counts every list's tasks.
+    func testComingBackFetchesOtherListsOnlyAfterFiveMinutes() async {
+        func refresh(_ state: AppState, skippingRecent: Bool) async {
+            #if os(iOS)
+            await state.refreshEverything(skippingRecent: skippingRecent)
+            #else
+            await state.loadTaskLists(skippingRecent: skippingRecent)
+            #endif
+            await waitUntil { !state.isMenuBarCountSweepInFlight }
+        }
+        signIn()
+        nonisolated(unsafe) var date = now
+        let state = makeState(currentDate: { date })
+        state.menuBarCounterMode = .openTasks
+        defer { state.menuBarCounterMode = .off }
+
+        await refresh(state, skippingRecent: true)
+        var calls = await api.listTasksCallsByListID
+        XCTAssertEqual(calls, ["list1": 1, "list2": 1], "nothing was fetched yet")
+
+        date += 60
+        await refresh(state, skippingRecent: true)
+        calls = await api.listTasksCallsByListID
+        XCTAssertEqual(calls, ["list1": 2, "list2": 1], "only the list on screen")
+        XCTAssertEqual(state.openTaskCount(ofListID: "list2"), 1)
+
+        await refresh(state, skippingRecent: false)
+        calls = await api.listTasksCallsByListID
+        XCTAssertEqual(calls, ["list1": 3, "list2": 2], "pull to refresh")
+
+        date += 5 * 60 + 1
+        await refresh(state, skippingRecent: true)
+        calls = await api.listTasksCallsByListID
+        XCTAssertEqual(calls, ["list1": 4, "list2": 3], "over 5 minutes later")
+        let listCalls = await api.listTaskListsCallCount
+        XCTAssertEqual(listCalls, 4, "the lists themselves, each time")
     }
 
     // MARK: - Review notes (#17)
@@ -861,6 +900,7 @@ private actor SwitchableTasksAPI: TasksAPIProtocol {
     private(set) var mutationCallCount = 0
     private(set) var createTaskListCallCount = 0
     private(set) var listTasksCallCount = 0
+    private(set) var listTasksCallsByListID: [String: Int] = [:]
 
     init(taskLists: [TaskList], tasksByListID: [String: [TaskItem]]) {
         self.taskLists = taskLists
@@ -920,6 +960,7 @@ private actor SwitchableTasksAPI: TasksAPIProtocol {
 
     func listTasks(listId: String, showCompleted: Bool, showHidden: Bool) async throws -> [TaskItem] {
         listTasksCallCount += 1
+        listTasksCallsByListID[listId, default: 0] += 1
         if let taskFetchDelay { try? await Task.sleep(for: taskFetchDelay) }
         try await failIfOffline()
         if failsTaskFetches {

@@ -2196,7 +2196,9 @@ final class AppState {
         await loadTaskLists()
     }
 
-    func loadTaskLists() async {
+    /// `skippingRecent` leaves out the lists off screen that were fetched in
+    /// the last few minutes: each is a request.
+    func loadTaskLists(skippingRecent: Bool = false) async {
         // Google's copy would hide edits it has not received yet: send them
         // first; the replay reloads once the queue is empty. With no lists
         // yet (a sign-in that found kept edits), those are fetched before,
@@ -2248,7 +2250,7 @@ final class AppState {
             await refreshTasks()
             // Spawned, not awaited: the visible load returns as fast as before
             // while the other lists fill in for the menu-bar count.
-            scheduleMenuBarCountRefresh()
+            scheduleMenuBarCountRefresh(skippingRecent: skippingRecent)
         } catch {
             guard isSignedIn else { return }
             handleError(error)
@@ -2622,7 +2624,7 @@ final class AppState {
     /// other lists are not needed (`loadsEveryList`) or the app is signed out; a
     /// sweep already in flight is not duplicated. Never awaited by the callers on
     /// the visible load path.
-    private func scheduleMenuBarCountRefresh(includingSelectedList: Bool = false) {
+    private func scheduleMenuBarCountRefresh(includingSelectedList: Bool = false, skippingRecent: Bool = false) {
         guard loadsEveryList, isSignedIn else { return }
         startMenuBarCountRefreshLoopIfNeeded()
         guard menuBarCountRefreshTask == nil else { return }
@@ -2635,7 +2637,9 @@ final class AppState {
             guard let self else { return }
             // Or the older of two answers for one list could land last.
             await self.shownRefreshTask?.value
-            await self.refreshMenuBarCounts(includingSelectedList: includingSelectedList)
+            await self.refreshMenuBarCounts(
+                includingSelectedList: includingSelectedList, skippingRecent: skippingRecent
+            )
             // Off → On (or sign-out → sign-in) cancels this sweep and may start
             // a new one before this task unwinds; only the current sweep may
             // free the slot, or the next tick would run a duplicate sweep
@@ -2674,8 +2678,9 @@ final class AppState {
         menuBarCountRefreshTask = nil
     }
 
-    private func refreshMenuBarCounts(includingSelectedList: Bool) async {
-        await fetchQuietly(taskLists.map(\.id), includingSelectedList: includingSelectedList) {
+    private func refreshMenuBarCounts(includingSelectedList: Bool, skippingRecent: Bool) async {
+        let listIDs = taskLists.map(\.id).filter { !(skippingRecent && wasFetchedRecently($0)) }
+        await fetchQuietly(listIDs, includingSelectedList: includingSelectedList) {
             loadsEveryList
         }
     }
@@ -2707,8 +2712,8 @@ final class AppState {
         await fetchQuietly(listIDs, includingSelectedList: false) { true }
     }
 
-    /// Whether the picker's counts and the views can do without fetching a
-    /// list again.
+    /// Whether the picker's counts, the views and a return to the iOS app can
+    /// do without fetching a list again.
     private func wasFetchedRecently(_ listID: String) -> Bool {
         guard openTaskCount(ofListID: listID) != nil, isUpToDate(listID),
               let savedAt = taskSavedAtByListID[listID]

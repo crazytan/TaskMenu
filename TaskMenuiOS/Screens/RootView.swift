@@ -31,19 +31,21 @@ struct RootView: View {
     private func refreshIfNeeded() {
         guard needsRefresh, scenePhase == .active, !state.isLoading else { return }
         needsRefresh = false
-        Task { await state.refreshEverything() }
+        Task { await state.refreshEverything(skippingRecent: true) }
     }
 }
 
 extension AppState {
     /// The lists, the list on screen and the counts. Runs in a task of its
     /// own: SwiftUI cancels a pull to refresh when the view redraws, and the
-    /// canceled request would show up as an error.
-    func refreshEverything() async {
+    /// canceled request would show up as an error. `skippingRecent`, for coming
+    /// back to the app, asks only for the list on screen and those that were
+    /// not fetched in the last 5 minutes.
+    func refreshEverything(skippingRecent: Bool = false) async {
         guard isSignedIn, !isLoading else { return }
         errorMessage = nil
         await Task {
-            await loadTaskLists()
+            await loadTaskLists(skippingRecent: skippingRecent)
             // The email lookup can fail at sign-in. Add Account waits for it.
             await refreshGoogleAccountProfileIfNeeded()
         }.value
