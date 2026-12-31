@@ -67,6 +67,10 @@ security boundary and invariants agents must preserve.
   the first list, else `nil`). Reads the shared snapshot only — never a live
   Google fetch, and never a fabricated list when the snapshot is missing or
   empty.
+- `TaskWidgetNetworkCheck.swift` - whether there is a network at all, asked
+  before the widget completes a task or loads a timeline. Offline, both use the
+  shared files at once: a request over a connection still open from before
+  takes about 7 seconds to fail.
 - `TaskWidgetPendingCompletionStore.swift` - `TaskWidgetPendingCompletion`
   (list id, the minimized task as the widget saw it, including Google's
   `updated` stamp, when it was queued, and the account key), the

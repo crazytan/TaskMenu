@@ -107,6 +107,27 @@ final class TaskWidgetProviderTests: XCTestCase {
         XCTAssertEqual(store.read().lists.first?.tasks.first?.title, "Fresh task")
     }
 
+    func testKnownOfflineShowsTheCacheWithoutAskingGoogle() async {
+        let store = makeStore()
+        try? store.setAuthentication(.signedIn)
+        _ = try? store.replaceList(
+            TaskWidgetListSnapshot(id: "list-1", title: "Errands", refreshedAt: Date(), tasks: [
+                TaskWidgetTaskSnapshot(id: "t1", title: "Cached task", position: "1"),
+            ]),
+            requestStartedAt: Date()
+        )
+        let api = FakeTasksAPI()
+        api.listTasksResult = .success([])
+
+        let content = await TaskWidgetTimelineLoader.loadLive(
+            listID: "list-1", listTitle: "Errands", sortOrder: .myOrder, rowBudget: 6,
+            store: store, keychain: InMemoryKeychainService(), api: api, isOffline: true
+        )
+
+        guard case .stale = content.status else { return XCTFail("expected the saved copy") }
+        XCTAssertEqual(content.projection?.rows.first?.task.title, "Cached task")
+    }
+
     func testLiveNetworkFailureFallsBackToCache() async {
         let store = makeStore()
         try? store.setAuthentication(.signedIn)
