@@ -316,18 +316,18 @@ final class TaskListManagementViewTests: XCTestCase {
 
         XCTAssertEqual(
             items.map(\.title),
-            ["My Tasks", "Groceries", "", "New List…", "Rename List…", "Delete List…"]
+            ["Today", "Scheduled", "All", "Completed", "", "My Tasks", "Groceries", "", "New List…", "Rename List…", "Delete List…"]
         )
-        guard items.count == 6 else { return }
-        XCTAssertTrue(items[2].isSeparatorItem)
-        XCTAssertTrue(items[4].isEnabled)
-        XCTAssertTrue(items[5].isEnabled)
-        XCTAssertNil(items[5].subtitle)
+        guard items.count == 11 else { return }
+        XCTAssertTrue(items[7].isSeparatorItem)
+        XCTAssertTrue(items[9].isEnabled)
+        XCTAssertTrue(items[10].isEnabled)
+        XCTAssertNil(items[10].subtitle)
 
-        try perform(items[4])
+        try perform(items[9])
         XCTAssertEqual(renames, 1)
         XCTAssertEqual(deletes, 0)
-        try perform(items[5])
+        try perform(items[10])
         XCTAssertEqual(renames, 1)
         XCTAssertEqual(deletes, 1)
     }

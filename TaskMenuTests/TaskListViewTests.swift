@@ -1253,9 +1253,13 @@ final class TaskListViewTests: XCTestCase {
         let popup = try XCTUnwrap(findPopUpButton(in: header))
         XCTAssertTrue(popup.isEnabled, "one list still needs the picker for New List…")
         let items = try XCTUnwrap(popup.menu?.items)
-        XCTAssertEqual(items.map(\.title), ["Inbox", "", "New List…", "Rename List…", "Delete List…"])
-        XCTAssertTrue(items[1].isSeparatorItem)
-        XCTAssertTrue(items[2].isEnabled)
+        XCTAssertEqual(
+            items.map(\.title),
+            ["Today", "Scheduled", "All", "Completed", "", "Inbox", "", "New List…", "Rename List…", "Delete List…"]
+        )
+        XCTAssertTrue(items[4].isSeparatorItem)
+        XCTAssertTrue(items[6].isSeparatorItem)
+        XCTAssertTrue(items[7].isEnabled)
 
         header.render(listTitle: "Tasks", taskLists: [], selectedListID: nil, sortOrder: .myOrder, isLoading: false)
         XCTAssertEqual(popup.menu?.items.map(\.title), ["New List…"])
@@ -1276,19 +1280,22 @@ final class TaskListViewTests: XCTestCase {
         header.onBeginNewList = { beginCount += 1 }
         let popup = try XCTUnwrap(findPopUpButton(in: header))
         let menu = try XCTUnwrap(popup.menu)
-        XCTAssertEqual(menu.items.map(\.title), ["A", "B", "", "New List…", "Rename List…", "Delete List…"])
-        XCTAssertEqual(popup.indexOfSelectedItem, 1)
+        XCTAssertEqual(
+            menu.items.map(\.title),
+            ["Today", "Scheduled", "All", "Completed", "", "A", "B", "", "New List…", "Rename List…", "Delete List…"]
+        )
+        XCTAssertEqual(popup.indexOfSelectedItem, 6)
 
         // The item's own action.
-        menu.performActionForItem(at: 3)
+        menu.performActionForItem(at: 8)
         XCTAssertEqual(beginCount, 1)
-        XCTAssertEqual(popup.indexOfSelectedItem, 1, "the picker snaps back to the current list")
+        XCTAssertEqual(popup.indexOfSelectedItem, 6, "the picker snaps back to the current list")
 
         // The popup's action, with "New List…" selected.
-        popup.selectItem(at: 3)
+        popup.selectItem(at: 8)
         _ = popup.sendAction(popup.action, to: popup.target)
         XCTAssertEqual(beginCount, 2)
-        XCTAssertEqual(popup.indexOfSelectedItem, 1)
+        XCTAssertEqual(popup.indexOfSelectedItem, 6)
     }
 
     @MainActor

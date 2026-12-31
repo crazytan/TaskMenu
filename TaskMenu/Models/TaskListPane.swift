@@ -16,6 +16,11 @@ enum TaskListPaneID: String, Sendable {
 final class TaskListPane: Identifiable {
     let id: TaskListPaneID
     var selectedListId: String?
+    /// The view the pane shows instead of a list; `selectedListId` is nil
+    /// then, and `tasks` are the view's.
+    var selectedViewID: UUID?
+    /// The list each of a view's `tasks` is in.
+    var viewListIDByTaskID: [String: String] = [:]
     var tasks: [TaskItem] = []
     var searchText: String = ""
     var collapsedTaskIDs: Set<String> = []

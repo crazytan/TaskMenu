@@ -276,6 +276,8 @@ struct TaskListTaskEntry {
     let section: TaskRowSection
     /// A queued edit of this task has not reached Google yet.
     var isPending = false
+    /// The task's list, named under its title where a view mixes lists.
+    var listTag: String?
 }
 
 /// Pure read helpers over one pane's tasks and filter (the primary pane when
@@ -301,6 +303,8 @@ enum TaskListPresentation {
     /// (complete and incomplete) appear inline for context.
     static func displaySubtasks(of taskID: String, from appState: AppState, pane: TaskListPane? = nil) -> [TaskItem] {
         let pane = pane ?? appState.primaryPane
+        // Where subtasks are rows of their own, they are not repeated.
+        if appState.savedView(in: pane)?.show.isFlat == true { return [] }
         return pane.isSearching
             ? appState.searchFilteredSubtasks(of: taskID, in: pane)
             : appState.subtasks(of: taskID, in: pane)

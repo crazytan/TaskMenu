@@ -562,11 +562,15 @@ final class AppStateAccountsTests: SeveralAccountsTestCase {
 
     func testTasksCanOnlyMoveWithinTheirAccount() async throws {
         let state = await makeLoadedState()
-        XCTAssertEqual(state.moveDestinationLists(in: state.primaryPane).map(\.id), ["list2"])
+        func destinations(of taskID: String) -> [String] {
+            guard let task = state.tasks.first(where: { $0.id == taskID }) else { return [] }
+            return state.moveDestinationLists(for: task, in: state.primaryPane).map(\.id)
+        }
+        XCTAssertEqual(destinations(of: "t2"), ["list2"])
 
         await state.selectList("list3")
 
-        XCTAssertEqual(state.moveDestinationLists(in: state.primaryPane).map(\.id), ["list4"])
+        XCTAssertEqual(destinations(of: "p1"), ["list4"])
     }
 
     func testEachAccountsDefaultListCannotBeDeleted() async {
