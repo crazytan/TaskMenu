@@ -83,6 +83,13 @@ struct GoogleAccountStore: Sendable {
         }
     }
 
+    /// The account the widget shows: the default one. The first slot while no
+    /// account is listed yet, or the list can't be read.
+    var widgetSlot: GoogleCredentialSlot {
+        guard let list = try? accountList(), let accountID = list.resolvedDefaultAccountID else { return .first }
+        return list.slot(of: accountID) ?? .first
+    }
+
     // MARK: - First Slot
 
     /// Whether the first slot holds a sign-in that `accounts` doesn't name

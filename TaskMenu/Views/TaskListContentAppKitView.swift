@@ -163,7 +163,7 @@ final class TaskListContentView: NSView, NSOutlineViewDataSource, NSOutlineViewD
         if subtaskDraft?.parentID != addingSubtaskParentID {
             subtaskDraft = nil
         }
-        moveDestinationLists = appState.taskLists.filter { $0.id != pane.selectedListId }
+        moveDestinationLists = appState.moveDestinationLists(in: pane)
         showsNotesPreviews = appState.notesPreviewEnabled
         let newTextScale = CGFloat(appState.taskTextScale)
         if newTextScale != textScale || appState.markdownNotesEnabled != formatsMarkdownPreviews {

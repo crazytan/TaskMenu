@@ -60,7 +60,16 @@ final class SettingsFormView: NSView {
 /// A titled group of rows, with an optional explanation under it.
 @MainActor
 final class SettingsSectionView: NSStackView {
-    init(title: String? = nil, rows: [SettingsRowView], footer: String? = nil) {
+    convenience init(title: String? = nil, rows: [SettingsRowView], footer: String? = nil) {
+        self.init(title: title, group: SettingsGroupView(rows: rows), footer: footer)
+    }
+
+    /// A group with one view that lays out its own rows.
+    convenience init(title: String? = nil, content: NSView, footer: String? = nil) {
+        self.init(title: title, group: SettingsGroupView(content: content), footer: footer)
+    }
+
+    private init(title: String?, group: SettingsGroupView, footer: String?) {
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
@@ -72,7 +81,6 @@ final class SettingsSectionView: NSStackView {
             addArrangedSubview(inset(header))
         }
 
-        let group = SettingsGroupView(rows: rows)
         group.setAccessibilityElement(true)
         group.setAccessibilityRole(.group)
         group.setAccessibilityLabel(title)
@@ -104,7 +112,19 @@ final class SettingsSectionView: NSStackView {
 /// time, so it follows light, dark and increased-contrast changes by itself.
 @MainActor
 private final class SettingsGroupView: NSBox {
-    init(rows: [SettingsRowView]) {
+    convenience init(rows: [SettingsRowView]) {
+        let stack = NSStackView(views: rows)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 0
+        self.init(content: stack)
+        for (index, row) in rows.enumerated() {
+            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            row.showsSeparator = index > 0
+        }
+    }
+
+    init(content: NSView) {
         super.init(frame: .zero)
         boxType = .custom
         titlePosition = .noTitle
@@ -114,18 +134,10 @@ private final class SettingsGroupView: NSBox {
         contentViewMargins = .zero
         translatesAutoresizingMaskIntoConstraints = false
 
-        let stack = NSStackView(views: rows)
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 0
-        let content = NSView()
-        contentView = content
-        content.addSubview(stack)
-        TaskMenuAppKit.pin(stack, to: self)
-        for (index, row) in rows.enumerated() {
-            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-            row.showsSeparator = index > 0
-        }
+        let container = NSView()
+        contentView = container
+        container.addSubview(content)
+        TaskMenuAppKit.pin(content, to: self)
     }
 
     @available(*, unavailable)
@@ -148,6 +160,12 @@ final class SettingsRowView: NSView {
         set { titleLabel.stringValue = newValue }
     }
 
+    /// The whole title, where a long one is cut short.
+    var titleToolTip: String? {
+        get { titleLabel.toolTip }
+        set { titleLabel.toolTip = newValue }
+    }
+
     /// Empty hides the detail line.
     var detailText: String {
         get { detail.stringValue }
@@ -155,6 +173,10 @@ final class SettingsRowView: NSView {
             detail.stringValue = newValue
             detail.isHidden = newValue.isEmpty
         }
+    }
+
+    var isDetailAnError = false {
+        didSet { detail.textColor = isDetailAnError ? .systemRed : .secondaryLabelColor }
     }
 
     var showsSeparator: Bool {

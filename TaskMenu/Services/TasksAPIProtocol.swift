@@ -4,6 +4,11 @@ protocol TasksAPIProtocol: Sendable {
     func listTaskLists() async throws -> [TaskList]
     /// Creates a task list titled `title` and returns the server's copy.
     func createTaskList(title: String) async throws -> TaskList
+    /// As `listTaskLists()` and `createTaskList(title:)`, for one of several
+    /// accounts; nil is the first slot's. A client of a single account, the
+    /// default, has only that one.
+    func listTaskLists(accountID: String?) async throws -> [TaskList]
+    func createTaskList(title: String, accountID: String?) async throws -> TaskList
     /// Renames task list `listId` to `title` and returns the server's copy.
     func renameTaskList(listId: String, title: String) async throws -> TaskList
     /// Deletes task list `listId` along with every task in it. Google
@@ -37,6 +42,14 @@ protocol TasksAPIProtocol: Sendable {
 }
 
 extension TasksAPIProtocol {
+    func listTaskLists(accountID: String?) async throws -> [TaskList] {
+        try await listTaskLists()
+    }
+
+    func createTaskList(title: String, accountID: String?) async throws -> TaskList {
+        try await createTaskList(title: title)
+    }
+
     /// Same-list move; see the five-argument requirement.
     func moveTask(listId: String, taskId: String, parentId: String?, previousTaskId: String?) async throws -> TaskItem {
         try await moveTask(

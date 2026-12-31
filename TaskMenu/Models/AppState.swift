@@ -362,7 +362,8 @@ final class AppState {
 
     /// Whether `error` signs the user out (`handleError(_:)`).
     private static func endsSession(_ error: Error) -> Bool {
-        switch error as? APIError {
+        if error is AccountSignInError { return true }
+        return switch error as? APIError {
         case .unauthorized, .insufficientScope: true
         default: false
         }
@@ -820,7 +821,27 @@ final class AppState {
         primaryPane.toggleCollapsed(taskID)
     }
 
+    /// The sign-in of the first slot's account, the only one while the app has
+    /// a single account. Signing out through it signs out of all of them.
     private let authService: GoogleAuthService
+    /// Nil in tests and wherever only one account is possible.
+    private let accountProvider: (any GoogleAccountProviding)?
+    private let accountRouter: AccountRoutingTasksAPI?
+    /// `authService`'s session.
+    private let firstSlotSession: GoogleAccountSession
+    /// Every account, in the user's order, including those that have to sign
+    /// in again. Never empty: without any it holds `firstSlotSession`.
+    @ObservationIgnored private var accountSessions: [GoogleAccountSession] = []
+    @ObservationIgnored private var defaultAccountID: String?
+    /// `accountSessions` as the views show them.
+    private var listedAccounts: [SignedInAccount] = []
+    /// The account of each list created here that Google has no id for yet.
+    @ObservationIgnored private var accountIDByTemporaryListID: [String: String] = [:]
+    /// Google's account chooser is open for Add Account or Sign In Again.
+    private(set) var isAddingAccount = false
+    /// Why the last change to the accounts failed, shown in Settings > Account
+    /// where it was made. Cleared by the next one.
+    private(set) var accountErrorMessage: String?
     /// Held separately so demo mode can swap `api` out and restore it on exit.
     private let liveAPI: any TasksAPIProtocol
     private var api: any TasksAPIProtocol
@@ -901,10 +922,16 @@ final class AppState {
         networkMonitor: (any NetworkPathMonitoring)? = nil,
         menuBarCountRefreshInterval: Duration = .seconds(5 * 60),
         currentAppVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0",
-        currentBuildCommit: String? = Bundle.main.infoDictionary?["GITCommitHash"] as? String
+        currentBuildCommit: String? = Bundle.main.infoDictionary?["GITCommitHash"] as? String,
+        accountProvider: (any GoogleAccountProviding)? = nil
     ) {
         self.authService = authService
-        let liveAPI = api ?? GoogleTasksAPI(authService: authService)
+        self.accountProvider = accountProvider
+        let firstSlotAPI = api ?? GoogleTasksAPI(authService: authService)
+        self.firstSlotSession = GoogleAccountSession(account: nil, auth: authService, api: firstSlotAPI)
+        let accountRouter = accountProvider.map { _ in AccountRoutingTasksAPI(mainAPI: firstSlotAPI) }
+        self.accountRouter = accountRouter
+        let liveAPI: any TasksAPIProtocol = accountRouter ?? firstSlotAPI
         self.liveAPI = liveAPI
         self.api = liveAPI
         self.userDefaults = userDefaults
@@ -953,8 +980,10 @@ final class AppState {
         self.taskTextScale = TaskTextSize.snapped(
             userDefaults.object(forKey: Constants.UserDefaults.taskTextScaleKey) as? Double ?? TaskTextSize.normal
         )
-        self.isSignedIn = authService.isSignedIn
-        self.googleAccountProfile = authService.accountProfile
+        accountRouter?.accountIDOfList = { [weak self] in self?.accountID(ofList: $0) }
+        openAccountSessions()
+        self.isSignedIn = authService.isSignedIn || hasWorkingAccount
+        self.googleAccountProfile = shownAccountProfile
         if isSignedIn {
             restoreSavedTasks()
             restorePendingEdits()
@@ -988,6 +1017,520 @@ final class AppState {
     private func countForSupportCard(isCompleted: Bool) {
         guard !isDemoMode else { return }
         supportCard.taskToggled(isCompleted: isCompleted)
+    }
+
+    // MARK: - Accounts
+
+    /// Every account, in the user's order; empty when signed out and in demo
+    /// mode, and until the only account is identified.
+    var accounts: [SignedInAccount] {
+        isSignedIn && !isDemoMode ? listedAccounts : []
+    }
+
+    /// Whether lists are grouped by account.
+    var hasSeveralAccounts: Bool { accounts.count > 1 }
+
+    var canAddAccount: Bool { accountProvider != nil && isSignedIn && !isDemoMode }
+
+    /// The session behind `googleAccountProfile`: the first slot's while it
+    /// works, else the first that does.
+    private var shownAccountSession: GoogleAccountSession {
+        let working = accountSessions.filter { !$0.needsSignIn }
+        return working.first { $0 === firstSlotSession } ?? working.first ?? firstSlotSession
+    }
+
+    private var shownAccountProfile: GoogleAccountProfile? {
+        let session = shownAccountSession
+        if session === firstSlotSession {
+            if let profile = authService.accountProfile { return profile }
+            // Refused, but not ended yet: the email is still needed.
+            guard isFirstSlotRefused else { return nil }
+            return GoogleAccountProfile(email: session.email, sub: session.account?.id)
+        }
+        return session.account.map { GoogleAccountProfile(email: $0.email, sub: $0.id) }
+    }
+
+    private var hasWorkingAccount: Bool { accountSessions.contains { !$0.needsSignIn } }
+
+    /// The emails of the accounts signed in now; nil for one not known.
+    private var signedInEmails: [String?] {
+        guard accountSessions.count > 1 else { return [googleAccountProfile?.email] }
+        return accountSessions.filter { !$0.needsSignIn }.map(\.email)
+    }
+
+    private var emailsToSignInAgain: [String] {
+        guard accountSessions.count > 1 else { return [] }
+        return accountSessions.filter(\.needsSignIn).compactMap(\.email)
+    }
+
+    /// Matches the sessions to the stored accounts, keeping those already
+    /// open. Called at launch and after every change to the accounts.
+    ///
+    /// A session Google has just refused stays as it is: `endSession(after:)`
+    /// ends it, which also sets its unsent edits aside.
+    private func openAccountSessions() {
+        let isFirstSlotRefused = isFirstSlotRefused
+        if !isFirstSlotRefused {
+            firstSlotSession.account = nil
+            firstSlotSession.needsSignIn = !authService.isSignedIn
+            firstSlotSession.lastKnownEmail = authService.accountProfile?.displayEmail
+        }
+        // A list that can't be read is left alone, and the first slot's
+        // account still works.
+        let list = accountProvider.flatMap { try? $0.accountList() } ?? GoogleAccountList()
+        // Until it is identified, the list may name another account for it.
+        let isFirstSlotKnown = isFirstSlotRefused
+            ? firstSlotSession.account != nil
+            : !authService.needsAccountIdentification
+        var sessions: [GoogleAccountSession] = []
+        for account in list.accounts {
+            let session: GoogleAccountSession
+            if account.id == list.firstSlotAccountID {
+                guard isFirstSlotKnown else { continue }
+                session = firstSlotSession
+            } else if let open = accountSessions.first(where: { $0 !== firstSlotSession && $0.account?.id == account.id }) {
+                session = open
+                if let auth = open.auth {
+                    if auth.isSignedIn { open.needsSignIn = false } else if !isSignedIn { open.needsSignIn = true }
+                }
+            } else if let accountProvider {
+                session = accountProvider.makeSession(for: account)
+            } else {
+                continue
+            }
+            session.account = account
+            sessions.append(session)
+        }
+        if !sessions.contains(where: { $0 === firstSlotSession }), !firstSlotSession.needsSignIn || sessions.isEmpty {
+            sessions.insert(firstSlotSession, at: 0)
+        }
+        accountSessions = sessions
+        accountRouter?.sessions = sessions
+        defaultAccountID = list.resolvedDefaultAccountID
+        listAccounts()
+        tagTaskLists()
+    }
+
+    /// Google refused the first slot's sign-in, but the session here has not
+    /// ended yet: a request for the profile found it out.
+    private var isFirstSlotRefused: Bool {
+        isSignedIn && !isDemoMode && !authService.isSignedIn && !firstSlotSession.needsSignIn
+    }
+
+    private func endFirstSlotSessionIfRefused() {
+        guard isFirstSlotRefused else { return }
+        handleError(accountSessions.count > 1
+            ? AccountSignInError(accountID: firstSlotSession.account?.id, error: .unauthorized)
+            : APIError.unauthorized)
+    }
+
+    private func listAccounts() {
+        let accounts = accountSessions.compactMap { session in
+            session.account.map {
+                SignedInAccount(
+                    id: $0.id,
+                    email: session.email,
+                    isDefault: $0.id == defaultAccountID,
+                    needsSignIn: session.needsSignIn
+                )
+            }
+        }
+        if accounts != listedAccounts { listedAccounts = accounts }
+    }
+
+    /// The account of `listID`; nil while it is not known, which only the
+    /// first slot's lists can be.
+    private func accountID(ofList listID: String) -> String? {
+        if let list = taskLists.first(where: { $0.id == listID }) {
+            return list.accountID ?? firstSlotSession.account?.id
+        }
+        if let accountID = accountIDByTemporaryListID[listID] { return accountID }
+        // A list that is gone from the account, or not fetched yet.
+        let edits = pendingEdits.edits + pendingEditConflicts.map(\.edit)
+        return edits.first { $0.listID == listID && $0.accountID != nil }?.accountID
+            ?? firstSlotSession.account?.id
+    }
+
+    private func accountID(of edit: PendingEdit) -> String? {
+        edit.accountID ?? accountID(ofList: edit.listID)
+    }
+
+    /// An account that is not known is the first slot's.
+    private func isSameAccount(_ first: String?, _ second: String?) -> Bool {
+        guard accountSessions.count > 1 else { return true }
+        let unknown = firstSlotSession.account?.id
+        return (first ?? unknown) == (second ?? unknown)
+    }
+
+    /// Lists loaded before the first slot's account was identified are its.
+    private func tagTaskLists() {
+        guard !isDemoMode, let accountID = firstSlotSession.account?.id,
+              taskLists.contains(where: { $0.accountID == nil })
+        else { return }
+        for index in taskLists.indices where taskLists[index].accountID == nil {
+            taskLists[index].accountID = accountID
+        }
+    }
+
+    private func noteAccountsOfEdits() {
+        // On a copy: finding a list's account reads the queue.
+        var edits = pendingEdits
+        edits.fillAccountIDs { accountID(ofList: $0) }
+        if edits != pendingEdits { pendingEdits = edits }
+        for index in pendingEditConflicts.indices where pendingEditConflicts[index].edit.accountID == nil {
+            guard let accountID = accountID(ofList: pendingEditConflicts[index].edit.listID) else { continue }
+            pendingEditConflicts[index].edit.accountID = accountID
+        }
+    }
+
+    /// Groups the lists by account, in the accounts' order. Each account's
+    /// keep Google's order.
+    private func sortTaskListsByAccount() {
+        guard accountSessions.count > 1, !isDemoMode else { return }
+        taskLists = accountSessions.flatMap { session in
+            taskLists.filter { isSameAccount($0.accountID, session.account?.id) }
+        }
+    }
+
+    /// The lists a task in `pane` can move to: Google can't move a task to
+    /// another account.
+    func moveDestinationLists(in pane: TaskListPane) -> [TaskList] {
+        guard let selectedID = pane.selectedListId else { return taskLists }
+        let selectedAccountID = accountID(ofList: selectedID)
+        return taskLists.filter { $0.id != selectedID && isSameAccount($0.accountID, selectedAccountID) }
+    }
+
+    /// Every account's lists, in the accounts' order. An account that has to
+    /// sign in again leaves (`endSession(after:)`). One that can't be reached
+    /// while another can keeps the lists it had, and is named in the result.
+    private func fetchTaskLists() async throws -> (lists: [TaskList], unavailableAccount: String?) {
+        guard !isDemoMode, accountSessions.count > 1 else {
+            var lists = try await api.listTaskLists()
+            if !isDemoMode, let accountID = accountSessions.first?.account?.id {
+                for index in lists.indices { lists[index].accountID = accountID }
+            }
+            return (lists, nil)
+        }
+        let generation = sessionGeneration
+        let api = api
+        let fetches = accountSessions.filter { !$0.needsSignIn }.map { session in
+            let accountID = session.account?.id
+            return (session: session, lists: Task { try await api.listTaskLists(accountID: accountID) })
+        }
+        var fetched: [ObjectIdentifier: [TaskList]] = [:]
+        var failures: [(session: GoogleAccountSession, error: any Error)] = []
+        for fetch in fetches {
+            do {
+                fetched[ObjectIdentifier(fetch.session)] = try await fetch.lists.value
+            } catch {
+                failures.append((fetch.session, error))
+            }
+        }
+        for failure in failures where Self.endsSession(failure.error) {
+            guard generation == sessionGeneration else { break }
+            handleError(failure.error)
+        }
+        // The caller drops the answer of a session that has ended.
+        guard generation == sessionGeneration else { return ([], nil) }
+        let failure = failures.first { !Self.endsSession($0.error) }
+        if let failure, fetched.isEmpty { throw failure.error }
+
+        var lists: [TaskList] = []
+        // The accounts as they are now: one may have been added or removed.
+        for session in accountSessions where !session.needsSignIn {
+            let accountID = session.account?.id
+            guard let own = fetched[ObjectIdentifier(session)] else {
+                lists += taskLists.filter { isSameAccount($0.accountID, accountID) }
+                continue
+            }
+            lists += own.map { list in
+                var list = list
+                list.accountID = accountID
+                return list
+            }
+        }
+        return (lists, failure.map { $0.session.email ?? "a Google account" })
+    }
+
+    /// Google refused one account's sign-in. Only that account's lists leave
+    /// the screen, and its unsent edits wait for its next sign-in. When it was
+    /// the last one working, the app signs out as with a single account.
+    private func endSession(after signInError: AccountSignInError) {
+        guard !isDisconnecting,
+              let session = accountSessions.first(where: { $0.account?.id == signInError.accountID }),
+              !session.needsSignIn
+        else { return }
+        let isPermissionMissing = if case .insufficientScope = signInError.error { true } else { false }
+        guard accountSessions.contains(where: { $0 !== session && !$0.needsSignIn }) else {
+            forceSignOutOfListedAccounts()
+            errorMessage = isPermissionMissing
+                ? GoogleAuthError.missingTasksPermission.localizedDescription
+                : "Session expired. Please sign in again."
+            return
+        }
+        let accountID = signInError.accountID
+        let edits = takeUnsentEdits(of: session)
+        if !edits.isEmpty { keptEdits.append(edits) }
+        savePendingEdits()
+        session.auth?.clearOwnCredentials()
+        session.needsSignIn = true
+        listAccounts()
+        googleAccountProfile = shownAccountProfile
+        hideTaskLists(ofAccount: accountID)
+        errorMessage = Self.signInAgainMessage(for: session, isPermissionMissing: isPermissionMissing)
+        finishSignOutIfNothingWaits()
+    }
+
+    /// What to do comes first: the narrow window cuts the end off.
+    private static func signInAgainMessage(for session: GoogleAccountSession, isPermissionMissing: Bool) -> String {
+        let name = session.email ?? "a Google account"
+        return isPermissionMissing
+            ? "Allow Google Tasks in Settings: \(name)"
+            : "Sign in again in Settings: \(name)"
+    }
+
+    /// Once `session`'s account signed in again or left, there is nothing to do.
+    private func clearSignInAgainMessage(for session: GoogleAccountSession) {
+        let messages = [true, false].map { Self.signInAgainMessage(for: session, isPermissionMissing: $0) }
+        if let errorMessage, messages.contains(errorMessage) { self.errorMessage = nil }
+    }
+
+    /// Takes everything `session`'s account changed that Google has not
+    /// confirmed out of the queue, including moves and requests on their way.
+    private func takeUnsentEdits(of session: GoogleAccountSession) -> PendingEditSnapshot {
+        let accountID = session.account?.id
+        func isOwn(_ listID: String) -> Bool { isSameAccount(self.accountID(ofList: listID), accountID) }
+
+        if let burst = pendingMoveBurst, isOwn(burst.listID) { enqueuePendingMoveBurst() }
+        let moves = queuedMoves.enumerated().filter { isOwn($0.element.listID) }
+        queuedMoves.removeAll { isOwn($0.listID) }
+        for (index, move) in moves {
+            guard let kind = pendingMoveEdit(for: move) else { continue }
+            // Only the first of the queue was sent.
+            queueEdit(kind, failedRequest: move.requestOrder, attempted: index == 0, startsSync: false)
+        }
+        for (order, request) in unansweredRequests.sorted(by: { $0.key < $1.key }) {
+            guard let listID = request.edits.first?.listID, isOwn(listID) else { continue }
+            // Its answer is ignored from now on (`sendDirectly`).
+            unansweredRequests[order] = nil
+            queueForNextSignIn(request.edits, request: order, attempted: true, knownIDs: request.knownIDs)
+        }
+        if unansweredRequests.isEmpty { resumeUnansweredRequestWaiters() }
+
+        noteAccountsOfEdits()
+        var all = PendingEditSnapshot(accountEmail: nil, queue: pendingEdits, conflicts: pendingEditConflicts)
+        var own = all.extract(accountID: accountID, email: session.email)
+        let taken = takenWidgetCompletions.filter { completion in
+            (own.queue.edits + own.conflicts.map(\.edit)).contains { $0.taskID == currentTaskID(completion.value) }
+        }
+        for id in taken.keys { takenWidgetCompletions[id] = nil }
+        own.widgetCompletionIDs = taken.isEmpty ? nil : Array(taken.keys)
+        pendingEdits = all.queue
+        if own.conflicts.count > 0 { pendingEditConflicts = all.conflicts }
+        return own
+    }
+
+    /// Takes an account's lists, with their tasks and reminders, off the
+    /// screen, and moves the panes to a list that is left.
+    private func hideTaskLists(ofAccount accountID: String?) {
+        let listIDs = Set(taskLists.filter { isSameAccount($0.accountID, accountID) }.map(\.id))
+        // Loads in flight must not write them back.
+        taskStateGeneration += 1
+        taskLists.removeAll { listIDs.contains($0.id) }
+        for listID in listIDs {
+            taskCacheByListID[listID] = nil
+            partiallyCachedListIDs.remove(listID)
+            taskSavedAtByListID[listID] = nil
+            savedOnlyListIDs.remove(listID)
+            staleListIDs.remove(listID)
+        }
+        let panes = [primaryPane, secondaryPane].filter { pane in
+            pane.selectedListId.map(listIDs.contains) == true
+        }
+        for pane in panes {
+            pane.taskLoadRequestID += 1
+            pane.isLoading = false
+            setSelectedList(nil, in: pane)
+            pane.tasks = []
+        }
+        isLoading = primaryPane.isLoading || secondaryPane.isLoading
+        reconcilePaneSelections()
+        publishCatalogToWidget()
+        scheduleTaskCacheSave()
+        let dueDateNotificationService = dueDateNotificationService
+        enqueueNotificationWork {
+            for listID in listIDs {
+                await dueDateNotificationService.removeNotifications(forListID: listID)
+            }
+        }
+        for pane in panes where visiblePanes.contains(where: { $0 === pane }) && pane.selectedListId != nil {
+            Task { [weak self] in await self?.refreshTasks(in: pane) }
+        }
+    }
+
+    /// Opens Google's account chooser and adds the account picked there. One
+    /// that is already here gets the new sign-in instead, which is how
+    /// "Sign In Again" works: `accountID` only preselects it.
+    func addAccount(signingInAgainTo accountID: String? = nil) async {
+        guard canAddAccount, !isAddingAccount, !isDisconnecting, let accountProvider else { return }
+        isAddingAccount = true
+        accountErrorMessage = nil
+        defer { isAddingAccount = false }
+        let generation = sessionGeneration
+        do {
+            if authService.needsAccountIdentification {
+                await authService.refreshAccountProfile()
+                guard generation == sessionGeneration else { return }
+                openAccountSessions()
+                googleAccountProfile = shownAccountProfile
+            }
+            // Else the new account could take its place, and its unsent edits.
+            endFirstSlotSessionIfRefused()
+            guard generation == sessionGeneration, isSignedIn else { return }
+            // Said before the browser opens, not after the user signed in.
+            guard !authService.needsAccountIdentification else {
+                throw GoogleAccountStoreError.firstAccountNotIdentified
+            }
+            let signIn = try await accountProvider.signIn(email: accounts.first { $0.id == accountID }?.email)
+            // Signed out meanwhile: the new sign-in was not stored either.
+            guard generation == sessionGeneration, !isDisconnecting else { return }
+            let slot = try accountProvider.addAccount(signIn)
+            let session = slot == .first
+                ? firstSlotSession
+                : accountSessions.first { $0 !== firstSlotSession && $0.account?.id == signIn.account.id }
+            session?.auth?.reloadCredentials()
+            session?.needsSignIn = false
+            if let session { clearSignInAgainMessage(for: session) }
+        } catch {
+            guard generation == sessionGeneration else { return }
+            accountErrorMessage = Self.addAccountFailureMessage(for: error)
+            return
+        }
+        openAccountSessions()
+        googleAccountProfile = shownAccountProfile
+        await loadTaskLists()
+    }
+
+    /// Nil when the user closed Google's page: they know.
+    private static func addAccountFailureMessage(for error: any Error) -> String? {
+        switch error {
+        case GoogleAuthError.canceled:
+            return nil
+        case GoogleAuthError.missingTasksPermission:
+            return "That account didn’t give TaskMenu access to Google Tasks. Try again, "
+                + "and on Google’s page tick the box that lets TaskMenu see and edit your tasks."
+        case is GoogleAccountStoreError, is KeychainError:
+            return "The account couldn’t be added because TaskMenu couldn’t confirm the accounts already here. "
+                + "Check your connection and try again."
+        default:
+            return "The account couldn’t be added. \(error.localizedDescription)"
+        }
+    }
+
+    /// Unsynced changes that removing `accountID` would lose.
+    func unsyncedChangeCount(forAccount accountID: String) -> Int {
+        guard let session = accountSessions.first(where: { $0.account?.id == accountID }) else { return 0 }
+        func isOwn(_ listID: String) -> Bool { isSameAccount(self.accountID(ofList: listID), accountID) }
+        let queued = (pendingEdits.edits + pendingEditConflicts.map(\.edit))
+            .filter { self.accountID(of: $0) == accountID }.count
+        let moves = (queuedMoves + [pendingMoveBurst].compactMap { $0 }).filter { isOwn($0.listID) }.count
+        let requests = unansweredRequests.values
+            .filter { $0.edits.first.map { isOwn($0.listID) } == true }
+            .reduce(0) { $0 + $1.edits.count }
+        let kept = keptEdits.filter { isKept($0, for: session) }
+            .reduce(0) { $0 + $1.queue.count + $1.conflicts.count }
+        return queued + moves + requests + kept
+    }
+
+    private func isKept(_ kept: PendingEditSnapshot, for session: GoogleAccountSession) -> Bool {
+        guard let savedEmail = kept.accountEmail, let email = session.email else { return false }
+        return savedEmail.caseInsensitiveCompare(email) == .orderedSame
+    }
+
+    /// Signs out of one account, with its unsynced changes, and revokes its
+    /// access. The others are not touched. Removing the only account is
+    /// Disconnect.
+    func removeAccount(_ accountID: String) async {
+        guard canAddAccount, !isDisconnecting, !isAddingAccount, let accountProvider,
+              let session = accountSessions.first(where: { $0.account?.id == accountID })
+        else { return }
+        guard accountSessions.count > 1 else {
+            await disconnectGoogleAccount()
+            return
+        }
+        accountErrorMessage = nil
+        // First, so that when it fails everything is still in place.
+        let accessToken = session.auth?.revocableToken
+        do {
+            try accountProvider.removeAccount(accountID)
+        } catch {
+            accountErrorMessage = "The account couldn’t be removed. \(error.localizedDescription)"
+            return
+        }
+        clearSignInAgainMessage(for: session)
+        let edits = takeUnsentEdits(of: session)
+        let kept = keptEdits.filter { isKept($0, for: session) }
+        keptEdits.removeAll { isKept($0, for: session) }
+        let key = TaskWidgetAccountKey.make(email: session.email)
+        let taps = widgetPendingCompletions.read().filter { $0.accountKey != nil && $0.accountKey == key }.map(\.id)
+        widgetPendingCompletions.remove(ids: Set(taps + ([edits] + kept).flatMap { $0.widgetCompletionIDs ?? [] }))
+        savePendingEdits()
+
+        session.auth?.clearOwnCredentials()
+        session.needsSignIn = true
+        hideTaskLists(ofAccount: accountID)
+        openAccountSessions()
+        googleAccountProfile = shownAccountProfile
+        if hasWorkingAccount {
+            // The widget may have shown the account that left.
+            publishWidgetAccount()
+            finishSignOutIfNothingWaits()
+        } else {
+            clearSignedInState(unsyncedEdits: .saved)
+        }
+
+        guard let accessToken, let auth = session.auth else { return }
+        if await !auth.revoke(accessToken) {
+            let message = "Removed, but Google revocation failed. Review access at myaccount.google.com/permissions."
+            if isSignedIn { accountErrorMessage = message } else { errorMessage = message }
+        }
+    }
+
+    /// Puts an account at `index` in the order of the list picker.
+    func moveAccount(_ accountID: String, to index: Int) {
+        var accountIDs = accounts.map(\.id)
+        guard let current = accountIDs.firstIndex(of: accountID) else { return }
+        accountIDs.remove(at: current)
+        accountIDs.insert(accountID, at: min(max(index, 0), accountIDs.count))
+        changeAccounts { try $0.reorderAccounts(accountIDs) }
+        sortTaskListsByAccount()
+        scheduleTaskCacheSave()
+    }
+
+    /// Makes `accountID` the account the widget shows.
+    func setDefaultAccount(_ accountID: String) {
+        guard accounts.contains(where: { $0.id == accountID }) else { return }
+        changeAccounts { try $0.setDefaultAccount(accountID) }
+        publishWidgetAccount()
+    }
+
+    private func changeAccounts(_ change: (any GoogleAccountProviding) throws -> Void) {
+        guard let accountProvider else { return }
+        accountErrorMessage = nil
+        do {
+            try change(accountProvider)
+        } catch {
+            accountErrorMessage = "The change couldn’t be saved. \(error.localizedDescription)"
+        }
+        openAccountSessions()
+    }
+
+    /// Gives the widget the default account's lists, with the tasks known.
+    private func publishWidgetAccount() {
+        publishCatalogToWidget()
+        for list in taskLists where isShownInWidget(list.id) && !partiallyCachedListIDs.contains(list.id) {
+            if let tasks = taskCacheByListID[list.id] { publishListToWidget(list.id, tasks: tasks) }
+        }
     }
 
     private var signInTask: Task<Void, Never>?
@@ -1076,6 +1619,18 @@ final class AppState {
         clearSignedInState(unsyncedEdits: .saved)
     }
 
+    /// The last of several accounts has to sign in again. As
+    /// `forceSignOut()`, but the accounts stay listed, so signing in to one
+    /// neither asks about the others' unsent edits nor forgets the accounts.
+    private func forceSignOutOfListedAccounts() {
+        queueEverythingUnsent()
+        for session in accountSessions {
+            session.auth?.clearOwnCredentials()
+            session.needsSignIn = true
+        }
+        clearSignedInState(unsyncedEdits: .saved)
+    }
+
     /// Moves what Google has not confirmed into the saved queue: the moves
     /// not sent yet, and the requests without an answer.
     private func queueEverythingUnsent() {
@@ -1122,9 +1677,15 @@ final class AppState {
         await authService.refreshAccountProfile()
         // If Google refused the sign-in, the profile is gone from the service.
         // Keep the email: the sign-out that follows saves unsent edits under it.
-        guard generation == sessionGeneration, isSignedIn, authService.isSignedIn else { return }
-        googleAccountProfile = authService.accountProfile
-        widgetSnapshotPublisher.setAccountKey(TaskWidgetAccountKey.make(email: googleAccountProfile?.email))
+        guard generation == sessionGeneration, isSignedIn else { return }
+        guard authService.isSignedIn else {
+            // The other accounts go on, so there may be no such sign-out.
+            if accountSessions.count > 1 { endFirstSlotSessionIfRefused() }
+            return
+        }
+        openAccountSessions()
+        googleAccountProfile = shownAccountProfile
+        widgetSnapshotPublisher.setAccountKey(widgetAccountKey)
         let hasClaimedEdits = claimKeptEdits()
         if importWidgetCompletions() || hasClaimedEdits { startPendingEditSync() }
     }
@@ -1206,6 +1767,9 @@ final class AppState {
         otherAccountEdits = nil
         heldSignIn = nil
         takenWidgetCompletions = [:]
+        accountIDByTemporaryListID = [:]
+        accountErrorMessage = nil
+        openAccountSessions()
         // Unconditional: sign-out, disconnect, and demo exit all funnel
         // through this method, and `isDemoMode` is always false by the time
         // this body runs (`exitDemoMode()` clears it before calling this),
@@ -1246,17 +1810,23 @@ final class AppState {
             }
         }
         do {
-            let lists = try await api.listTaskLists()
+            let (lists, unavailableAccount) = try await fetchTaskLists()
             // Discard the response when the user signed out during the fetch
             // so stale lists cannot repopulate signed-out state.
             guard isSignedIn else { return }
             // A list created meanwhile is not on Google yet: keep it.
-            taskLists = lists + taskLists.filter { isPending(listID: $0.id) }
+            taskLists = lists + taskLists.filter { list in
+                isPending(listID: list.id) && !lists.contains { $0.id == list.id }
+            }
+            sortTaskListsByAccount()
             // The lists are fresh; each restored list's tasks stay the saved
             // copy (`savedOnlyListIDs`) until they are fetched too.
             savedTasksDate = nil
             savedOnlyListIDs.formIntersection(lists.map(\.id))
             noteGoogleAnswered()
+            if let unavailableAccount {
+                errorMessage = "Couldn’t refresh \(unavailableAccount). Its lists may be out of date."
+            }
             reconcilePaneSelections()
             publishCatalogToWidget()
             scheduleTaskCacheSave()
@@ -1352,29 +1922,44 @@ final class AppState {
     /// list, or nil when nothing was created. Offline, or while earlier
     /// edits wait, the list is queued with a temporary id instead.
     @discardableResult
-    func createTaskList(title: String, in pane: TaskListPane? = nil) async -> TaskList? {
+    func createTaskList(title: String, in pane: TaskListPane? = nil, accountID: String? = nil) async -> TaskList? {
         guard !isDisconnecting else { return nil }
         let pane = pane ?? primaryPane
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedTitle.isEmpty, isSignedIn else { return nil }
-        if shouldQueueEdits {
-            return createTaskListOffline(title: trimmedTitle, in: pane)
+        // Settings may have removed it while the New List field was open.
+        if let accountID, !isDemoMode,
+           !accountSessions.contains(where: { $0.account?.id == accountID && !$0.needsSignIn }) {
+            errorMessage = Self.listAccountGoneMessage
+            return nil
         }
+        // Without a choice, the account of the list `pane` shows.
+        let accountID = accountID
+            ?? pane.selectedListId.flatMap(self.accountID(ofList:))
+            ?? shownAccountSession.account?.id
+        if shouldQueueEdits {
+            return createTaskListOffline(title: trimmedTitle, accountID: accountID, in: pane)
+        }
+        // Stands for the list in the queue, should it have to go there.
+        let temporaryID = PendingEditQueue.makeTemporaryID()
+        accountIDByTemporaryListID[temporaryID] = accountID
         let request = nextRequestOrder()
         // Saved lists may miss some that Google has.
         let knownIDs = savedTasksDate == nil ? self.knownIDs(taskLists.map(\.id)) : nil
         do {
-            let list = try await sendDirectly(
+            var list = try await sendDirectly(
                 request,
-                edits: [.createList(listID: PendingEditQueue.makeTemporaryID(), title: trimmedTitle)],
+                edits: [.createList(listID: temporaryID, title: trimmedTitle)],
                 knownIDs: knownIDs
-            ) { try await api.createTaskList(title: trimmedTitle) }
+            ) { try await api.createTaskList(title: trimmedTitle, accountID: accountID) }
+            list.accountID = isDemoMode ? nil : accountID
             // Sign-out (or leaving the demo) during the request cleared the
             // lists; do not repopulate signed-out state.
             guard isSignedIn else { return nil }
             noteCreatedHere(list.id)
             taskLists.removeAll { $0.id == list.id }
             taskLists.append(list)
+            sortTaskListsByAccount()
             publishCatalogToWidget()
             scheduleTaskCacheSave()
             // A secondary pane that had no list yet (the account had none)
@@ -1389,16 +1974,23 @@ final class AppState {
                 // The reply was lost, but a fetch has shown the list since.
                 if let knownIDs, let arrived = taskLists.first(where: {
                     $0.title == trimmedTitle && !self.knownIDs(knownIDs).contains($0.id)
+                        && isSameAccount($0.accountID, accountID)
                 }) {
                     noteCreatedHere(arrived.id)
                     await selectList(arrived.id, in: pane)
                     return arrived
                 }
-                return createTaskListOffline(title: trimmedTitle, in: pane, failedRequest: request, knownIDs: knownIDs)
+                return createTaskListOffline(
+                    title: trimmedTitle,
+                    accountID: accountID,
+                    in: pane,
+                    failedRequest: request,
+                    knownIDs: knownIDs
+                )
             }
             handleUnsavedEdit(
                 error,
-                [.createList(listID: PendingEditQueue.makeTemporaryID(), title: trimmedTitle)],
+                [.createList(listID: temporaryID, title: trimmedTitle)],
                 request: request
             )
             return nil
@@ -1407,10 +1999,16 @@ final class AppState {
 
     // MARK: - Renaming and deleting lists
 
-    /// The account's default list, which Google refuses to delete. The Tasks
+    /// The first account's default list, which Google refuses to delete. The Tasks
     /// API marks no list as the default; it always lists it first.
     var defaultTaskListID: String? {
         isSignedIn ? taskLists.first?.id : nil
+    }
+
+    /// Whether `listID` is the default list of its account.
+    func isDefaultTaskList(_ listID: String) -> Bool {
+        guard isSignedIn, let list = taskLists.first(where: { $0.id == listID }) else { return false }
+        return taskLists.first { isSameAccount($0.accountID, list.accountID) }?.id == listID
     }
 
     /// Whether `listID` can be renamed or deleted: not while it is still the
@@ -1426,7 +2024,7 @@ final class AppState {
     func canDeleteTaskList(_ listID: String) -> Bool {
         isSignedIn
             && canManageTaskList(listID)
-            && listID != defaultTaskListID
+            && !isDefaultTaskList(listID)
             && taskLists.contains { $0.id == listID }
             && !taskListIDsBeingDeleted.contains(listID)
     }
@@ -1581,12 +2179,21 @@ final class AppState {
     /// `failedRequest` is the order of the direct request that failed first.
     private func createTaskListOffline(
         title: String,
+        accountID: String?,
         in pane: TaskListPane,
         failedRequest: Int? = nil,
         knownIDs: [String]? = nil
     ) -> TaskList {
-        let list = TaskList(id: PendingEditQueue.makeTemporaryID(), title: title, selfLink: nil, updated: nil)
+        let list = TaskList(
+            id: PendingEditQueue.makeTemporaryID(),
+            title: title,
+            selfLink: nil,
+            updated: nil,
+            accountID: accountID
+        )
+        accountIDByTemporaryListID[list.id] = accountID
         taskLists.append(list)
+        sortTaskListsByAccount()
         taskCacheByListID[list.id] = []
         queueEdit(.createList(listID: list.id, title: title), failedRequest: failedRequest, knownIDs: knownIDs)
         ensureSecondaryPaneSelection()
@@ -2505,6 +3112,7 @@ final class AppState {
     }
 
     private func sendQueuedMoves() async {
+        let generation = sessionGeneration
         while let move = queuedMoves.first {
             var failure: (any Error)?
             // Deleted or moved to another list while it waited: nothing to send.
@@ -2526,7 +3134,12 @@ final class AppState {
                 }
                 // Signing out emptied the queue; what is in it now, if
                 // anything, belongs to a newer session and its own sender.
-                guard queuedMoves.first === move else { return }
+                guard queuedMoves.first === move else {
+                    // Or its account has to sign in again, and took its moves
+                    // along: the others' are still to be sent.
+                    if generation == sessionGeneration { continue }
+                    return
+                }
                 if let failure, canQueue(after: failure) {
                     // Google could not be reached: keep this move and the
                     // ones behind it for the replay instead of undoing them.
@@ -2537,6 +3150,7 @@ final class AppState {
                 if let failure, Self.endsSession(failure) {
                     // Kept with the moves behind it for the next sign-in.
                     handleError(failure)
+                    if generation == sessionGeneration, queuedMoves.first !== move { continue }
                     if queuedMoves.first === move {
                         // The access is being revoked, which signs out on its
                         // own: these can't be sent any more, and whoever
@@ -2665,7 +3279,9 @@ final class AppState {
         guard let sourceListID = pane.selectedListId,
               destinationListID != sourceListID,
               let liveTask = tasks.first(where: { $0.id == task.id }),
-              liveTask.parent == nil
+              liveTask.parent == nil,
+              // Google can't move a task to another account.
+              isSameAccount(accountID(ofList: sourceListID), accountID(ofList: destinationListID))
         else { return }
 
         // Snapshot the tree (array order preserved) so a failure can put it
@@ -2773,6 +3389,10 @@ final class AppState {
     }
 
     private func handleError(_ error: Error) {
+        if let signInError = error as? AccountSignInError {
+            endSession(after: signInError)
+            return
+        }
         if let apiError = error as? APIError {
             switch apiError {
             case .unauthorized:
@@ -3014,14 +3634,26 @@ final class AppState {
     /// signed in.
     func restoreSavedTasks() {
         guard !isDemoMode, let snapshot = taskCacheStore.load() else { return }
+        var isOtherEmail = false
         if let savedEmail = snapshot.accountEmail,
            let currentEmail = googleAccountProfile?.email,
            savedEmail.caseInsensitiveCompare(currentEmail) != .orderedSame {
+            isOtherEmail = true
+        }
+        // A list that names its account is shown while that one is signed in.
+        // The saved email speaks for the others.
+        let accountIDs = Set(accountSessions.filter { !$0.needsSignIn }.compactMap { $0.account?.id })
+        let ownLists = snapshot.taskLists.filter { list in
+            guard let accountID = list.accountID, !accountIDs.isEmpty else { return !isOtherEmail }
+            return accountIDs.contains(accountID)
+        }
+        if ownLists.isEmpty, isOtherEmail || !snapshot.taskLists.isEmpty {
             taskCacheStore.clear()
             return
         }
-        let knownListIDs = Set(snapshot.taskLists.map(\.id))
-        taskLists = snapshot.taskLists
+        let knownListIDs = Set(ownLists.map(\.id))
+        taskLists = ownLists
+        tagTaskLists()
         taskCacheByListID = snapshot.tasksByListID.filter { knownListIDs.contains($0.key) }
         taskSavedAtByListID = Dictionary(uniqueKeysWithValues: taskCacheByListID.keys.map { ($0, snapshot.savedAt(forList: $0)) })
         savedTasksDate = snapshot.savedAt
@@ -3288,12 +3920,16 @@ final class AppState {
             unansweredRequests[order] = nil
             if unansweredRequests.isEmpty { resumeUnansweredRequestWaiters() }
         }
+        // No longer once the session, or only this account's, has ended.
+        func isAwaited() -> Bool {
+            generation == sessionGeneration && unansweredRequests[order] != nil
+        }
         do {
             let answer = try await request()
-            guard generation == sessionGeneration else { throw SessionEndedError() }
+            guard isAwaited() else { throw SessionEndedError() }
             return answer
         } catch {
-            throw generation == sessionGeneration ? error : SessionEndedError()
+            throw isAwaited() ? error : SessionEndedError()
         }
     }
 
@@ -3373,6 +4009,7 @@ final class AppState {
 
     private func savePendingEdits() {
         guard isSignedIn, !isDemoMode else { return }
+        noteAccountsOfEdits()
         let settled = takenWidgetCompletions.filter { !awaitsCompletion($0.value) }
         for id in settled.keys { takenWidgetCompletions[id] = nil }
         // After the queue is saved: quitting in between leaves an entry too
@@ -3382,13 +4019,21 @@ final class AppState {
             pendingEditStore.clearQueue()
             return
         }
-        pendingEditStore.save(PendingEditSnapshot(
-            accountEmail: googleAccountProfile?.email,
+        // The file is one account's, with the others' beside it, so each
+        // account finds its own again whichever is signed in by then.
+        var own = PendingEditSnapshot(
+            accountEmail: accountSessions.count > 1 ? shownAccountSession.email : googleAccountProfile?.email,
             queue: pendingEdits,
             conflicts: pendingEditConflicts,
-            kept: keptEdits,
             widgetCompletionIDs: Array(takenWidgetCompletions.keys)
-        ))
+        )
+        var others: [PendingEditSnapshot] = []
+        for session in accountSessions where session !== shownAccountSession {
+            let part = own.extract(accountID: session.account?.id, email: session.email)
+            if !part.isEmpty { others.append(part) }
+        }
+        own.kept = others.isEmpty && keptEdits.isEmpty ? nil : others + keptEdits
+        pendingEditStore.save(own)
     }
 
     /// Reloads the queue and conflicts saved by the previous launch, if they
@@ -3490,8 +4135,12 @@ final class AppState {
     /// by the account key, or, where one is unknown, by the list, whose id
     /// belongs to one account. Nil when neither tells.
     private func isFromThisAccount(_ completion: TaskWidgetPendingCompletion) -> Bool? {
-        if let key = completion.accountKey, let current = TaskWidgetAccountKey.make(email: googleAccountProfile?.email) {
-            return key == current
+        let emails = signedInEmails
+        if let key = completion.accountKey {
+            if emails.contains(where: { TaskWidgetAccountKey.make(email: $0) == key }) { return true }
+            // It waits until that account has signed in again.
+            if emailsToSignInAgain.contains(where: { TaskWidgetAccountKey.make(email: $0) == key }) { return nil }
+            if !emails.contains(nil) { return false }
         }
         let listID = adoptedListIDs[completion.listID] ?? completion.listID
         return taskLists.contains { $0.id == listID } ? true : nil
@@ -3658,6 +4307,7 @@ final class AppState {
     /// made it. For another account the sign-in waits, with nothing changed,
     /// until the user answers `otherAccountEdits`.
     func completeSignIn(profile: GoogleAccountProfile?) async {
+        if !isSignedIn { openAccountSessions() }
         if !isSignedIn, let profile {
             let saved = pendingEditStore.load()
             if let edits = unsentEdits(ofOthersThan: profile.email, in: (saved?.kept ?? []) + [saved].compactMap { $0 }) {
@@ -3678,13 +4328,20 @@ final class AppState {
     /// can't be told.
     private func unsentEdits(ofOthersThan email: String?, in snapshots: [PendingEditSnapshot]) -> OtherAccountEdits? {
         guard let email, let key = TaskWidgetAccountKey.make(email: email) else { return nil }
+        // Nor those of the other accounts here: they are sent for them, at
+        // the latest when they have signed in again.
+        let listed = accountSessions.count > 1 ? accountSessions.compactMap(\.email) : []
+        let ownEmails = [email] + listed
+        let ownKeys = Set([key] + listed.compactMap { TaskWidgetAccountKey.make(email: $0) })
         let others = snapshots.filter { saved in
-            !saved.isEmpty && saved.accountEmail.map { $0.caseInsensitiveCompare(email) != .orderedSame } == true
+            !saved.isEmpty && saved.accountEmail.map { savedEmail in
+                !ownEmails.contains { $0.caseInsensitiveCompare(savedEmail) == .orderedSame }
+            } == true
         }
         // One already taken into a queue counts there.
         let taken = Set(others.flatMap { $0.widgetCompletionIDs ?? [] })
         let taps = widgetPendingCompletions.read().filter { tap in
-            tap.accountKey.map { $0 != key } == true && !taken.contains(tap.id)
+            tap.accountKey.map { !ownKeys.contains($0) } == true && !taken.contains(tap.id)
         }
         let count = others.reduce(taps.count) { $0 + $1.queue.count + $1.conflicts.count }
         guard count > 0 else { return nil }
@@ -3738,8 +4395,13 @@ final class AppState {
     }
 
     private func deleteOtherAccountsEdits() {
-        let others = keptEdits.filter { hasSameEmail(as: $0) == false }
-        keptEdits.removeAll { hasSameEmail(as: $0) == false }
+        func isOthers(_ kept: PendingEditSnapshot) -> Bool {
+            hasSameEmail(as: kept) == false && !emailsToSignInAgain.contains { email in
+                kept.accountEmail.map { $0.caseInsensitiveCompare(email) == .orderedSame } == true
+            }
+        }
+        let others = keptEdits.filter(isOthers)
+        keptEdits.removeAll(where: isOthers)
         if !others.isEmpty {
             // Also what could not be read of the other account's.
             pendingEditStore.clear()
@@ -3749,11 +4411,13 @@ final class AppState {
         widgetPendingCompletions.remove(ids: Set(others.flatMap { $0.widgetCompletionIDs ?? [] } + taps))
     }
 
-    /// Whether `saved` was made by the account signed in now, going by the
-    /// emails; nil when either is unknown.
+    /// Whether `saved` was made by an account signed in now, going by the
+    /// emails; nil when they can't tell.
     private func hasSameEmail(as saved: PendingEditSnapshot) -> Bool? {
-        guard let savedEmail = saved.accountEmail, let currentEmail = googleAccountProfile?.email else { return nil }
-        return savedEmail.caseInsensitiveCompare(currentEmail) == .orderedSame
+        guard let savedEmail = saved.accountEmail else { return nil }
+        let emails = signedInEmails
+        if emails.contains(where: { $0?.caseInsensitiveCompare(savedEmail) == .orderedSame }) { return true }
+        return emails.contains(nil) ? nil : false
     }
 
     /// Puts the `keptEdits` made by the account signed in now ahead of its
@@ -3783,6 +4447,16 @@ final class AppState {
             takenWidgetCompletions[id] = ""
         }
         noteTakenWidgetCompletions()
+        for index in claimed.indices {
+            // Saved before edits named their account.
+            guard accountSessions.count > 1, let email = claimed[index].accountEmail,
+                  let session = accountSessions.first(where: { $0.email?.caseInsensitiveCompare(email) == .orderedSame })
+            else { continue }
+            claimed[index].queue.fillAccountIDs { _ in session.account?.id }
+            for conflict in claimed[index].conflicts.indices where claimed[index].conflicts[conflict].edit.accountID == nil {
+                claimed[index].conflicts[conflict].edit.accountID = session.account?.id
+            }
+        }
         let edits = claimed.flatMap(\.queue.edits)
         for (index, edit) in edits.enumerated() {
             pendingEdits.insert(edit, at: index)
@@ -3909,6 +4583,13 @@ final class AppState {
             pendingEditInFlightID = nil
             guard generation == sessionGeneration else { return false }
             switch outcome {
+            case .conflict, .retryLater:
+                // Its account was removed meanwhile, and its edits with it.
+                guard pendingEdits.edits.contains(where: { $0.id == edit.id }) else { continue }
+            default:
+                break
+            }
+            switch outcome {
             case .sent:
                 pendingEdits.remove(id: edit.id)
                 completed += 1
@@ -3968,8 +4649,16 @@ final class AppState {
         return true
     }
 
+    static let listAccountGoneMessage = "List not created: its account is signed out."
+
     /// Shown while a temporary error at Google holds the queue up.
     static let syncDelayedMessage = "Google can’t save changes now. Will retry."
+
+    /// Whether `edit` still waits to be sent, in the queue or for review: it
+    /// leaves both when its account is removed, during any fetch of a replay.
+    private func isWaiting(_ edit: PendingEdit) -> Bool {
+        pendingEdits.edits.contains { $0.id == edit.id } || pendingEditConflicts.contains { $0.id == edit.id }
+    }
 
     /// Sends one queued edit. With `checkingConflicts`, an edit to a task
     /// that changed or vanished on Google since it was queued is not sent.
@@ -4043,7 +4732,7 @@ final class AppState {
             do {
                 switch edit.kind {
                 case .createList:
-                    knownIDs = self.knownIDs(try await api.listTaskLists().map(\.id))
+                    knownIDs = self.knownIDs(try await api.listTaskLists(accountID: accountID(of: edit)).map(\.id))
                 case let .createTask(listID, _):
                     knownIDs = self.knownIDs(try await replayServerCopy(of: listID).map(\.id))
                 default:
@@ -4058,26 +4747,37 @@ final class AppState {
             pendingEdits.markSendAttempted(id: edit.id, knownIDs: knownIDs)
             savePendingEdits()
         }
+        // The other accounts' edits can still be sent.
+        guard isWaiting(edit) else { return .continued }
         do {
             switch edit.kind {
             case let .createList(temporaryID, title):
+                var existing: TaskList?
+                if edit.sendAttempted == true {
+                    // Sent before without a reply: Google may have it.
+                    existing = try await api.listTaskLists(accountID: accountID(of: edit)).first { list in
+                        list.title == title && !isKnownList(list.id, to: edit)
+                    }
+                    guard isWaiting(edit) else { return .continued }
+                }
                 let list: TaskList
-                if edit.sendAttempted == true,
-                   let existing = try await api.listTaskLists().first(where: { list in
-                       list.title == title && !isKnownList(list.id, to: edit)
-                   }) {
-                    // Sent before without a reply: Google created it then.
+                if let existing {
                     list = existing
                 } else {
-                    list = try await api.createTaskList(title: title)
+                    list = try await api.createTaskList(title: title, accountID: accountID(of: edit))
                 }
                 guard isSignedIn else { return .stopped }
                 adoptCreatedList(temporaryID: temporaryID, list: list)
                 return .sent
 
             case let .createTask(listID, task):
+                var existing: TaskItem?
+                if edit.sendAttempted == true {
+                    existing = try await taskCreatedWithoutReply(task, in: listID, knownIDs: edit.knownIDs)
+                    guard isWaiting(edit) else { return .continued }
+                }
                 let created: TaskItem
-                if edit.sendAttempted == true, let existing = try await taskCreatedWithoutReply(task, in: listID, knownIDs: edit.knownIDs) {
+                if let existing {
                     created = existing
                 } else {
                     created = try await api.createTask(
@@ -4115,6 +4815,7 @@ final class AppState {
                     sent = latest.applyingChanges(from: before, to: after)
                     guard generation == sessionGeneration else { return .stopped }
                 }
+                guard isWaiting(edit) else { return .continued }
                 let changesDeadline = PendingEditQueue.changesDeadline(from: before, to: after)
                 let result: TaskItem
                 do {
@@ -4126,6 +4827,7 @@ final class AppState {
                     )
                 } catch APIError.serverError(400, let body) where changesDeadline && after.deadline != nil {
                     guard generation == sessionGeneration else { return .stopped }
+                    guard isWaiting(edit) else { return .continued }
                     return await saveWithoutRefusedDeadline(edit, sent: sent, body: body)
                 }
                 guard isSignedIn else { return .stopped }
@@ -4217,7 +4919,8 @@ final class AppState {
 
     /// Google's copy of a task missing from `listID`, if another list has it.
     private func findInAnotherList(_ taskID: String, than listID: String) async throws -> (listID: String, task: TaskItem)? {
-        for list in taskLists where list.id != listID && !PendingEditQueue.isTemporaryID(list.id) {
+        for list in taskLists where list.id != listID && !PendingEditQueue.isTemporaryID(list.id)
+            && isSameAccount(list.accountID, accountID(ofList: listID)) {
             if let task = try await replayServerCopy(of: list.id).first(where: { $0.id == taskID }) {
                 return (list.id, task)
             }
@@ -4262,8 +4965,10 @@ final class AppState {
             let left = PendingEdit.Kind.update(listID: listID, before: result, after: withDeadline)
             pendingEdits.replace(id: edit.id, with: left)
             if let index = pendingEditConflicts.firstIndex(where: { $0.id == edit.id }) {
+                var leftEdit = PendingEdit(id: edit.id, kind: left)
+                leftEdit.accountID = edit.accountID
                 pendingEditConflicts[index] = PendingEditConflict(
-                    edit: PendingEdit(id: edit.id, kind: left),
+                    edit: leftEdit,
                     serverTask: nil,
                     reason: refusal
                 )
@@ -4373,6 +5078,16 @@ final class AppState {
     /// sign-out; anything else is reported for review and the replay moves on.
     private func outcome(for error: Error) -> ReplayOutcome {
         if Self.isNetworkError(error) { return .offline }
+        if let signInError = error as? AccountSignInError {
+            let generation = sessionGeneration
+            handleError(error)
+            let isStillWorking = accountSessions.contains {
+                $0.account?.id == signInError.accountID && !$0.needsSignIn
+            }
+            // Otherwise the edit left the queue with its account, and the
+            // other accounts' can still be sent.
+            return generation != sessionGeneration || isDisconnecting || isStillWorking ? .stopped : .continued
+        }
         if case let APIError.serverError(status, body) = error {
             if status >= 500 {
                 return .retryLater(serverError: "Google could not save this change (error \(status)).")
@@ -4433,7 +5148,10 @@ final class AppState {
         for index in pendingEditConflicts.indices {
             pendingEditConflicts[index].edit.replaceListID(temporaryID, with: list.id)
         }
+        let accountID = accountIDByTemporaryListID.removeValue(forKey: temporaryID)
         if let index = taskLists.firstIndex(where: { $0.id == temporaryID }) {
+            var list = list
+            list.accountID = taskLists[index].accountID ?? accountID
             taskLists[index] = list
             // Fetched before the reply was known to be lost: not twice.
             taskLists = taskLists.enumerated().filter { $0.offset == index || $0.element.id != list.id }.map(\.element)
@@ -4552,7 +5270,9 @@ final class AppState {
             return conflict.edit
         case let .update(listID, _, after) where conflict.reason == .deletedElsewhere:
             let copy = after.with(id: PendingEditQueue.makeTemporaryID(), parent: .some(nil))
-            return PendingEdit(kind: .createTask(listID: listID, task: copy))
+            var create = PendingEdit(kind: .createTask(listID: listID, task: copy))
+            create.accountID = conflict.edit.accountID
+            return create
         default:
             return nil
         }
@@ -4567,7 +5287,7 @@ final class AppState {
         var placedListID = listID
         var parentID = task.parent
         if !waiting.contains(where: { if case .createList(listID, _) = $0.kind { true } else { false } }) {
-            guard let lists = try? await api.listTaskLists(), let first = lists.first else { return edit }
+            guard let lists = try? await api.listTaskLists(accountID: accountID(of: edit)), let first = lists.first else { return edit }
             if !lists.contains(where: { $0.id == listID }) {
                 placedListID = first.id
                 parentID = nil
@@ -4579,7 +5299,9 @@ final class AppState {
             if !tasks.contains(where: { $0.id == id }) { parentID = nil }
         }
         guard placedListID != listID || parentID != task.parent else { return edit }
-        return PendingEdit(kind: .createTask(listID: placedListID, task: task.with(parent: .some(parentID))))
+        var placed = PendingEdit(kind: .createTask(listID: placedListID, task: task.with(parent: .some(parentID))))
+        placed.accountID = edit.accountID
+        return placed
     }
 
     /// Queues `edit`, a create the reload after the replay took off the
@@ -4589,7 +5311,10 @@ final class AppState {
         savePendingEdits()
         switch edit.kind {
         case let .createList(listID, title) where !taskLists.contains { $0.id == listID }:
-            taskLists.append(TaskList(id: listID, title: title, selfLink: nil, updated: nil))
+            taskLists.append(TaskList(
+                id: listID, title: title, selfLink: nil, updated: nil, accountID: edit.accountID
+            ))
+            sortTaskListsByAccount()
             taskCacheByListID[listID] = []
         case let .createTask(listID, task) where taskLists.contains { $0.id == listID }:
             commitTaskChange(to: listID) { tasks in
@@ -4613,11 +5338,17 @@ final class AppState {
     /// lists cannot leak into a production widget snapshot.
     private func publishCatalogToWidget() {
         guard !isDemoMode else { return }
-        widgetSnapshotPublisher.setAccountKey(TaskWidgetAccountKey.make(email: googleAccountProfile?.email))
+        let lists = taskLists.filter { isShownInWidget($0.id) }
+        let isAccountSignedIn = accountSessions.count < 2 || widgetSession?.needsSignIn == false
+        var defaultListID = primaryPane.selectedListId
+        if accountSessions.count > 1, !lists.contains(where: { $0.id == defaultListID }) {
+            defaultListID = lists.first?.id
+        }
+        widgetSnapshotPublisher.setAccountKey(widgetAccountKey)
         widgetSnapshotPublisher.publishCatalog(
-            authentication: isSignedIn ? .signedIn : .signedOut,
-            lists: taskLists,
-            defaultListID: primaryPane.selectedListId
+            authentication: isSignedIn && isAccountSignedIn ? .signedIn : .signedOut,
+            lists: lists,
+            defaultListID: defaultListID
         )
     }
 
@@ -4635,7 +5366,9 @@ final class AppState {
     /// lists have ever loaded, which is not a state a signed-in session can
     /// reach).
     private func publishListToWidget(_ listId: String, tasks: [TaskItem], requestStartedAt: Date = Date()) {
-        guard !isDemoMode, let title = taskLists.first(where: { $0.id == listId })?.title else { return }
+        guard !isDemoMode, isShownInWidget(listId),
+              let title = taskLists.first(where: { $0.id == listId })?.title
+        else { return }
         widgetSnapshotPublisher.publishList(id: listId, title: title, tasks: tasks, requestStartedAt: requestStartedAt)
     }
 
@@ -4645,6 +5378,22 @@ final class AppState {
     /// configuration falls back to.
     private func publishDefaultListIDToWidget(_ listId: String?) {
         guard !isDemoMode else { return }
+        if let listId, !isShownInWidget(listId) { return }
         widgetSnapshotPublisher.setDefaultListID(listId)
+    }
+
+    /// The account the widget signs in with (`GoogleAccountStore.widgetSlot`).
+    private var widgetSession: GoogleAccountSession? {
+        guard accountSessions.count > 1 else { return accountSessions.first }
+        return accountSessions.first { $0.account?.id == defaultAccountID } ?? accountSessions.first
+    }
+
+    private var widgetAccountKey: String? {
+        let email = accountSessions.count > 1 ? widgetSession?.email : googleAccountProfile?.email
+        return TaskWidgetAccountKey.make(email: email)
+    }
+
+    private func isShownInWidget(_ listID: String) -> Bool {
+        isSameAccount(accountID(ofList: listID), widgetSession?.account?.id)
     }
 }
