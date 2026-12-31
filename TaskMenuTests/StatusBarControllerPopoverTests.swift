@@ -98,14 +98,14 @@ final class StatusBarControllerPopoverTests: XCTestCase {
         }
         let popover = makeWindow()
         let settings = makeWindow()
-        XCTAssertTrue(PopoverPinning.windowToRaise(keyWindow: settings, popoverWindow: popover) === settings)
-        XCTAssertNil(PopoverPinning.windowToRaise(keyWindow: settings, popoverWindow: nil), "not pinned, or closed")
-        XCTAssertNil(PopoverPinning.windowToRaise(keyWindow: popover, popoverWindow: popover), "clicked in again")
-        XCTAssertNil(PopoverPinning.windowToRaise(keyWindow: nil, popoverWindow: popover), "another app is in use")
+        XCTAssertTrue(PopoverPinning.windowToRaise(windowInUse: settings, popoverWindow: popover) === settings)
+        XCTAssertNil(PopoverPinning.windowToRaise(windowInUse: settings, popoverWindow: nil), "not pinned, or closed")
+        XCTAssertNil(PopoverPinning.windowToRaise(windowInUse: popover, popoverWindow: popover), "clicked in again")
+        XCTAssertNil(PopoverPinning.windowToRaise(windowInUse: nil, popoverWindow: popover), "another app is in use")
 
         let child = makeWindow()
         popover.addChildWindow(child, ordered: .above)
-        XCTAssertNil(PopoverPinning.windowToRaise(keyWindow: child, popoverWindow: popover))
+        XCTAssertNil(PopoverPinning.windowToRaise(windowInUse: child, popoverWindow: popover))
         popover.removeChildWindow(child)
     }
 
