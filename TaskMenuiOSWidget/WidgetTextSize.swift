@@ -34,6 +34,25 @@ enum WidgetTextSize: String, AppEnum {
     static let largest = DynamicTypeSize.accessibility1
 }
 
+extension TaskListWidgetConfigurationIntent {
+    /// Here and not beside the settings, because Xcode 26 can't read it in the
+    /// same `#if os(iOS)` ("must have a compile-time static value").
+    static var parameterSummary: some ParameterSummary {
+        When(widgetFamily: .oneOf, [.accessoryInline, .accessoryCircular, .accessoryRectangular]) {
+            Summary("Show \(\.$list)") {
+                \.$sortOrder
+                \.$sortReversed
+            }
+        } otherwise: {
+            Summary("Show \(\.$list)") {
+                \.$sortOrder
+                \.$sortReversed
+                \.$textSize
+            }
+        }
+    }
+}
+
 extension View {
     func textSize(_ size: WidgetTextSize) -> some View {
         modifier(TextSizeModifier(size: size))

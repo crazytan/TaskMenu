@@ -118,24 +118,10 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
 
     #if os(iOS)
     /// `WidgetTextSize`, for the Home Screen: the Lock Screen has room for one
-    /// size only, so its settings leave this out.
+    /// size only, so its settings leave this out (`parameterSummary`, in
+    /// `WidgetTextSize.swift`).
     @Parameter(title: "Text Size", default: .device)
     var textSize: WidgetTextSize
-
-    static var parameterSummary: some ParameterSummary {
-        When(widgetFamily: .oneOf, [.accessoryInline, .accessoryCircular, .accessoryRectangular]) {
-            Summary("Show \(\.$list)") {
-                \.$sortOrder
-                \.$sortReversed
-            }
-        } otherwise: {
-            Summary("Show \(\.$list)") {
-                \.$sortOrder
-                \.$sortReversed
-                \.$textSize
-            }
-        }
-    }
     #endif
 
     init() {}
