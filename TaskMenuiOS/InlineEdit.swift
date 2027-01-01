@@ -69,6 +69,8 @@ final class InlineEdit: Identifiable {
     /// `task` with what is typed, for the lines under the title.
     func shown(_ task: TaskItem) -> TaskItem { editor.changed(task) ?? task }
 
+    var hasTitle: Bool { !editor.title.allSatisfy(\.isWhitespace) }
+
     // MARK: - A new task's place
 
     /// Google has one level of subtasks, and they are in their parent's list.
@@ -83,9 +85,9 @@ final class InlineEdit: Identifiable {
     // MARK: - Saving
 
     /// Saves what is typed. A new task without a title is not added. Returns
-    /// whether there was something to add.
+    /// whether there was something to add; `added` gets the task.
     @discardableResult
-    func save(in state: AppState, isLast: Bool) -> Bool {
+    func save(in state: AppState, isLast: Bool, added: (@MainActor (TaskItem) -> Void)? = nil) -> Bool {
         guard isNew else {
             editor.save(in: state)
             return false
@@ -103,7 +105,8 @@ final class InlineEdit: Identifiable {
             deadline: editor.deadline,
             parentID: parent?.id,
             listID: listID,
-            isLast: isLast
+            isLast: isLast,
+            added: added
         )
         editor = Self.blank(listID: listID, dueDate: firstDueDate)
         showsNotes = false

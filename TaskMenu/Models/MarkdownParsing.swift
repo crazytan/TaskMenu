@@ -1,8 +1,8 @@
 import Foundation
 
 // Markdown in task notes (#42). The notes string is never rewritten by
-// rendering, so Google, search, and the saved cache keep the text exactly as
-// typed. Ranges are UTF-16
+// rendering, only by typing, a format command or a ticked box, so Google,
+// search, and the saved cache keep the text exactly as typed. Ranges are UTF-16
 // (`NSString`) offsets throughout, ready for `NSAttributedString` and the text
 // views.
 
@@ -353,5 +353,250 @@ enum MarkdownNotesParser {
             }
         }
         return (done, total)
+    }
+}
+
+// MARK: - Editing
+
+/// One text change: replace `range` with `replacement`, then select `selection`.
+struct MarkdownTextEdit: Equatable, Sendable {
+    let range: NSRange
+    let replacement: String
+    let selection: NSRange
+
+    /// The text after the edit (for tests and callers without a text view).
+    func applied(to text: String) -> String {
+        (text as NSString).replacingCharacters(in: range, with: replacement)
+    }
+}
+
+enum MarkdownLinePrefix: Equatable, Sendable, CaseIterable {
+    case heading
+    case bullet
+    case numbered
+    case checklist
+    case quote
+}
+
+/// A formatting command from a button.
+enum TaskDetailNotesFormat: Equatable, Sendable {
+    case bold
+    case italic
+    case strikethrough
+    case code
+    case link
+    case line(MarkdownLinePrefix)
+}
+
+/// Pure text transforms behind the formatting buttons.
+enum MarkdownEditing {
+    static func edit(for format: TaskDetailNotesFormat, in text: String, selection: NSRange) -> MarkdownTextEdit {
+        switch format {
+        case .bold: toggleWrap("**", in: text, selection: selection)
+        case .italic: toggleWrap("_", in: text, selection: selection)
+        case .strikethrough: toggleWrap("~~", in: text, selection: selection)
+        case .code: toggleWrap("`", in: text, selection: selection)
+        case .link: insertLink(in: text, selection: selection)
+        case .line(let prefix): toggleLinePrefix(prefix, in: text, selection: selection)
+        }
+    }
+
+    /// Bold (`**`), italic (`_`), strikethrough (`~~`), or code (`` ` ``):
+    /// wraps the selection, or unwraps it when it already is wrapped. With
+    /// nothing selected it inserts a marker pair and puts the cursor inside.
+    static func toggleWrap(_ marker: String, in text: String, selection: NSRange) -> MarkdownTextEdit {
+        let ns = text as NSString
+        let markerLength = (marker as NSString).length
+        let selected = ns.substring(with: selection)
+        if selection.length == 0 {
+            return MarkdownTextEdit(
+                range: selection,
+                replacement: marker + marker,
+                selection: NSRange(location: selection.location + markerLength, length: 0)
+            )
+        }
+        let before = NSRange(location: selection.location - markerLength, length: markerLength)
+        let after = NSRange(location: NSMaxRange(selection), length: markerLength)
+        if before.location >= 0, NSMaxRange(after) <= ns.length,
+           ns.substring(with: before) == marker, ns.substring(with: after) == marker {
+            return MarkdownTextEdit(
+                range: NSRange(location: before.location, length: NSMaxRange(after) - before.location),
+                replacement: selected,
+                selection: NSRange(location: before.location, length: selection.length)
+            )
+        }
+        if selection.length >= markerLength * 2, selected.hasPrefix(marker), selected.hasSuffix(marker) {
+            let inner = (selected as NSString).substring(
+                with: NSRange(location: markerLength, length: selection.length - markerLength * 2)
+            )
+            return MarkdownTextEdit(
+                range: selection,
+                replacement: inner,
+                selection: NSRange(location: selection.location, length: (inner as NSString).length)
+            )
+        }
+        return MarkdownTextEdit(
+            range: selection,
+            replacement: marker + selected + marker,
+            selection: NSRange(location: selection.location + markerLength, length: selection.length)
+        )
+    }
+
+    /// Wraps the selection as `[selection](https://)` and selects the
+    /// address placeholder, so typing or pasting replaces it. A selection
+    /// that is itself an address becomes the target instead.
+    static func insertLink(in text: String, selection: NSRange) -> MarkdownTextEdit {
+        let ns = text as NSString
+        let selected = ns.substring(with: selection)
+        if MarkdownNotesParser.markdownLinkURL(selected) != nil {
+            let replacement = "[](\(selected))"
+            return MarkdownTextEdit(
+                range: selection,
+                replacement: replacement,
+                selection: NSRange(location: selection.location + 1, length: 0)
+            )
+        }
+        let label = selected.isEmpty ? "link" : selected
+        let labelLength = (label as NSString).length
+        let placeholder = "https://"
+        return MarkdownTextEdit(
+            range: selection,
+            replacement: "[\(label)](\(placeholder))",
+            selection: NSRange(location: selection.location + labelLength + 3, length: (placeholder as NSString).length)
+        )
+    }
+
+    /// The block marker at the start of `line`: its leading whitespace, the
+    /// marker's kind, and the length of whitespace plus marker.
+    static func existingPrefix(of line: String) -> (indent: String, kind: MarkdownLinePrefix?, length: Int, bullet: String) {
+        let ns = line as NSString
+        let full = NSRange(location: 0, length: ns.length)
+        func first(_ regex: NSRegularExpression?) -> NSTextCheckingResult? {
+            regex?.firstMatch(in: line, options: [], range: full)
+        }
+        if let match = first(taskRegex), let box = match.group(3) {
+            let indent = match.group(1).map { ns.substring(with: $0) } ?? ""
+            let bullet = match.group(2).map { ns.substring(with: $0) } ?? "-"
+            let contentStart = match.group(4)?.location ?? NSMaxRange(box)
+            return (indent, .checklist, contentStart, bullet)
+        }
+        if let match = first(headingRegex), let content = match.group(2) {
+            return ("", .heading, content.location, "-")
+        }
+        if let match = first(bulletRegex), let content = match.group(3), first(ruleRegex) == nil {
+            let indent = match.group(1).map { ns.substring(with: $0) } ?? ""
+            let bullet = match.group(2).map { ns.substring(with: $0) } ?? "-"
+            return (indent, .bullet, content.location, bullet)
+        }
+        if let match = first(orderedRegex), let content = match.group(4) {
+            let indent = match.group(1).map { ns.substring(with: $0) } ?? ""
+            return (indent, .numbered, content.location, "-")
+        }
+        if let match = first(quoteRegex), let content = match.group(1) {
+            return ("", .quote, content.location, "-")
+        }
+        return ("", nil, 0, "-")
+    }
+
+    private static func marker(for kind: MarkdownLinePrefix, number: Int) -> String {
+        switch kind {
+        case .heading: return "# "
+        case .bullet: return "- "
+        case .numbered: return "\(number). "
+        case .checklist: return "- [ ] "
+        case .quote: return "> "
+        }
+    }
+
+    /// Turns every line the selection touches into `kind` (keeping list
+    /// indentation), or back to plain text when all of them already are.
+    static func toggleLinePrefix(_ kind: MarkdownLinePrefix, in text: String, selection: NSRange) -> MarkdownTextEdit {
+        let ns = text as NSString
+        var block = ns.lineRange(for: selection)
+        // Keep the final line break out of the edit.
+        let blockText = ns.substring(with: block)
+        let endsWithBreak = blockText.hasSuffix("\n")
+        if endsWithBreak { block.length -= 1 }
+        let lines = ns.substring(with: block).components(separatedBy: "\n")
+        let prefixes = lines.map(existingPrefix(of:))
+        let removing = prefixes.allSatisfy { $0.kind == kind }
+
+        var newLines: [String] = []
+        var firstLineDelta = 0
+        for (index, line) in lines.enumerated() {
+            let prefix = prefixes[index]
+            let body = (line as NSString).substring(from: prefix.length)
+            let keepsIndent = kind != .heading && kind != .quote
+            let newLine: String
+            if removing {
+                newLine = prefix.indent + body
+            } else {
+                newLine = (keepsIndent ? prefix.indent : "") + marker(for: kind, number: index + 1) + body
+            }
+            if index == 0 {
+                firstLineDelta = (newLine as NSString).length - (line as NSString).length
+            }
+            newLines.append(newLine)
+        }
+        let replacement = newLines.joined(separator: "\n")
+        let newSelection: NSRange
+        if selection.length == 0 {
+            newSelection = NSRange(location: max(block.location, selection.location + firstLineDelta), length: 0)
+        } else {
+            newSelection = NSRange(location: block.location, length: (replacement as NSString).length)
+        }
+        return MarkdownTextEdit(range: block, replacement: replacement, selection: newSelection)
+    }
+
+    /// Return inside a list, checklist, or quote: starts the next item, or
+    /// ends the list when the current item is empty. Nil leaves Return alone.
+    static func continueList(in text: String, selection: NSRange) -> MarkdownTextEdit? {
+        guard selection.length == 0 else { return nil }
+        let ns = text as NSString
+        var lineRange = ns.lineRange(for: NSRange(location: selection.location, length: 0))
+        let lineText = ns.substring(with: lineRange)
+        if lineText.hasSuffix("\n") { lineRange.length -= 1 }
+        let line = ns.substring(with: lineRange)
+        let prefix = existingPrefix(of: line)
+        guard let kind = prefix.kind, kind != .heading,
+              selection.location >= lineRange.location + prefix.length
+        else { return nil }
+
+        let body = (line as NSString).substring(from: prefix.length)
+        if body.trimmingCharacters(in: .whitespaces).isEmpty {
+            // An empty item ends the list: drop its marker, no new line.
+            return MarkdownTextEdit(
+                range: lineRange,
+                replacement: "",
+                selection: NSRange(location: lineRange.location, length: 0)
+            )
+        }
+        let next: String
+        switch kind {
+        case .checklist: next = "\(prefix.indent)\(prefix.bullet) [ ] "
+        case .bullet: next = "\(prefix.indent)\(prefix.bullet) "
+        case .numbered:
+            let digits = line.drop(while: { $0 == " " || $0 == "\t" }).prefix(while: \.isNumber)
+            let delimiter = line.drop(while: { $0 == " " || $0 == "\t" }).dropFirst(digits.count).first ?? "."
+            next = "\(prefix.indent)\((Int(digits) ?? 0) + 1)\(delimiter) "
+        case .quote: next = "> "
+        case .heading: return nil
+        }
+        let insertion = "\n" + next
+        return MarkdownTextEdit(
+            range: selection,
+            replacement: insertion,
+            selection: NSRange(location: selection.location + (insertion as NSString).length, length: 0)
+        )
+    }
+
+    /// Flips the checklist box at `boxLocation` (`[ ]` ↔ `[x]`). Nil when no
+    /// checklist item's box starts there.
+    static func toggleCheckbox(in text: String, boxLocation: Int) -> String? {
+        for line in MarkdownNotesParser.lines(in: text) {
+            guard case .task(let isChecked, let box) = line.kind, box.location == boxLocation else { continue }
+            return (text as NSString).replacingCharacters(in: box, with: isChecked ? "[ ]" : "[x]")
+        }
+        return nil
     }
 }

@@ -171,8 +171,8 @@ struct HomeScreen: View {
                 TaskCheckbox(task: found.task) { Task { await state.toggleTask(found.task, listID: found.list.id) } }
                 Button { open(found) } label: {
                     TaskRowText(
-                        task: found.task, showsNotes: state.notesPreviewEnabled, isPending: false,
-                        listTag: found.listTag
+                        task: found.task, showsNotes: state.notesPreviewEnabled,
+                        formatsNotes: state.markdownNotesEnabled, isPending: false, listTag: found.listTag
                     )
                     .contentShape(.rect)
                 }

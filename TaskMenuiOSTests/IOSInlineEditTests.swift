@@ -443,11 +443,17 @@ private final class ShownList {
 private struct ListHost: View {
     let state: AppState
     @Bindable var shown: ShownList
+    @State private var openTask = OpenTask()
+
+    init(state: AppState, shown: ShownList) {
+        self.state = state
+        self.shown = shown
+    }
 
     var body: some View {
         NavigationStack {
             TaskListScreen(
-                state: state, pane: state.primaryPane,
+                state: state, pane: state.primaryPane, openTask: openTask, selectedTaskID: .constant(nil),
                 wantsNewTask: $shown.wantsNewTask, revealedTaskID: .constant(nil)
             )
         }
