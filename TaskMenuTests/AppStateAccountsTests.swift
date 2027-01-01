@@ -635,6 +635,51 @@ final class AppStateAccountsTests: SeveralAccountsTestCase {
         XCTAssertNil(relaunched.otherAccountEdits)
     }
 
+    // MARK: - Text still being typed as its account leaves
+
+    /// Closing the row or screen saves it a moment too late.
+    func testTextTypedInARemovedAccountsTaskIsNotSavedInAnother() async throws {
+        let state = await makeLoadedState()
+        await state.selectList("list3")
+        let shown = try XCTUnwrap(liveTask("p1", in: state))
+        var typed = shown
+        typed.title = "Typed late"
+        await state.removeAccount("222")
+
+        state.saveEdit(before: shown, after: typed, listID: "list3")
+        state.saveNewTask(title: "Subtask", parentID: shown.id, listID: "list3")
+        await state.waitForPendingEditSync()
+
+        let writes = await api.writes + secondAPI.writes
+        XCTAssertEqual(writes, [])
+        XCTAssertEqual(state.unsyncedChangeCount, 0)
+        XCTAssertNil(state.cachedTasks(forListID: "list3"))
+    }
+
+    func testTextTypedAsASignInExpiresWaitsForThatAccount() async throws {
+        let state = await makeLoadedState()
+        await state.selectList("list3")
+        let shown = try XCTUnwrap(liveTask("p1", in: state))
+        var typed = shown
+        typed.title = "Typed late"
+        await expireSecondAccount(state)
+        XCTAssertEqual(state.taskLists.map(\.id), ["list1", "list2"])
+
+        state.saveEdit(before: shown, after: typed, listID: "list3")
+        await state.waitForPendingEditSync()
+        let toFirst = await api.writes
+        XCTAssertEqual(toFirst, [])
+        XCTAssertEqual(state.unsyncedChangeCount(forAccount: "222"), 1)
+
+        await secondAPI.setRefusesSignIn(false)
+        provider.signInResult = .success(Self.signInAnswer("222", "second@example.com"))
+        await state.addAccount(signingInAgainTo: "222")
+        await waitUntil { await !self.secondAPI.writes.isEmpty }
+        await state.waitForPendingEditSync()
+        let writes = await secondAPI.writes
+        XCTAssertEqual(writes, ["update p1 Typed late"])
+    }
+
     // MARK: - An account removed while its changes are sent
 
     private func apis(removing accountID: String) -> (removed: ServerTasksAPI, other: ServerTasksAPI) {

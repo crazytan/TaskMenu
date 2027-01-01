@@ -83,3 +83,26 @@ enum TaskDetailDeadline {
         max(dueDate ?? now, now)
     }
 }
+
+/// The quick choices of the due date menu.
+enum TaskQuickAddDateChoice: CaseIterable {
+    case today, tomorrow, nextWeek
+
+    var title: String {
+        switch self {
+        case .today: "Today"
+        case .tomorrow: "Tomorrow"
+        case .nextWeek: "Next Week"
+        }
+    }
+
+    func date(from now: Date = Date(), calendar: Calendar = .current) -> Date {
+        let days = switch self {
+        case .today: 0
+        case .tomorrow: 1
+        case .nextWeek: 7
+        }
+        let today = calendar.startOfDay(for: now)
+        return calendar.date(byAdding: .day, value: days, to: today) ?? today
+    }
+}

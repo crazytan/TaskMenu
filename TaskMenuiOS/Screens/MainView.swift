@@ -8,6 +8,8 @@ struct MainView: View {
     /// The highlighted list. Nil on iPhone while the lists screen shows.
     @State private var selection: Selection?
     @State private var showsSettings: Bool
+    /// New Task on the lists screen: the list starts with a row to type in.
+    @State private var wantsNewTask = false
     /// `--list` of the testing mode, until the lists are there.
     @State private var requestedListID: String?
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
@@ -31,8 +33,11 @@ struct MainView: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
-            HomeScreen(state: state, selection: $selection, showsSettings: $showsSettings, isSidebar: !isStack)
-                .navigationSplitViewColumnWidth(MainLayout.sidebarWidth)
+            HomeScreen(
+                state: state, selection: $selection, showsSettings: $showsSettings, isSidebar: !isStack,
+                addTask: addTask
+            )
+            .navigationSplitViewColumnWidth(MainLayout.sidebarWidth)
         } detail: {
             tasks
         }
@@ -77,7 +82,7 @@ struct MainView: View {
     @ViewBuilder
     private var tasks: some View {
         if state.selection(in: pane) != nil {
-            TaskListScreen(state: state, pane: pane)
+            TaskListScreen(state: state, pane: pane, wantsNewTask: $wantsNewTask)
         } else if !state.isOffline, state.isLoading || state.isShowingInitialTaskLoad {
             ProgressView()
         } else if state.taskLists.isEmpty, state.isOffline || state.errorMessage != nil {
@@ -99,6 +104,17 @@ struct MainView: View {
         // On iPhone the lists screen stays until a list is picked.
         guard !isStack || selection != nil else { return }
         selection = shown
+    }
+
+    /// Into the list for new tasks, ready to type.
+    private func addTask() {
+        guard let list = state.newTaskList else { return }
+        pane.searchText = ""
+        // At once, so that the row opens in this list and not in the last one.
+        state.selectListWithoutRefresh(list.id, in: pane)
+        selection = .list(list.id)
+        wantsNewTask = true
+        Task { await state.refreshTasks(in: pane) }
     }
 
     private func openRequestedList() {

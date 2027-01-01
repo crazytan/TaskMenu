@@ -63,6 +63,23 @@ struct FoldButton: View {
     }
 }
 
+/// In place of the circle in the row of a new task.
+struct NewTaskMark: View {
+    var isSubtask = false
+    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 23
+    @ScaledMetric(relativeTo: .body) private var subtaskSize: CGFloat = 20
+    @ScaledMetric(relativeTo: .body) private var width: CGFloat = 28
+
+    var body: some View {
+        Image(systemName: "circle.dotted")
+            .font(.system(size: isSubtask ? subtaskSize : size))
+            .foregroundStyle(.secondary)
+            .frame(width: width, alignment: .leading)
+            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }
+            .accessibilityHidden(true)
+    }
+}
+
 /// The title over the whole width, the notes preview, then a line with the
 /// date.
 struct TaskRowText: View {
@@ -77,23 +94,35 @@ struct TaskRowText: View {
                 .strikethrough(task.isCompleted)
                 .foregroundStyle(task.isCompleted ? .secondary : .primary)
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 4)
-            if showsNotes, let notes = taskNotesPreview(for: task) {
-                Text(notes)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            let dates = TaskRowDateLabel(row: task)
-            if dates != nil || isPending {
-                let layout = typeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
-                layout { details(dates) }.font(.footnote)
-            }
+            TaskRowDetails(task: task, showsNotes: showsNotes, isPending: isPending)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityValue(task.isCompleted ? "Completed" : "")
+    }
+}
+
+/// The lines under the title.
+struct TaskRowDetails: View {
+    let task: TaskItem
+    let showsNotes: Bool
+    let isPending: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        if showsNotes, let notes = taskNotesPreview(for: task) {
+            Text(notes)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+        }
+        let dates = TaskRowDateLabel(row: task)
+        if dates != nil || isPending {
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
+            layout { details(dates) }.font(.footnote)
+        }
     }
 
     @ViewBuilder

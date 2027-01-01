@@ -6,8 +6,9 @@ struct HomeScreen: View {
     let state: AppState
     @Binding var selection: Selection?
     @Binding var showsSettings: Bool
-    /// Beside the tasks, which have the banner themselves.
+    /// Beside the tasks, which have the banner and New Task themselves.
     let isSidebar: Bool
+    let addTask: () -> Void
     @State private var addsList = false
     @State private var newListTitle = ""
     @State private var newListAccountID: String?
@@ -93,7 +94,10 @@ struct HomeScreen: View {
 
     private var bottomBar: some View {
         HStack {
-            if !isSidebar { Spacer() }
+            if !isSidebar {
+                NewTaskButton(action: addTask)
+                Spacer()
+            }
             addListButton
             if isSidebar { Spacer() }
         }
@@ -120,6 +124,21 @@ struct HomeScreen: View {
         newListAccountID = accountID
         newListTitle = ""
         addsList = true
+    }
+}
+
+/// "+ New Task" at the bottom of the screens.
+struct NewTaskButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: "plus.circle.fill").font(.title2)
+                Text("New Task").fontWeight(.semibold)
+            }
+        }
+        .buttonStyle(.borderless)
     }
 }
 

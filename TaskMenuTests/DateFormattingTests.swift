@@ -132,6 +132,22 @@ final class DateFormattingTests: XCTestCase {
         XCTAssertFalse(display.isEmpty)
     }
 
+    func testShortStringLeavesOutTheYearOnlyWhileItIsThisOne() throws {
+        let calendar = Self.calendar(timeZoneIdentifier: "Europe/Paris")
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 23)))
+        func short(_ year: Int, _ month: Int, _ day: Int) throws -> String {
+            let date = try XCTUnwrap(calendar.date(from: DateComponents(year: year, month: month, day: day)))
+            return DateFormatting.shortString(
+                from: date, relativeTo: now, calendar: calendar, locale: Locale(identifier: "en_US")
+            )
+        }
+        XCTAssertEqual(try short(2026, 12, 29), "Yesterday")
+        XCTAssertEqual(try short(2026, 12, 30), "Today")
+        XCTAssertEqual(try short(2026, 12, 31), "Tomorrow")
+        XCTAssertEqual(try short(2026, 12, 19), "Dec 19")
+        XCTAssertEqual(try short(2027, 1, 2), "Jan 2, 2027")
+    }
+
     private static func calendar(timeZoneIdentifier: String) -> Calendar {
         calendar(identifier: .gregorian, timeZoneIdentifier: timeZoneIdentifier)
     }

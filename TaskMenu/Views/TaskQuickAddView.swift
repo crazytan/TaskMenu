@@ -6,29 +6,6 @@ struct TaskQuickAddDraft: Equatable {
     var dueDate: Date?
 }
 
-/// The quick choices of the add field's date menu.
-enum TaskQuickAddDateChoice: CaseIterable {
-    case today, tomorrow, nextWeek
-
-    var title: String {
-        switch self {
-        case .today: "Today"
-        case .tomorrow: "Tomorrow"
-        case .nextWeek: "Next Week"
-        }
-    }
-
-    func date(from now: Date = Date(), calendar: Calendar = .current) -> Date {
-        let days = switch self {
-        case .today: 0
-        case .tomorrow: 1
-        case .nextWeek: 7
-        }
-        let today = calendar.startOfDay(for: now)
-        return calendar.date(byAdding: .day, value: days, to: today) ?? today
-    }
-}
-
 /// The field at the bottom of a list that adds a task. Once something is
 /// typed it offers a scheduled date.
 @MainActor
