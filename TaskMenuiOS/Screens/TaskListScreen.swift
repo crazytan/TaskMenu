@@ -25,6 +25,9 @@ struct TaskListScreen: View {
     @State private var expandedToReveal: Selection?
     @State private var tasksToDelete: [TaskItem] = []
     @State private var isSearchOpen = false
+    /// Set to open search once its field is back in the bar.
+    @State private var wantsSearch = false
+    @State private var barShrink = BarShrink()
     @Environment(KeyCommands.self) private var keys: KeyCommands?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.windowWidth) private var windowWidth
@@ -70,7 +73,8 @@ struct TaskListScreen: View {
         let active = pane.isSearching ? rows.active : rows.active(folding: pane.collapsedTaskIDs)
         let shown = active.map(\.task) + (expandsCompleted || pane.isSearching ? rows.completed.map(\.task) : [])
         let list = laidOut(list(rows, active: active, isHeld: held != nil))
-        withSheets(withBars(followingChanges(list, isEmpty: rows.isEmpty), shown: shown))
+        let searchable = withSearchAndTitle(followingChanges(list, isEmpty: rows.isEmpty), shown: shown)
+        withSheets(withBars(followingKeys(searchable, shown: shown), shown: shown))
     }
 
     // `body` in parts: in one piece it takes the compiler too long.
@@ -109,8 +113,10 @@ struct TaskListScreen: View {
             .overlay { if isEmpty, edit == nil { emptyState } }
     }
 
-    private func withBars(_ content: some View, shown: [TaskItem]) -> some View {
+    private func withSearchAndTitle(_ content: some View, shown: [TaskItem]) -> some View {
         content
+            .shrinksBar($barShrink)
+            .onChange(of: state.selection(in: pane)) { barShrink = BarShrink() }
             .refreshable { await state.refreshShownList(in: pane) }
             .searchable(text: $pane.searchText, isPresented: $isSearchOpen, prompt: fixedView == nil ? "Search this list" : "Search this view")
             // With two lists the title is also the menu of lists.
@@ -120,10 +126,26 @@ struct TaskListScreen: View {
             .navigationBarBackButtonHidden(picks.isSelecting)
             .navigationBarTitleDisplayMode(.inline)
             .modifier(TitleMenu(state: state, pane: pane, choose: choose))
+    }
+
+    private func followingKeys(_ content: some View, shown: [TaskItem]) -> some View {
+        content
             .onChange(of: selectedTaskID) { if selectedTaskID != nil { picks.clear() } }
             .onChange(of: keys?.pressCount) { performKeys(on: shown) }
             .onChange(of: picks.wantsCursor) { picks.placeCursor(in: shown.map(\.id)) }
+    }
+
+    private func withBars(_ content: some View, shown: [TaskItem]) -> some View {
+        content
             .toolbar { toolbar(shown) }
+            .toolbar { searchRow }
+            .toolbar(isBarSmall ? .hidden : .automatic, for: BarStyle.placement)
+            .onChange(of: isBarSmall) {
+                guard wantsSearch, !isBarSmall else { return }
+                wantsSearch = false
+                Task { isSearchOpen = true }
+            }
+            .safeAreaInset(edge: .top) { if isBarSmall, !BarStyle.isPhone { smallTitle } }
             .safeAreaInset(edge: .bottom) { bottomBar(shown) }
             .holdsLayout(while: !tasksToDelete.isEmpty || edit != nil || selectedTaskID != nil)
     }
@@ -252,11 +274,66 @@ struct TaskListScreen: View {
                     ViewMenu(showsTwoLists: showsTwoLists, select: select)
                 }
             }
+            if !BarStyle.isPhone, canAddTasks {
+                ToolbarItem(placement: .primaryAction) { newTaskButton }
+            }
         }
     }
 
-    /// New Task, the buttons for the row being typed in, or the actions on the
-    /// selected tasks.
+    /// Search and New Task in one row at the bottom, on iPhone.
+    @ToolbarContentBuilder
+    private var searchRow: some ToolbarContent {
+        if #available(iOS 26, *), BarStyle.floats {
+            DefaultToolbarItem(kind: .search, placement: .bottomBar)
+            if canAddTasks, !picks.isSelecting, edit == nil {
+                ToolbarSpacer(.fixed, placement: .bottomBar)
+                ToolbarItem(placement: .bottomBar) { newTaskButton }
+            }
+        }
+    }
+
+    private var newTaskButton: some View {
+        Button("New Task", systemImage: "plus", action: startNewTask)
+            .tint(.accentColor)
+            .disabled(state.listsForNewTask(in: pane).isEmpty)
+    }
+
+    private var canAddTasks: Bool { fixedView != .completed }
+
+    /// A search keeps its field in sight, also once the keyboard is gone.
+    private var isBarSmall: Bool {
+        barShrink.isSmall && edit == nil && !picks.isSelecting && !isSearchOpen && !pane.isSearching
+    }
+
+    /// A hidden field can't take the keyboard.
+    private func openSearch() {
+        guard isBarSmall else { return isSearchOpen = true }
+        wantsSearch = true
+        barShrink = BarShrink()
+    }
+
+    /// What is left of the top bar on iPad, as the address in Safari. A tap
+    /// brings the bar back.
+    private var smallTitle: some View {
+        Button { barShrink = BarShrink() } label: {
+            Text(title)
+                .font(.footnote)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .frosted()
+                .padding(.bottom, 4)
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+        .background(.bar)
+        .accessibilityHint("Shows the buttons and search")
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .transition(.opacity)
+    }
+
+    /// The buttons for the row being typed in, the actions on the selected
+    /// tasks, or what is left of the search row while scrolling.
     @ViewBuilder
     private func bottomBar(_ shown: [TaskItem]) -> some View {
         if picks.isSelecting {
@@ -271,7 +348,17 @@ struct TaskListScreen: View {
             }
         } else if let edit {
             editBar(edit)
-        } else if fixedView != .completed {
+        } else if isBarSmall, BarStyle.floats {
+            SmallBar {
+                if canAddTasks {
+                    SmallBarButton(title: "New Task", symbol: "plus", action: startNewTask)
+                        .disabled(state.listsForNewTask(in: pane).isEmpty)
+                }
+                SmallBarButton(title: "Search", symbol: "magnifyingglass") {
+                    openSearch()
+                }
+            }
+        } else if BarStyle.isPhone, !BarStyle.floats, canAddTasks {
             HStack {
                 NewTaskButton(action: startNewTask).disabled(state.listsForNewTask(in: pane).isEmpty)
                 Spacer(minLength: 0)
@@ -322,11 +409,18 @@ struct TaskListScreen: View {
         selectedTaskID = task.id
     }
 
-    private func infoButton(_ action: @escaping () -> Void) -> some View {
-        Button("Details", systemImage: "info.circle", action: action)
-            .labelStyle(.iconOnly)
-            .font(.title3)
-            .buttonStyle(.borderless)
+    private func infoButton(_ label: String = "Details", action: @escaping () -> Void) -> some View {
+        // On iPad the row is lower than a finger: the space around counts too.
+        let room: CGFloat = BarStyle.isPhone ? 0 : 8
+        return Button(action: action) {
+            Image(systemName: "info.circle")
+                .font(.title3)
+                .padding(room)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.borderless)
+        .padding(-room)
+        .accessibilityLabel(label)
     }
 
     // MARK: - Typing
@@ -458,7 +552,7 @@ struct TaskListScreen: View {
         let tasks = picks.targets(in: rows, openTask: selectedTaskID)
         switch command {
         case .newTask: startNewTask()
-        case .search: isSearchOpen = true
+        case .search: openSearch()
         case .refresh: Task { await state.refreshShownList(in: pane) }
         case .previousTask: picks.moveCursor(by: -1, in: rows.map(\.id), openTask: selectedTaskID)
         case .nextTask: picks.moveCursor(by: 1, in: rows.map(\.id), openTask: selectedTaskID)
@@ -594,6 +688,16 @@ struct TaskListScreen: View {
             } else if isParent {
                 FoldButton(isFolded: pane.collapsedTaskIDs.contains(task.id), title: task.title) {
                     withAnimation { pane.toggleCollapsed(task.id) }
+                }
+            }
+            // The iPad has the room to show the way in on every row.
+            if edited == nil, !BarStyle.isPhone {
+                if picks.isSelecting {
+                    // Keeps its room, so that no title wraps anew. No button,
+                    // which VoiceOver would still find.
+                    Image(systemName: "info.circle").font(.title3).hidden()
+                } else {
+                    infoButton("Details of \(task.title)") { openDetails(of: task) }.tint(.secondary)
                 }
             }
         }
