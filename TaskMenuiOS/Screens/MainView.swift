@@ -105,7 +105,13 @@ struct MainView: View {
             openRequested()
             openTarget()
         }
-        .onChange(of: openRequests.target) { openTarget() }
+        .onChange(of: openRequests.target) {
+            guard openRequests.target != nil else { return }
+            // The open task closes first; the target follows once it has.
+            selectedTaskID = nil
+            openTarget()
+        }
+        .onChange(of: selectedTaskID) { openTarget() }
         .onChange(of: pane.tasks) {
             followSelectedTask()
             openRequestedTask()
@@ -196,18 +202,31 @@ struct MainView: View {
         selectedTaskID = id
     }
 
-    /// Waits for the lists, when the request launched the app. A list that is
-    /// gone by now opens nothing.
+    /// Waits for the lists, when the request launched the app, and for the
+    /// open task to close. A list that is gone by now opens nothing, a task
+    /// that is gone just its list.
     private func openTarget() {
-        guard !state.taskLists.isEmpty, let target = openRequests.take() else { return }
+        guard selectedTaskID == nil, !state.taskLists.isEmpty, let target = openRequests.take() else { return }
         switch target.selection {
         case .list(let id): guard state.taskLists.contains(where: { $0.id == id }) else { return }
         case .view(let id): guard state.view(withID: id) != nil else { return }
         }
+        openTask.save(in: state)
         showsSettings = false
-        // It may cover the list, also when that one is on screen already.
-        selectedTaskID = nil
+        // At once from the saved tasks. `AppState` goes first, so that
+        // following `selection` finds nothing to change.
+        state.showSaved(target.selection, in: pane)
         selection = target.selection
+        // Also when that list was on screen already, under the lists.
+        if !isStack, !hasRoomForSidebar { columnVisibility = .detailOnly }
+        let taskID = { target.taskID.flatMap { state.openTask($0, in: pane)?.task.id } }
+        selectedTaskID = taskID()
+        let isTaskKnown = selectedTaskID != nil
+        Task {
+            await state.refreshTasks(in: pane)
+            // Not known until now, unless the user went elsewhere meanwhile.
+            if !isTaskKnown, selection == target.selection, selectedTaskID == nil { selectedTaskID = taskID() }
+        }
     }
 }
 

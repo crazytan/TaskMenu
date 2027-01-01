@@ -191,6 +191,9 @@ targets:
       path: TaskMenuiOS/Info.plist
       properties:
         CFBundleDisplayName: TaskMenu
+        # The refresh in the background, see `BackgroundRefresh`.
+        BGTaskSchedulerPermittedIdentifiers: ["$(PRODUCT_BUNDLE_IDENTIFIER).refresh"]
+        UIBackgroundModes: [fetch]
         # The name in iOS's "Wants to Use google.com to Sign In" question.
         CFBundleName: TaskMenu
         CFBundleShortVersionString: "$(MARKETING_VERSION)"

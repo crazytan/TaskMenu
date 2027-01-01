@@ -12,6 +12,8 @@ struct RootView: View {
     let state: AppState
     let options: LaunchOptions
     let openRequests: OpenRequests
+    /// Runs each time the app comes on screen signed out.
+    let checkSignIn: () -> Void
     @Environment(\.scenePhase) private var scenePhase
     @State private var needsRefresh = true
     @State private var today = Calendar.current.startOfDay(for: Date())
@@ -42,8 +44,10 @@ struct RootView: View {
             if phase == .background {
                 needsRefresh = true
                 BackgroundTime.finishRecentWork()
+                BackgroundRefresh.schedule(for: state)
             }
             if phase == .active { followDay() }
+            if phase == .active, !state.isSignedIn { checkSignIn() }
             // Ticked in a widget without a connection: done here at once, and
             // the refresh sends it.
             if phase == .active, state.importWidgetCompletions() { needsRefresh = true }
