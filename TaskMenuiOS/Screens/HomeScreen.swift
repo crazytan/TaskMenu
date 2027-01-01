@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The first screen: every account's lists, with their open tasks. On iPad it
-/// is the sidebar.
+/// The first screen: the four views as tiles, then every account's lists. On
+/// iPad it is the sidebar.
 struct HomeScreen: View {
     let state: AppState
     @Binding var selection: Selection?
@@ -9,33 +9,21 @@ struct HomeScreen: View {
     /// Beside the tasks, which have the banner and New Task themselves.
     let isSidebar: Bool
     let addTask: () -> Void
+    let open: (FoundTask) -> Void
+    @Environment(\.today) private var today
     @State private var addsList = false
     @State private var newListTitle = ""
     @State private var newListAccountID: String?
+    @State private var searchText = ""
+
+    private var isSearching: Bool { !searchText.allSatisfy(\.isWhitespace) }
 
     var body: some View {
         List(selection: $selection) {
-            if !isSidebar || state.taskLists.isEmpty { StatusBanner(state: state).homeBlock() }
-            if state.isDemoMode {
-                Section {
-                    Button("Exit the Demo") { state.exitDemoMode() }
-                } footer: {
-                    Text("You're looking at sample data. Nothing here is saved.")
-                }
-            }
-            ForEach(ListSections.make(taskLists: state.taskLists, accounts: state.accounts)) { section in
-                Section {
-                    ForEach(section.lists) { row($0) }
-                    if section.needsSignIn {
-                        Button("Sign In Again…") { Task { await state.addAccount(signingInAgainTo: section.id) } }
-                            .disabled(state.isAddingAccount)
-                    }
-                } header: {
-                    if let title = section.title { Text(title).textCase(nil) }
-                }
-            }
+            if isSearching { results } else { content }
         }
         .modifier(HomeListStyle(isSidebar: isSidebar))
+        .contentMargins(.top, 8, for: .scrollContent)
         .listSectionSpacing(.compact)
         .alert("New List", isPresented: $addsList) {
             TextField("Name", text: $newListTitle)
@@ -54,13 +42,77 @@ struct HomeScreen: View {
             }
         }
         .refreshable { await state.refreshEverything() }
+        .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
+        // The tiles say where you are; the title is for the back button.
         .navigationTitle("Lists")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
             ToolbarItem(placement: .primaryAction) {
                 Button("Settings", systemImage: "gearshape") { showsSettings = true }
             }
         }
         .safeAreaInset(edge: .bottom) { if !state.taskLists.isEmpty { bottomBar } }
+        // As the sidebar it stays put while a task is typed beside it.
+        .ignoresSafeArea(.keyboard, edges: isSidebar && !isSearching ? .bottom : [])
+    }
+
+    // MARK: - Tiles and lists
+
+    @ViewBuilder
+    private var content: some View {
+        if !isSidebar || state.taskLists.isEmpty { StatusBanner(state: state).homeBlock() }
+        if state.isDemoMode {
+            Section {
+                Button("Exit the Demo") { state.exitDemoMode() }
+            } footer: {
+                Text("You're looking at sample data. Nothing here is saved.")
+            }
+        }
+        if !state.taskLists.isEmpty {
+            Section { tiles.homeBlock() }
+        }
+        ForEach(ListSections.make(taskLists: state.taskLists, accounts: state.accounts)) { section in
+            Section {
+                ForEach(section.lists) { row($0) }
+                if section.needsSignIn {
+                    Button("Sign In Again…") { Task { await state.addAccount(signingInAgainTo: section.id) } }
+                        .disabled(state.isAddingAccount)
+                }
+            } header: {
+                if let title = section.title { Text(title).textCase(nil) }
+            }
+        }
+    }
+
+    private var tiles: some View {
+        // Their numbers change with the day.
+        _ = today
+        return Grid(horizontalSpacing: 12, verticalSpacing: 12) {
+            GridRow {
+                tile(.today)
+                tile(.scheduled)
+            }
+            GridRow {
+                tile(.all)
+                tile(.completed)
+            }
+        }
+    }
+
+    private func tile(_ view: FixedView) -> some View {
+        let isSelected = isSidebar && selection == .view(view.id)
+        return Button { selection = .view(view.id) } label: {
+            FixedViewTile(
+                view: view,
+                // How many were ever completed says nothing.
+                count: view == .completed ? nil : state.openTaskCount(of: view.view),
+                isSelected: isSelected
+            )
+        }
+        // Else a tap anywhere in the row presses all four.
+        .buttonStyle(.borderless)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func row(_ list: TaskList) -> some View {
@@ -91,6 +143,34 @@ struct HomeScreen: View {
         if #unavailable(iOS 26), isSelected { return AnyShapeStyle(.foreground) }
         return AnyShapeStyle(.tint)
     }
+
+    // MARK: - Search
+
+    @ViewBuilder
+    private var results: some View {
+        let found = state.findTasks(searchText)
+        if found.isEmpty {
+            ContentUnavailableView.search(text: searchText)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+        }
+        ForEach(found) { found in
+            HStack(alignment: .firstTextBaseline, spacing: TaskRowMetrics.spacing) {
+                TaskCheckbox(task: found.task) { Task { await state.toggleTask(found.task, listID: found.list.id) } }
+                Button { open(found) } label: {
+                    TaskRowText(
+                        task: found.task, showsNotes: state.notesPreviewEnabled, isPending: false,
+                        listTag: found.listTag
+                    )
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+            .selectionDisabled()
+        }
+    }
+
+    // MARK: - Bottom
 
     private var bottomBar: some View {
         HStack {
@@ -155,6 +235,43 @@ struct CantLoadView: View {
         } actions: {
             Button("Try Again") { Task { await retry() } }
         }
+    }
+}
+
+private struct FixedViewTile: View {
+    let view: FixedView
+    let count: Int?
+    let isSelected: Bool
+    @ScaledMetric(relativeTo: .title2) private var circle: CGFloat = 32
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center) {
+                Image(systemName: view.symbolName)
+                    .font(.system(size: circle / 2, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: circle, height: circle)
+                    .background(isSelected ? Color.white.opacity(0.3) : view.color, in: .circle)
+                Spacer(minLength: 0)
+                if let count {
+                    Text(count, format: .number)
+                        .font(.title2.bold())
+                        .foregroundStyle(isSelected ? .white : .primary)
+                        .contentTransition(.numericText())
+                }
+            }
+            Text(view.name)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(isSelected ? .white : .secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .padding(12)
+        .background(isSelected ? view.color : Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
+        .contentShape(.rect(cornerRadius: 16))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(view.name)
+        .accessibilityValue(count.map { "\($0) open" } ?? "")
     }
 }
 

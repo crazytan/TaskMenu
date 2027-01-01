@@ -71,6 +71,8 @@ enum Constants {
         static let secondarySelectedListIdKey = "secondarySelectedListId"
         /// The widget's default list while the first pane shows a view.
         static let widgetListIdKey = "widgetListId"
+        /// The list for tasks added in a view.
+        static let newTaskListIDKey = "newTaskListID"
         /// The one-time thank-you card (`SupportCard`).
         static let supportCardFirstUseKey = "supportCardFirstUse"
         static let supportCardCompletionsKey = "supportCardCompletions"

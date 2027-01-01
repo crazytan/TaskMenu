@@ -609,6 +609,13 @@ final class AppState {
         pane.sortOrder == .myOrder && pane.selectedViewID == nil
     }
 
+    /// Whether `pane` shows Google's own order list by list, as All does. A
+    /// task can then be dragged among its own list's, which only the iPhone
+    /// and iPad app offers.
+    func canReorderWithinLists(in pane: TaskListPane) -> Bool {
+        savedView(in: pane).map { $0.sort == .byList && !$0.isSortReversed } ?? false
+    }
+
     private static func sortOrderKey(for paneID: TaskListPaneID) -> String {
         switch paneID {
         case .primary: Constants.UserDefaults.taskSortOrderKey
@@ -890,7 +897,7 @@ final class AppState {
         tasksSortedByGooglePosition(searchFilteredTasks(in: pane).filter { $0.parent == taskID })
     }
 
-    private func taskMatchesQuery(_ task: TaskItem, query: String) -> Bool {
+    func taskMatchesQuery(_ task: TaskItem, query: String) -> Bool {
         if task.title.lowercased().contains(query) { return true }
         if let notes = task.notes, notes.lowercased().contains(query) { return true }
         return false
@@ -948,6 +955,13 @@ final class AppState {
     func selectView(_ id: UUID, in pane: TaskListPane? = nil) async {
         let pane = pane ?? primaryPane
         guard view(withID: id) != nil else { return }
+        selectViewWithoutRefresh(id, in: pane)
+        await refreshTasks(in: pane, skippingRecent: true)
+    }
+
+    /// The view with its lists' tasks as last loaded.
+    func selectViewWithoutRefresh(_ id: UUID, in pane: TaskListPane) {
+        guard view(withID: id) != nil else { return }
         if pane.id == .primary, let listID = pane.selectedListId {
             userDefaults.set(listID, forKey: Constants.UserDefaults.widgetListIdKey)
         }
@@ -955,7 +969,6 @@ final class AppState {
         pane.selectedViewID = id
         userDefaults.set(Self.viewSelectionPrefix + id.uuidString, forKey: Self.selectedListIdKey(for: pane.id))
         rebuildView(in: pane)
-        await refreshTasks(in: pane, skippingRecent: true)
     }
 
     /// Fills every visible view from the lists' caches. Runs whenever those
@@ -1031,12 +1044,31 @@ final class AppState {
         return listID(ofTaskID: taskID, in: pane).map(tasks(in:)) ?? []
     }
 
-    /// Where a task added in `pane`'s view goes: the default account's
-    /// default list, which Google lists first. Nil outside a view, and in
-    /// Completed, which takes no new tasks.
+    /// The list picked for tasks added in a view, see `newTaskList`. Only the
+    /// iPhone and iPad app has the setting.
+    private(set) var newTaskListID: String?
+
+    /// Where a task added in a view goes: the picked list, else the default
+    /// account's default list, which Google lists first.
+    var newTaskList: TaskList? {
+        taskLists.first { $0.id == newTaskListID }
+            ?? taskLists.first { isSameAccount($0.accountID, widgetSession?.account?.id) }
+            ?? taskLists.first
+    }
+
+    /// Nil goes back to the default account's default list.
+    func setNewTaskList(_ listID: String?) {
+        newTaskListID = listID
+        // An ID from before Google has the list is not kept: it changes.
+        guard !isDemoMode, listID.map(PendingEditQueue.isTemporaryID) != true else { return }
+        userDefaults.set(listID, forKey: Constants.UserDefaults.newTaskListIDKey)
+    }
+
+    /// `newTaskList` in a view. Nil outside one, and in Completed, which takes
+    /// no new tasks.
     func addTargetList(in pane: TaskListPane) -> TaskList? {
         guard let view = fixedView(in: pane), view != .completed else { return nil }
-        return taskLists.first { isSameAccount($0.accountID, widgetSession?.account?.id) } ?? taskLists.first
+        return newTaskList
     }
 
     /// How many open tasks `view` shows, subtasks included; nil until each
@@ -1359,6 +1391,7 @@ final class AppState {
                 pane.selectedListId = selection
             }
         }
+        self.newTaskListID = userDefaults.string(forKey: Constants.UserDefaults.newTaskListIDKey)
         self.menuBarCounterMode = userDefaults.string(forKey: Constants.UserDefaults.menuBarCounterModeKey)
             .flatMap(MenuBarCounterMode.init(rawValue:)) ?? .off
         self.globalShortcut = userDefaults.data(forKey: Constants.UserDefaults.globalShortcutKey)
@@ -2130,6 +2163,8 @@ final class AppState {
             pane.taskLoadRequestID += 1
         }
         userDefaults.removeObject(forKey: Constants.UserDefaults.widgetListIdKey)
+        newTaskListID = nil
+        userDefaults.removeObject(forKey: Constants.UserDefaults.newTaskListIDKey)
         hasCompletedInitialTaskLoad = false
         taskCacheByListID = [:]
         partiallyCachedListIDs = []
@@ -2201,8 +2236,8 @@ final class AppState {
         await loadTaskLists()
     }
 
-    /// `skippingRecent` leaves out the lists off screen that were fetched in
-    /// the last few minutes: each is a request.
+    /// `skippingRecent` leaves out the lists off screen, and those of a view,
+    /// that were fetched in the last few minutes: each is a request.
     func loadTaskLists(skippingRecent: Bool = false) async {
         // Google's copy would hide edits it has not received yet: send them
         // first; the replay reloads once the queue is empty. With no lists
@@ -2252,7 +2287,7 @@ final class AppState {
                 // The account's email settles whose they are.
                 Task { [weak self] in await self?.refreshGoogleAccountProfileIfNeeded() }
             }
-            await refreshTasks()
+            await refreshTasks(skippingRecent: skippingRecent)
             // Spawned, not awaited: the visible load returns as fast as before
             // while the other lists fill in for the menu-bar count.
             scheduleMenuBarCountRefresh(skippingRecent: skippingRecent)
@@ -3150,18 +3185,19 @@ final class AppState {
         await toggleTask(task, in: pane)
     }
 
-    func toggleTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {
+    /// `knownListID` is the task's list where no pane shows it.
+    func toggleTask(_ task: TaskItem, in pane: TaskListPane? = nil, listID knownListID: String? = nil) async {
         guard !isDisconnecting else { return }
         let task = withCurrentTaskIDs(task)
         let pane = pane ?? primaryPane
-        guard let listId = listID(ofTaskID: task.id, in: pane) else { return }
+        guard let listId = knownListID ?? listID(ofTaskID: task.id, in: pane) else { return }
         // Hand over a pending Move burst first: its place is counted among
         // the open tasks, which this changes.
         enqueuePendingMoveBurst()
         // Toggle from the live value so a rapid second click on a stale row
         // snapshot reverses the first toggle instead of repeating it.
         // A view may hide the task's subtasks, so look in the list itself.
-        let listTasks = pane.selectedViewID == nil ? pane.tasks : tasks(in: listId)
+        let listTasks = pane.selectedListId == listId ? pane.tasks : tasks(in: listId)
         let original = listTasks.first(where: { $0.id == task.id }) ?? task
         // Stamped like Google will stamp it, so under Last modified the task
         // moves once, now, instead of again when the response lands.
@@ -3629,10 +3665,16 @@ final class AppState {
         // order they were made.
         enqueuePendingMoveBurst()
         let pane = pane ?? primaryPane
-        let tasks = pane.tasks
-        guard canReorderTasks(in: pane),
-              let listId = pane.selectedListId,
-              let reordered = tasksReorderedAfterMove(
+        guard canReorderTasks(in: pane) || canReorderWithinLists(in: pane),
+              let listId = listID(ofTaskID: task.id, in: pane)
+        else { return }
+        // In a view only the task's own list is reordered.
+        let tasks = pane.selectedViewID == nil ? pane.tasks : self.tasks(in: listId)
+        if pane.selectedViewID != nil {
+            let ids = Set(tasks.map(\.id))
+            guard [newParentID, previousTaskID].compactMap(\.self).allSatisfy(ids.contains) else { return }
+        }
+        guard let reordered = tasksReorderedAfterMove(
                 tasks,
                 movedTaskID: task.id,
                 newParentID: newParentID,
@@ -6078,6 +6120,7 @@ final class AppState {
         for pane in [primaryPane, secondaryPane] where pane.selectedListId == temporaryID {
             setSelectedList(list.id, in: pane)
         }
+        if newTaskListID == temporaryID { setNewTaskList(list.id) }
         publishCatalogToWidget()
         scheduleTaskCacheSave()
     }

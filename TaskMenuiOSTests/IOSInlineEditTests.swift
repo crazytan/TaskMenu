@@ -203,16 +203,19 @@ final class IOSInlineEditTests: XCTestCase {
     func testTheNewRowIsLastOrUnderItsParent() async throws {
         await start()
         let entries = TaskRows(state: state, pane: pane).active
-        func ids(_ newRow: TaskListRow.NewRow?) -> [String] { TaskListRow.rows(entries, newRow: newRow).map(\.id) }
-        XCTAssertEqual(ids(nil), entries.map(\.task.id))
-        XCTAssertEqual(ids(.init()).last, TaskListRow.newTaskID)
-        let under = ids(.init(parentID: "active-parent"))
+        func ids(_ newRow: TaskSection.NewRow?, of entries: [TaskListTaskEntry]) -> [String] {
+            TaskSection.make(entries, in: nil, listID: { _ in "seeded-list" }, newRow: newRow)
+                .flatMap { $0.rows.map(\.id) }
+        }
+        XCTAssertEqual(ids(nil, of: entries), entries.map(\.task.id))
+        XCTAssertEqual(ids(.init(listID: "seeded-list"), of: entries).last, TaskListRow.newTaskID)
+        let under = ids(.init(listID: "seeded-list", parentID: "active-parent"), of: entries)
         let lastChild = try XCTUnwrap(
             entries.last { $0.task.parent == "active-parent" && !$0.task.isCompleted }?.task.id
         )
         let place = try XCTUnwrap(under.firstIndex(of: TaskListRow.newTaskID))
         XCTAssertEqual(under[place - 1], lastChild)
-        XCTAssertEqual(TaskListRow.rows([], newRow: .init()).map(\.id), [TaskListRow.newTaskID])
+        XCTAssertEqual(ids(.init(listID: "seeded-list"), of: []), [TaskListRow.newTaskID])
     }
 
     /// Return leaves the keyboard on an empty field, without a moment in
@@ -375,7 +378,10 @@ private struct ListHost: View {
 
     var body: some View {
         NavigationStack {
-            TaskListScreen(state: state, pane: state.primaryPane, wantsNewTask: $shown.wantsNewTask)
+            TaskListScreen(
+                state: state, pane: state.primaryPane,
+                wantsNewTask: $shown.wantsNewTask, revealedTaskID: .constant(nil)
+            )
         }
     }
 }

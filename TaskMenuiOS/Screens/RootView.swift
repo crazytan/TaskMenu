@@ -1,5 +1,11 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    /// The start of today. What counts or names days reads it, so that it is
+    /// drawn again when the day changes, even if no task did.
+    @Entry var today = Calendar.current.startOfDay(for: Date())
+}
+
 /// Sign-in, or the lists and tasks. Refreshes on launch and each time the app
 /// comes back from the background.
 struct RootView: View {
@@ -7,6 +13,7 @@ struct RootView: View {
     let options: LaunchOptions
     @Environment(\.scenePhase) private var scenePhase
     @State private var needsRefresh = true
+    @State private var today = Calendar.current.startOfDay(for: Date())
 
     var body: some View {
         Group {
@@ -16,16 +23,27 @@ struct RootView: View {
                 SignInView(state: state)
             }
         }
+        .environment(\.today, today)
         .modifier(OtherAccountQuestion(state: state))
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .background {
                 needsRefresh = true
                 BackgroundTime.finishRecentWork()
             }
+            if phase == .active { followDay() }
             refreshIfNeeded()
+        }
+        // Midnight, or another time zone: Today has other tasks now.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            followDay()
         }
         // A load the background interrupted may still be ending on return.
         .onChange(of: state.isLoading) { refreshIfNeeded() }
+    }
+
+    private func followDay() {
+        state.rebuildViews()
+        today = Calendar.current.startOfDay(for: Date())
     }
 
     private func refreshIfNeeded() {
