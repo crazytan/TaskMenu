@@ -1156,7 +1156,7 @@ final class AppState {
     /// account's default list, which Google lists first.
     var newTaskList: TaskList? {
         taskLists.first { $0.id == newTaskListID }
-            ?? taskLists.first { isSameAccount($0.accountID, widgetSession?.account?.id) }
+            ?? taskLists.first { isSameAccount($0.accountID, defaultSession?.account?.id) }
             ?? taskLists.first
     }
 
@@ -2077,8 +2077,7 @@ final class AppState {
         googleAccountProfile = shownAccountProfile
         settingsSync.accountRemoved(accountID)
         if hasWorkingAccount {
-            // The widget may have shown the account that left.
-            publishWidgetAccount()
+            publishCatalogToWidget()
             finishSignOutIfNothingWaits()
         } else {
             clearSignedInState(unsyncedEdits: .saved)
@@ -2099,14 +2098,16 @@ final class AppState {
         accountIDs.insert(accountID, at: min(max(index, 0), accountIDs.count))
         changeAccounts { try $0.reorderAccounts(accountIDs) }
         sortTaskListsByAccount()
+        // Its views have the lists in this order too.
+        publishCatalogToWidget()
         scheduleTaskCacheSave()
     }
 
-    /// Makes `accountID` the account the widget shows.
+    /// Makes `accountID` the one new tasks in a view go to.
     func setDefaultAccount(_ accountID: String) {
         guard accounts.contains(where: { $0.id == accountID }) else { return }
         changeAccounts { try $0.setDefaultAccount(accountID) }
-        publishWidgetAccount()
+        publishCatalogToWidget()
     }
 
     private func changeAccounts(_ change: (any GoogleAccountProviding) throws -> Void) {
@@ -2118,14 +2119,6 @@ final class AppState {
             accountErrorMessage = "The change couldn’t be saved. \(error.localizedDescription)"
         }
         openAccountSessions()
-    }
-
-    /// Gives the widget the default account's lists, with the tasks known.
-    private func publishWidgetAccount() {
-        publishCatalogToWidget()
-        for list in taskLists where isShownInWidget(list.id) && !partiallyCachedListIDs.contains(list.id) {
-            if let tasks = taskCacheByListID[list.id] { publishListToWidget(list.id, tasks: tasks) }
-        }
     }
 
     private var signInTask: Task<Void, Never>?
@@ -6542,20 +6535,18 @@ final class AppState {
     /// lists cannot leak into a production widget snapshot.
     private func publishCatalogToWidget() {
         guard !isDemoMode else { return }
-        let lists = taskLists.filter { isShownInWidget($0.id) }
-        let isAccountSignedIn = accountSessions.count < 2 || widgetSession?.needsSignIn == false
         // While the pane shows a view, the list it showed before.
         let showsView = primaryPane.selectedViewID != nil
         var defaultListID = showsView
             ? userDefaults.string(forKey: Constants.UserDefaults.widgetListIdKey)
             : primaryPane.selectedListId
-        if showsView || accountSessions.count > 1, !lists.contains(where: { $0.id == defaultListID }) {
-            defaultListID = lists.first?.id
+        if showsView, !taskLists.contains(where: { $0.id == defaultListID }) {
+            defaultListID = taskLists.first?.id
         }
         widgetSnapshotPublisher.setAccountKey(widgetAccountKey)
         widgetSnapshotPublisher.publishCatalog(
-            authentication: isSignedIn && isAccountSignedIn ? .signedIn : .signedOut,
-            lists: lists,
+            authentication: isSignedIn ? .signedIn : .signedOut,
+            lists: taskLists,
             defaultListID: defaultListID
         )
     }
@@ -6574,8 +6565,7 @@ final class AppState {
     /// lists have ever loaded, which is not a state a signed-in session can
     /// reach).
     private func publishListToWidget(_ listId: String, tasks: [TaskItem], requestStartedAt: Date = Date()) {
-        guard !isDemoMode, isShownInWidget(listId),
-              let title = taskLists.first(where: { $0.id == listId })?.title
+        guard !isDemoMode, let title = taskLists.first(where: { $0.id == listId })?.title
         else { return }
         widgetSnapshotPublisher.publishList(id: listId, title: title, tasks: tasks, requestStartedAt: requestStartedAt)
     }
@@ -6586,23 +6576,18 @@ final class AppState {
     /// configuration falls back to.
     private func publishDefaultListIDToWidget(_ listId: String?) {
         guard !isDemoMode else { return }
-        if let listId, !isShownInWidget(listId) { return }
         widgetSnapshotPublisher.setDefaultListID(listId)
     }
 
-    /// The account the widget signs in with (`GoogleAccountStore.widgetSlot`).
-    private var widgetSession: GoogleAccountSession? {
+    /// The default account. New tasks in a view go to it.
+    private var defaultSession: GoogleAccountSession? {
         guard accountSessions.count > 1 else { return accountSessions.first }
         return accountSessions.first { $0.account?.id == defaultAccountID } ?? accountSessions.first
     }
 
     private var widgetAccountKey: String? {
-        let email = accountSessions.count > 1 ? widgetSession?.email : googleAccountProfile?.email
+        let email = accountSessions.count > 1 ? defaultSession?.email : googleAccountProfile?.email
         return TaskWidgetAccountKey.make(email: email)
-    }
-
-    private func isShownInWidget(_ listID: String) -> Bool {
-        isSameAccount(accountID(ofList: listID), widgetSession?.account?.id)
     }
 }
 

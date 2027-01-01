@@ -53,7 +53,7 @@ Services isolate external systems and side effects from views. Keep protocols na
 
 - `GoogleAuthService.signInAnotherAccount(email:)` stores nothing: the tokens go to `GoogleAccountStore.addAccount` only once Google has said whose they are.
 - One account's refused sign-in arrives as `AccountSignInError`, so only that account's session ends. With a single account it is the plain `APIError`, which signs the app out.
-- The widget uses the default account (`GoogleAccountStore.widgetSlot`).
+- The widget signs in with the account of each list it shows (`TaskWidgetAccounts` in `TaskMenu/WidgetSupport/`).
 - Storage:
 
 - **First slot:** the four original items (`access_token`, `refresh_token`, `token_expiration`, `account_profile`). They never move, so an older build stays signed in to that account. It is only a storage place; the order and the default are separate.

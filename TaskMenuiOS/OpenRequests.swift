@@ -27,7 +27,10 @@ final class OpenRequests {
 
     /// A tapped widget.
     func open(_ url: URL) {
-        guard case .list(let id) = TaskWidgetDeepLink.parse(url) else { return }
-        target = Target(selection: .list(id))
+        switch TaskWidgetDeepLink.parse(url) {
+        case .list(let id): target = Target(selection: .list(id))
+        case .view(let view): target = Target(selection: .view(view.id))
+        case nil: break
+        }
     }
 }

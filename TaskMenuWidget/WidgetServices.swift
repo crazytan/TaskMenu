@@ -13,7 +13,7 @@ enum WidgetServices {
 
     static var keychain: any KeychainServiceProtocol {
         #if DEBUG && os(iOS)
-        if WidgetTestingMode.store != nil { return WidgetTestingKeychain() }
+        if let store = WidgetTestingMode.store { return WidgetTestingKeychain(store: store) }
         #endif
         return KeychainService(accessGroup: SharedConstants.keychainAccessGroup)
     }

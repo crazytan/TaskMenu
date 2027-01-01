@@ -47,20 +47,6 @@ final class GoogleAccountStoreTests: XCTestCase {
         try store.addAccount(club, tokens: tokens("club"))
     }
 
-    // MARK: - The widget's account
-
-    func testWidgetSlotFollowsTheDefaultAccount() throws {
-        XCTAssertEqual(store.widgetSlot, .first)
-        try addThreeAccounts()
-        XCTAssertEqual(store.widgetSlot, .first)
-
-        try store.setDefaultAccount("222")
-        XCTAssertEqual(store.widgetSlot, .added("222"))
-
-        try keychain.save(key: "accounts", string: "damaged")
-        XCTAssertEqual(store.widgetSlot, .first)
-    }
-
     // MARK: - Adding
 
     func testFirstAccountUsesTheOriginalItems() throws {

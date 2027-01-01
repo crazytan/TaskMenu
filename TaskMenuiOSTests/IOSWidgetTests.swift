@@ -25,6 +25,14 @@ final class IOSWidgetTests: XCTestCase {
         XCTAssertEqual(requests.target, .init(selection: .list("l")))
     }
 
+    func testATapOpensItsView() throws {
+        for view in FixedView.allCases {
+            let requests = OpenRequests()
+            requests.open(try XCTUnwrap(TaskWidgetDeepLink.url(for: view)))
+            XCTAssertEqual(requests.target, .init(selection: .view(view.id)))
+        }
+    }
+
     func testOtherLinksOpenNothing() throws {
         let requests = OpenRequests()
         for link in ["https://example.com", "taskmenu://widget/list?id=", "taskmenu://settings"] {
@@ -121,7 +129,7 @@ final class IOSWidgetTests: XCTestCase {
     func testTickingASampleTaskTakesItAndItsSubtasksOffTheWidget() async throws {
         try seedSnapshot()
         let outcome = await TaskWidgetCompletionCoordinator.complete(
-            listID: "work", taskID: "report", store: store, keychain: WidgetTestingKeychain(),
+            listID: "work", taskID: "report", store: store, keychain: WidgetTestingKeychain(store: store),
             api: WidgetTestingAPI(store: store, isOffline: false)
         )
         XCTAssertEqual(outcome.result, .success)
@@ -135,7 +143,7 @@ final class IOSWidgetTests: XCTestCase {
         ))
         _ = await TaskWidgetTimelineLoader.loadLive(
             listID: "work", listTitle: nil, sortOrder: .myOrder, rowBudget: 3, store: store,
-            keychain: WidgetTestingKeychain(), api: WidgetTestingAPI(store: store, isOffline: false)
+            keychain: WidgetTestingKeychain(store: store), api: WidgetTestingAPI(store: store, isOffline: false)
         )
         XCTAssertNil(store.read().lists.first?.refreshedAt, "still for the app to fill")
     }
@@ -143,7 +151,7 @@ final class IOSWidgetTests: XCTestCase {
     func testWithoutAConnectionASampleTickWaitsForTheApp() async throws {
         try seedSnapshot()
         let outcome = await TaskWidgetCompletionCoordinator.complete(
-            listID: "work", taskID: "report", store: store, keychain: WidgetTestingKeychain(),
+            listID: "work", taskID: "report", store: store, keychain: WidgetTestingKeychain(store: store),
             api: WidgetTestingAPI(store: store, isOffline: true)
         )
         XCTAssertEqual(outcome.result, .queued)

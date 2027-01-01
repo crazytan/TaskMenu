@@ -26,6 +26,18 @@ final class TaskWidgetDeepLinkTests: XCTestCase {
         XCTAssertEqual(TaskWidgetDeepLink.parse(url), .list(id: "abc123"))
     }
 
+    func testAViewRoundTrips() throws {
+        for view in FixedView.allCases {
+            XCTAssertEqual(TaskWidgetDeepLink.parse(try XCTUnwrap(TaskWidgetDeepLink.url(for: view))), .view(view))
+        }
+    }
+
+    func testRejectsAnUnknownView() throws {
+        for id in ["today", UUID().uuidString] {
+            XCTAssertNil(TaskWidgetDeepLink.parse(try XCTUnwrap(URL(string: "taskmenu://widget/view?id=\(id)"))))
+        }
+    }
+
     func testRejectsWrongScheme() throws {
         let url = try XCTUnwrap(URL(string: "https://widget/list?id=abc123"))
         XCTAssertNil(TaskWidgetDeepLink.parse(url))

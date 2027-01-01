@@ -41,7 +41,11 @@ struct CompleteTaskIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         let store = WidgetServices.store
         let keychain = WidgetServices.keychain
-        let slot = GoogleAccountStore(keychain: keychain).widgetSlot
+        // The task's own account, which in a view is not always the same.
+        guard let slot = TaskWidgetAccounts(keychain: keychain).slot(ofList: listID, in: store.read()) else {
+            Self.reloadWidgets()
+            throw CompleteTaskIntentError.notCompleted
+        }
         let api = WidgetServices.api(slot: slot)
 
         let outcome = await TaskWidgetCompletionCoordinator.complete(

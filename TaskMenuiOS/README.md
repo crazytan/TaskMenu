@@ -14,9 +14,9 @@ It signs in with Google, shows the lists of every account, the tasks of one list
 - `StatusNote.swift` - what the line under the title says, and the two versions the Review sheet shows.
 - `LaunchOptions.swift` - the testing switches below.
 - `Selection.swift` - what the task side shows, a list or a view, and the search in every list (`findTasks`).
-- `FixedViewLook.swift` - the colors of Today, Scheduled, All and Completed.
+- `FixedViewLook.swift` - the colors of Today, Scheduled, All and Completed, used by the widget too.
 - `TaskSections.swift` - the rows under their headings: days in Today and Scheduled, lists in All, and the place of the new one.
-- `OpenRequests.swift` - a list, or a task of it, to open that was asked for outside the screens, such as by a tapped reminder or widget; `MainView` opens it once the lists are there, and closes the open task first.
+- `OpenRequests.swift` - a list, or a task of it, or a view to open that was asked for outside the screens, such as by a tapped reminder or widget; `MainView` opens it once the lists are there, and closes the open task first.
 - `ListSections.swift` - lists grouped by account.
 - `TaskRows.swift` - the rows of a task list, folding, and what an empty one says.
 - `TaskListRow.swift` - a row among the open tasks: a task, or the new one being typed.

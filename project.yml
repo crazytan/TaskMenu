@@ -58,7 +58,9 @@ targetTemplates:
     sources:
       - path: TaskMenu/WidgetSupport
         excludes: ["README.md"]
+      - path: TaskMenu/Models/FixedView.swift
       - path: TaskMenu/Models/GoogleAccountList.swift
+      - path: TaskMenu/Models/SavedView.swift
       - path: TaskMenu/Models/TaskItem.swift
       - path: TaskMenu/Models/TaskList.swift
       - path: TaskMenu/Models/TaskSortOrder.swift
@@ -223,10 +225,11 @@ targets:
     templates: [WidgetCode]
     sources:
       - path: TaskMenuWidget
-        excludes: ["README.md", "Info.plist", "*.entitlements", "TaskListWidgetView.swift"]
+        excludes: ["README.md", "Info.plist", "*.entitlements", "TaskListWidgetSettings.swift", "TaskListWidgetView.swift"]
       - path: TaskMenuiOSWidget
         excludes: ["README.md", "Info.plist", "*.entitlements"]
       - path: TaskMenu/Testing/WidgetTestingMode.swift
+      - path: TaskMenuiOS/FixedViewLook.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(TASKMENU_IOS_BUNDLE_ID).Widget"
@@ -267,6 +270,7 @@ targets:
       - path: TaskMenuTests/InMemoryKeychainService.swift
       - path: TaskMenuTests/MockURLProtocol.swift
       - path: TaskMenuTests/OfflineEditTestSupport.swift
+      - path: TaskMenuTests/TaskWidgetIntentMetadataTests.swift
       - path: TaskMenuTests/TestDueDateNotificationService.swift
     dependencies:
       - target: TaskMenuiOS

@@ -513,7 +513,7 @@ final class AppStateAccountsTests: SeveralAccountsTestCase {
         XCTAssertEqual(try provider.accountList().accounts.map(\.id), ["222", "111"])
     }
 
-    func testTheWidgetGetsTheDefaultAccountsLists() async throws {
+    func testTheWidgetGetsEveryAccountsLists() async throws {
         let publisher = RecordingTaskWidgetSnapshotPublisher()
         widgetPublisher = publisher
         let state = await makeLoadedState()
@@ -522,13 +522,14 @@ final class AppStateAccountsTests: SeveralAccountsTestCase {
                 if case let .catalog(_, listIDs, _) = call { listIDs } else { nil }
             }.last
         }
-        XCTAssertEqual(lastCatalog(), ["list1", "list2"])
+        XCTAssertEqual(lastCatalog(), ["list1", "list2", "list3", "list4"])
 
         state.setDefaultAccount("222")
-
-        XCTAssertEqual(lastCatalog(), ["list3", "list4"])
         XCTAssertEqual(publisher.accountKey, TaskWidgetAccountKey.make(email: "second@example.com"))
-        XCTAssertEqual(GoogleAccountStore(keychain: keychain).widgetSlot, .added("222"))
+
+        state.moveAccount("222", to: 0)
+
+        XCTAssertEqual(lastCatalog(), ["list3", "list4", "list1", "list2"])
     }
 
     // MARK: - Lists and moves

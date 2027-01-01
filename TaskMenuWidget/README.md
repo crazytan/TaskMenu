@@ -1,13 +1,13 @@
 # TaskMenuWidget
 
-The macOS WidgetKit `app-extension` target that shows a Google Tasks list on
-the desktop or in Notification Center. Embedded and codesigned into
+The macOS WidgetKit `app-extension` target that shows Today, Scheduled, All or
+a Google Tasks list on the desktop or in Notification Center. Embedded and codesigned into
 `TaskMenu.app/Contents/PlugIns/TaskMenuWidget.appex`. See
 `scratch/issue-11-desktop-widget/CONTRACT.md` and `implementation-spec.md`
 for the full design; this file tracks what actually exists in this folder.
 
 The iPhone and iPad widget, `TaskMenuiOSWidget`, compiles the same folder, except
-for `TaskListWidgetView.swift`: it has its own, see `TaskMenuiOSWidget/README.md`.
+for `TaskListWidgetSettings.swift` and `TaskListWidgetView.swift`: it has its own, see `TaskMenuiOSWidget/README.md`.
 
 ## Files
 
@@ -16,14 +16,23 @@ for `TaskListWidgetView.swift`: it has its own, see `TaskMenuiOSWidget/README.md
 - `TaskListWidget.swift` - the `Widget` itself: `AppIntentConfiguration`
   wiring `TaskListWidgetConfigurationIntent` to `TaskListWidgetProvider` and
   `TaskListWidgetView`, `.supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])`.
-- `TaskListWidgetConfiguration.swift` - `TaskListEntity` (`AppEntity`,
+- `TaskListWidgetConfiguration.swift` - `TaskWidgetSourceEntity` and its query
+  (the "Show" menu, a wrapper around `TaskWidgetSourceCatalog`),
+  `TaskListEntity` (the older list setting; `AppEntity`,
   identity is the Google list id, display representation is title-only),
   `TaskListEntityQuery` (`EntityQuery`, thin wrapper around
   `TaskWidgetListCatalog` in `TaskMenu/WidgetSupport/`), `TaskWidgetSortOrderOption`
   (`AppEnum` mapping onto `TaskSortOrder`), and
-  `TaskListWidgetConfigurationIntent` (`WidgetConfigurationIntent`: required
-  `list`, `sortOrder` defaulting to `.myOrder`, `sortReversed` defaulting to
-  `false`).
+  `TaskListWidgetConfigurationIntent` (`WidgetConfigurationIntent`: `show`,
+  `sortOrder` defaulting to `.myOrder`, `sortReversed` defaulting to `false`,
+  and `list`, which is hidden: widgets added before `show` keep their list
+  through it, so it must stay. On the Mac an empty `show` arrives filled
+  with the default, so `TaskWidgetSource.resolve` ranks that after `list`). The sort settings are left out for a view.
+- `TaskListWidgetSettings.swift` - which settings Edit Widget shows, on the Mac
+  only.
+- `SettingsDefaults.swift` - Today, Scheduled and All as TaskMenu comes with
+  them, for `FixedView`. The app reads them from `DefaultViews.txt`; a view
+  changed in the settings list stays as it came in the widget.
 - `TaskListWidgetProvider.swift` - `AppIntentTimelineProvider`. Wires
   `TaskWidgetTimelineLoader` (`TaskMenu/WidgetSupport/`, Foundation-only) to
   WidgetKit's `Context`/`Timeline`, and is the one place that maps
@@ -31,7 +40,8 @@ for `TaskListWidgetView.swift`: it has its own, see `TaskMenuiOSWidget/README.md
   so `TaskWidgetProjection` never has to import WidgetKit. `placeholder(in:)`
   and `snapshot(for:in:)` in preview context never touch I/O; `snapshot`
   otherwise reads the cache only; `timeline(for:in:)` is live-first with
-  cache fallback and always schedules `.after(now + 30 minutes)`.
+  cache fallback and always schedules the next load in 30 minutes, or at
+  midnight if that is sooner.
 - `TaskListWidgetEntry.swift` - the `TimelineEntry`: `date`, `family`, and a
   `TaskWidgetEntryContent` (pure data, `TaskMenu/WidgetSupport/`).
   `.placeholder(family:)` builds fictional sample content faithful to the
@@ -40,7 +50,8 @@ for `TaskListWidgetView.swift`: it has its own, see `TaskMenuiOSWidget/README.md
   `TaskListWidgetEntry`: no file/Keychain/network access, only `Link`s (via
   `TaskWidgetDeepLink.url(forListID:)`) and `Toggle(isOn:intent:)`s backed by
   `CompleteTaskIntent` (a toggle, so the system ticks it on the click while
-  the intent runs). Covers every required state (placeholder/sample,
+  the intent runs). In a view the whole widget is one link to the view.
+  Covers every required state (placeholder/sample,
   signed out, first-run/no cache, configured list unavailable, empty list,
   populated, populated stale/offline) and carries `#Preview` fixtures for
   signed-out, empty, offline-cache, overdue, subtasks, truncated,
@@ -83,6 +94,10 @@ around it:
   fetch, error handling) — tested by `TaskMenuTests/TaskWidgetProviderTests.swift`.
 - `TaskListEntityQuery` → `TaskWidgetListCatalog` (identity/order/default
   resolution) — also covered by `TaskWidgetProviderTests.swift`.
+- `TaskWidgetSourceEntityQuery` → `TaskWidgetSourceCatalog`, and a view's
+  content → `TaskWidgetViewLoader.swift` — tested by
+  `TaskMenuTests/TaskWidgetViewTests.swift`. What Xcode extracts from the
+  settings' rule is checked by `TaskWidgetIntentMetadataTests.swift`.
 - `CompleteTaskIntent` → `TaskWidgetCompletionCoordinator` (cache-membership
   verification, completion, child cascade, authoritative refetch/publish) —
   tested by `TaskMenuTests/CompleteTaskIntentTests.swift`.
@@ -97,6 +112,7 @@ around it:
   membership" section: `TaskItem.swift`, `TaskList.swift`,
   `TaskSortOrder.swift`, `TaskOrdering.swift`, `DateFormatting.swift`,
   `SharedConstants.swift`, `GoogleAccountList.swift`,
+  `FixedView.swift`, `SavedView.swift`,
   `GoogleAccountStore.swift`, `KeychainService.swift`, `TasksAPIProtocol.swift`,
   `GoogleTasksAPI.swift`, `AccessTokenProviding.swift`,
   `GoogleTokenRefresher.swift`, `WidgetGoogleAccessTokenProvider.swift` — all

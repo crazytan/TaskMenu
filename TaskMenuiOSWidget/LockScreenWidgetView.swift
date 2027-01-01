@@ -82,7 +82,7 @@ struct LockScreenWidgetView: View {
     /// Instead of tasks.
     private var message: String {
         switch content.status {
-        case .live, .stale: content.projection == nil ? "Open TaskMenu" : "No open tasks"
+        case .live, .stale: content.projection == nil ? "Open TaskMenu" : content.emptyMessage
         case .signedOut: "Sign in to TaskMenu"
         case .listUnavailable, .noCache: "Open TaskMenu"
         }

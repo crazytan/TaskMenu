@@ -58,7 +58,100 @@ struct TaskListEntityQuery: EntityQuery {
     }
 
     func defaultResult() async -> TaskListEntity? {
+        #if os(iOS)
+        // Set only in widgets added before "Show" existed: a new one has none,
+        // and shows Today.
+        nil
+        #else
         TaskWidgetListCatalog.defaultEntry(in: store.read()).map(TaskListEntity.init)
+        #endif
+    }
+}
+
+/// One choice of the "Show" menu, from `TaskWidgetSourceCatalog`: a view or a
+/// list of any account.
+struct TaskWidgetSourceEntity: AppEntity {
+    /// A `TaskWidgetSource.identifier`.
+    let id: String
+    let title: String
+
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "View or List"
+    static let defaultQuery = TaskWidgetSourceEntityQuery()
+
+    var displayRepresentation: DisplayRepresentation {
+        #if os(iOS)
+        DisplayRepresentation(title: "\(title)", image: .init(systemName: symbolName))
+        #else
+        DisplayRepresentation(title: "\(title)")
+        #endif
+    }
+
+    private var symbolName: String {
+        if case .view(let view) = TaskWidgetSource(identifier: id) { view.symbolName } else { "list.bullet" }
+    }
+
+    init(_ entry: TaskWidgetSourceCatalogEntry) {
+        id = entry.id
+        title = entry.title
+    }
+}
+
+/// The "Show" menu: Today, Scheduled and All, then a section for each
+/// account's lists. The emails above them come from the shared Keychain; the
+/// shared snapshot never holds them.
+struct TaskWidgetSourceEntityQuery: EntityQuery {
+    /// The list of a widget added before "Show" existed, so that its first
+    /// edit keeps it.
+    @IntentParameterDependency<TaskListWidgetConfigurationIntent>(\.$list)
+    var configuration
+
+    init() {}
+
+    private var store: TaskWidgetSnapshotStore { WidgetServices.store }
+    private var accounts: TaskWidgetAccounts { TaskWidgetAccounts(keychain: WidgetServices.keychain) }
+
+    func entities(for identifiers: [TaskWidgetSourceEntity.ID]) async throws -> [TaskWidgetSourceEntity] {
+        TaskWidgetSourceCatalog.entries(for: identifiers, in: store.read(), accounts: accounts)
+            .map(TaskWidgetSourceEntity.init)
+    }
+
+    func suggestedEntities() async throws -> IntentItemCollection<TaskWidgetSourceEntity> {
+        let accounts = accounts
+        var sections: [(section: TaskWidgetSourceCatalogEntry.Section, items: [TaskWidgetSourceEntity])] = []
+        for entry in TaskWidgetSourceCatalog.entries(in: store.read(), accounts: accounts) {
+            if sections.last?.section != entry.section { sections.append((entry.section, [])) }
+            sections[sections.count - 1].items.append(TaskWidgetSourceEntity(entry))
+        }
+        return IntentItemCollection(sections: sections.map { section, items in
+            IntentItemSection(Self.title(of: section, accounts: accounts), items: items)
+        })
+    }
+
+    /// A new widget shows Today, on the Mac the list selected in TaskMenu.
+    /// One added before "Show" existed keeps its list.
+    func defaultResult() async -> TaskWidgetSourceEntity? {
+        #if os(iOS)
+        let entry = configuration.flatMap { older in
+            TaskWidgetSourceCatalog.entries(
+                for: [TaskWidgetSource.list(older.list.id).identifier], in: store.read(), accounts: accounts
+            ).first
+        }
+        return TaskWidgetSourceEntity(entry ?? TaskWidgetSourceCatalogEntry(.today))
+        #else
+        TaskWidgetSourceCatalog.defaultListEntry(
+            in: store.read(), olderChoice: configuration?.list.id, accounts: accounts
+        )
+        .map(TaskWidgetSourceEntity.init)
+        #endif
+    }
+
+    private static func title(
+        of section: TaskWidgetSourceCatalogEntry.Section, accounts: TaskWidgetAccounts
+    ) -> LocalizedStringResource {
+        switch section {
+        case .views: "Views, all accounts"
+        case .account(let accountID): "\(accounts.email(of: accountID) ?? "Lists")"
+        }
     }
 }
 
@@ -87,26 +180,32 @@ enum TaskWidgetSortOrderOption: String, AppEnum {
     }
 }
 
-/// Per-widget configuration: a list plus a sort order and whether it runs
-/// backwards, defaulting to `TaskListEntityQuery.defaultResult()`, `.myOrder`
-/// and not reversed respectively.
+/// Per-widget configuration: a view or a list, and for a list a sort order
+/// and whether it runs backwards, defaulting to
+/// `TaskWidgetSourceEntityQuery.defaultResult()`, `.myOrder` and not reversed
+/// respectively.
 ///
-/// `list` is `Optional` at the Swift type level — required by AppIntents for
+/// `show` is `Optional` at the Swift type level — required by AppIntents for
 /// every dynamic-entity `WidgetConfigurationIntent` parameter (the framework
 /// warns "all parameter types must be optional" otherwise; see
 /// `TaskMenuWidget/README.md`) — even though the product requirement is that
-/// a widget always has one selected: `TaskListEntityQuery.defaultResult()`
+/// a widget always has one selected: `defaultResult()`
 /// resolves it before the user ever sees an unconfigured widget, and
-/// `TaskListWidgetProvider` treats a `nil` list (only reachable pre-first-
+/// `TaskListWidgetProvider` treats a `nil` choice on the Mac (only reachable pre-first-
 /// resolution, or if the snapshot has no lists at all) as `.noCache`.
 struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Task List"
     #if os(macOS)
-    static let description = IntentDescription("Choose a Google Tasks list and sort order to show on your desktop.")
+    static let description = IntentDescription("Choose a view, or a Google Tasks list and its sort order, to show on your desktop.")
     #else
-    static let description = IntentDescription("Choose a Google Tasks list and sort order.")
+    static let description = IntentDescription("Choose a view, or a Google Tasks list and its sort order.")
     #endif
 
+    @Parameter(title: "Show")
+    var show: TaskWidgetSourceEntity?
+
+    /// The choice of widgets added before "Show" existed, which they keep.
+    /// Not in the settings.
     @Parameter(title: "List")
     var list: TaskListEntity?
 
@@ -126,8 +225,8 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
 
     init() {}
 
-    init(list: TaskListEntity?, sortOrder: TaskWidgetSortOrderOption = .myOrder, sortReversed: Bool = false) {
-        self.list = list
+    init(show: TaskWidgetSourceEntity?, sortOrder: TaskWidgetSortOrderOption = .myOrder, sortReversed: Bool = false) {
+        self.show = show
         self.sortOrder = sortOrder
         self.sortReversed = sortReversed
     }
