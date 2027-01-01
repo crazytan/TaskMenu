@@ -40,6 +40,20 @@ final class FixedViewTests: XCTestCase {
         XCTAssertEqual(shown(.completed, tasks, now: now), ["done"])
     }
 
+    /// `Resources/DefaultViews.txt` is in the app, and all of it can be read.
+    func testTheFileOfDefaultViews() {
+        XCTAssertEqual(SettingsDefaults.views.map(\.id), FixedView.allCases.map(\.id))
+        XCTAssertEqual(SettingsDefaults.views.map(\.name), ["Today", "Scheduled", "All", "Completed"])
+        XCTAssertEqual(SettingsDefaults.views.map(\.show), [.dueToday, .scheduled, .open, .completed])
+        XCTAssertEqual(SettingsDefaults.views.map(\.sort), [.dueDate, .dueDate, .byList, .lastModified])
+        XCTAssertEqual(SettingsDefaults.views.map(\.showsCompleted), [false, false, false, true])
+        XCTAssertTrue(SettingsDefaults.views.allSatisfy { $0.includesEveryAccount && $0.members.isEmpty })
+        let read = SettingsText.parsePage(
+            SettingsDefaults.viewsText, keys: [], current: AppSettings(), names: SettingsNames(), viewID: nil
+        )
+        XCTAssertEqual(read.skipped, [])
+    }
+
     func testTodayCountsLikeTheMenuBar() throws {
         let now = try day(30, hour: 12)
         for task in [

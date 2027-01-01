@@ -55,9 +55,22 @@ final class TestingWindowAccountProvider: GoogleAccountProviding {
     )
     private let apis: [String: TestingWindowTasksAPI]
 
-    init(count: Int, isSecondExpired: Bool) {
+    /// `--view-clash`: made here, with the name of the synced one.
+    static let clashingView = SavedView(
+        id: UUID(uuidString: "5EEDED00-0000-4000-8000-000000000003") ?? UUID(),
+        name: "From another device",
+        members: [SavedViewAccountMember(accountID: "2", includesAllLists: true, listIDs: [])],
+        searchText: "",
+        showsCompleted: false,
+        sort: .title,
+        defaultListID: nil
+    )
+
+    /// `hasSyncedSettings` gives the first account the settings list another
+    /// device made (`--settings-sync`).
+    init(count: Int, isSecondExpired: Bool, hasSyncedSettings: Bool = false) {
         apis = [
-            "1": TestingWindowTasksAPI(),
+            "1": TestingWindowTasksAPI(hasSyncedSettings: hasSyncedSettings),
             "2": TestingWindowTasksAPI(secondAccountRefusingSignIn: isSecondExpired),
             "3": TestingWindowTasksAPI(lists: [
                 (TaskList(id: "home-list", title: "Home", selfLink: nil, updated: nil), ["Water the plants"])
@@ -122,8 +135,32 @@ actor TestingWindowTasksAPI: TasksAPIProtocol {
 
     private var refusesSignIn = false
 
-    init() {
+    init(hasSyncedSettings: Bool = false) {
         tasksByListID = Self.seededTasksByListID()
+        if hasSyncedSettings {
+            lists.append(TaskList(
+                id: Self.syncedSettingsListID, title: "TaskMenu settings", selfLink: nil, updated: nil
+            ))
+            tasksByListID[Self.syncedSettingsListID] = Self.syncedSettings
+        }
+    }
+
+    private static let syncedSettingsListID = "seeded-settings"
+
+    /// With one mistake, so Settings shows how it is reported.
+    private static let syncedSettings: [TaskItem] = [
+        ("all", "Settings for all devices", "Show notes in the task list: off\nFormat notes as Markdown: perhaps"),
+        ("view", "View: From another device", """
+        View: From another device
+        ID: 5EEDED00-0000-4000-8000-000000000002
+        Sort: Due date
+        List: Due Dates (id seeded-due-dates, account 1)
+        """)
+    ].map { id, title, notes in
+        TaskItem(
+            id: "seeded-settings-\(id)", title: title, notes: notes, status: .needsAction, due: nil,
+            selfLink: nil, parent: nil, position: nil, updated: nil
+        )
     }
 
     /// Lists of another fake account, each with the titles of its tasks.

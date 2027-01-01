@@ -73,6 +73,15 @@ enum Constants {
         static let secondarySelectedListIdKey = "secondarySelectedListId"
         /// The widget's default list while the first pane shows a view.
         static let widgetListIdKey = "widgetListId"
+        /// Views from the settings list (`SavedViewStore`).
+        static let savedViewsKey = "savedViews"
+        /// What this device last synced, while the settings sync is on.
+        static let settingsSyncKey = "settingsSync"
+        /// Why the settings sync turned itself off.
+        static let settingsSyncNoteKey = "settingsSyncNote"
+        /// False until a device new to TaskMenu has the settings sync on or
+        /// declined it.
+        static let settingsSyncDecidedKey = "settingsSyncDecided"
         /// The list for tasks added in a view.
         static let newTaskListIDKey = "newTaskListID"
         /// The one-time thank-you card (`SupportCard`).
