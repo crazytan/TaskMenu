@@ -149,6 +149,7 @@ struct TaskDetailScreen: View {
         // Starts right under the bar, with its sections close together.
         .contentMargins(.top, 4, for: .scrollContent)
         .listSectionSpacing(.compact)
+        .holdsLayout(while: confirmsDeletion)
         .navigationTitle("Details")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

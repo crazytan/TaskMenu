@@ -8,6 +8,8 @@ struct HomeScreen: View {
     @Binding var showsSettings: Bool
     /// Beside the tasks, which have the banner and New Task themselves.
     let isSidebar: Bool
+    /// Where a list opens a screen of its own.
+    let showsChevrons: Bool
     let addTask: () -> Void
     let open: (FoundTask) -> Void
     @Environment(\.today) private var today
@@ -26,6 +28,7 @@ struct HomeScreen: View {
         .modifier(HomeListStyle(isSidebar: isSidebar))
         .contentMargins(.top, 8, for: .scrollContent)
         .listSectionSpacing(.compact)
+        .holdsLayout(while: addsList)
         .alert("New List", isPresented: $addsList) {
             TextField("Name", text: $newListTitle)
             Button("Cancel", role: .cancel) {}
@@ -138,7 +141,7 @@ struct HomeScreen: View {
             }
             Spacer(minLength: 0)
             if let count, count > 0 { Text(count, format: .number).foregroundStyle(.secondary) }
-            if !isSidebar {
+            if showsChevrons {
                 Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             }
         }
