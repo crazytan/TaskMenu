@@ -53,6 +53,12 @@ actor SettingsCloud: TasksAPIProtocol {
         return String(format: "%@-%03d", kind, nextID)
     }
 
+    /// What another device does in the middle of a sync, once.
+    private var afterRead: (@Sendable () async -> Void)?
+    private var afterWrite: (@Sendable () async -> Void)?
+    func afterNextRead(_ action: @escaping @Sendable () async -> Void) { afterRead = action }
+    func afterNextWrite(_ action: @escaping @Sendable () async -> Void) { afterWrite = action }
+
     // By hand, in Google's own app.
     var settingsLists: [TaskList] { lists.filter { $0.title == "TaskMenu settings" } }
     var settingsTasks: [TaskItem] { settingsLists.first.flatMap { tasks[$0.id] } ?? [] }
@@ -136,6 +142,10 @@ actor SettingsCloud: TasksAPIProtocol {
             unlisted = (title, times - 1)
             return found.filter { $0.title != title }
         }
+        if let action = afterRead, listId != "a-default" {
+            afterRead = nil
+            await action()
+        }
         return found
     }
 
@@ -146,6 +156,7 @@ actor SettingsCloud: TasksAPIProtocol {
         XCTAssertLessThanOrEqual(notes?.utf16.count ?? 0, 8192)
         let task = Self.task(newID("task"), title, notes)
         tasks[listId]?.insert(task, at: 0)
+        await wrote()
         return task
     }
 
@@ -154,7 +165,14 @@ actor SettingsCloud: TasksAPIProtocol {
         guard let index = tasks[listId]?.firstIndex(where: { $0.id == taskId }) else { throw APIError.serverError(404, nil) }
         XCTAssertLessThanOrEqual(task.notes?.utf16.count ?? 0, 8192)
         tasks[listId]?[index] = task
+        await wrote()
         return task
+    }
+
+    private func wrote() async {
+        guard let action = afterWrite else { return }
+        afterWrite = nil
+        await action()
     }
 
     func deleteTask(listId: String, taskId: String) async throws {
@@ -649,6 +667,194 @@ final class SettingsSyncTests: XCTestCase {
         XCTAssertTrue(SettingsSyncPresentation.mistakes(of: mac.sync)?.contains("Not deleted") == true)
         let lists = await cloud.settingsLists
         XCTAssertEqual(lists.count, 1)
+    }
+
+    private func assertLeftAlone(
+        _ title: String, notes: String, file: StaticString = #filePath, line: UInt = #line
+    ) async {
+        await bothOn()
+        await cloud.add(title, notes: notes)
+        await cloud.edit(title) { $0.status = .completed }
+        await assertQuiet(file: file, line: line)
+        mac.settings.textScale = 1.5
+        mac.settings.notesPreviewEnabled = false
+        await syncAll()
+        let task = await cloud.settingsTasks.first { $0.title == title }
+        XCTAssertEqual(task?.notes, notes, file: file, line: line)
+        XCTAssertEqual(task?.isCompleted, true, file: file, line: line)
+
+        let isDeleted = await mac.sync.deleteList(accountID: "100")
+        XCTAssertFalse(isDeleted, file: file, line: line)
+        XCTAssertTrue(mac.sync.deleteError?.contains("Not deleted") == true, file: file, line: line)
+        let isThere = await cloud.settingsTasks.contains { $0.title == title }
+        XCTAssertTrue(isThere, file: file, line: line)
+    }
+
+    func testAnOwnTaskWithAnAccountNumberIsLeftAlone() async {
+        await assertLeftAlone("Pay electricity", notes: "Account: 12345")
+    }
+
+    func testAnOwnTaskNamedAccountsIsLeftAlone() async {
+        await assertLeftAlone("Accounts", notes: "Account: 12345\nName: Bob")
+    }
+
+    func testAnOwnTaskWithALineLikeASettingIsLeftAlone() async {
+        await assertLeftAlone("Poster for the office", notes: "Text size: 120%")
+        XCTAssertEqual(other.settings.textScale, 1.5)
+    }
+
+    func testAnOwnTaskWithALineLikeAViewIsLeftAlone() async {
+        await assertLeftAlone("Book the hotel", notes: "View: sea\nSearch: near the beach")
+        XCTAssertEqual(mac.viewNames, [])
+    }
+
+    func testAnOwnTaskThatNamesAFixedViewIsLeftAlone() async {
+        await assertLeftAlone("Call the plumber", notes: "View: Today\nbefore noon")
+        XCTAssertEqual(mac.viewNames, [])
+    }
+
+    func testAnOwnTaskNamedAboutThisListIsLeftAlone() async {
+        await mac.turnOn()
+        await cloud.add("About this list", notes: "ask Kim what it is for")
+        let isDeleted = await mac.sync.deleteList(accountID: "100")
+        XCTAssertFalse(isDeleted)
+    }
+
+    func testWordsSomeoneAddedToASettingsTaskKeepTheList() async {
+        await mac.turnOn()
+        await cloud.edit("Settings for Macs") { $0.notes! += "\ncall Kim about the screen" }
+        let isDeleted = await mac.sync.deleteList(accountID: "100")
+        XCTAssertFalse(isDeleted)
+    }
+
+    private func deletesList(withDefaults notes: String? = nil, about: String? = nil) async -> Bool {
+        await mac.turnOn()
+        if let notes { await cloud.edit("Defaults") { $0.notes = notes } }
+        if let about { await cloud.edit("About this list") { $0.notes = about } }
+        return await mac.sync.deleteList(accountID: "100")
+    }
+
+    func testAListWithTheExplainingTasksCanBeDeleted() async {
+        let isDeleted = await deletesList()
+        XCTAssertTrue(isDeleted)
+    }
+
+    func testAListWithTheFirstTextsOfTheExplainingTasksCanBeDeleted() async {
+        let isDeleted = await deletesList(
+            withDefaults: "# Version 1\n# TaskMenu writes this task and ignores what it says.\n#\n# View: Today",
+            about: "TaskMenu keeps your settings here so they are the same on all your devices. If you delete this "
+                + "list, the sync turns off. Your settings and tasks stay."
+        )
+        XCTAssertTrue(isDeleted)
+    }
+
+    func testWordsSomeoneAddedToTheDefaultsTaskKeepTheList() async {
+        let isDeleted = await deletesList(withDefaults: SettingsDefaults.taskNotes + "\ncall Kim about the screen")
+        XCTAssertFalse(isDeleted)
+    }
+
+    func testWordsSomeoneAddedToAboutThisListKeepTheList() async {
+        let isDeleted = await deletesList(about: SettingsSyncNotes.about + "\ncall Kim about the screen")
+        XCTAssertFalse(isDeleted)
+    }
+
+    func testAListWithViewsByHandAndANewerVersionsLinesCanBeDeleted() async {
+        mac.save(view("Week"))
+        await bothOn()
+        await cloud.add("my new view", notes: "View: Errands\nList: Shop (id l9, account 100)")
+        await cloud.edit("View: Week") { $0.notes! += "\nGroup by: account" }
+        await syncAll()
+        let isDeleted = await mac.sync.deleteList(accountID: "100")
+        XCTAssertTrue(isDeleted)
+    }
+
+    // MARK: Two devices saving at the same moment
+
+    func testAChangeSavedElsewhereRightBeforeWritingIsKept() async {
+        await bothOn()
+        mac.settings.notesPreviewEnabled = false
+        let cloud = cloud!
+        await cloud.afterNextRead {
+            await cloud.replace("Markdown: on", with: "Markdown: off", in: "Settings for all devices")
+        }
+        await mac.sync.sync()
+        let notes = await cloud.notes("Settings for all devices")
+        XCTAssertEqual(notes, "Show notes in the task list: off\nFormat notes as Markdown: off")
+        XCTAssertEqual(mac.settings.markdownNotesEnabled, false)
+        await syncAll()
+        XCTAssertEqual(other.settings.notesPreviewEnabled, false)
+        await assertQuiet()
+    }
+
+    func testAChangeAnotherDeviceWroteOverIsWrittenAgain() async {
+        await bothOn()
+        mac.settings.notesPreviewEnabled = false
+        let cloud = cloud!
+        // It had read the task before this device wrote.
+        await cloud.afterNextWrite {
+            await cloud.edit("Settings for all devices") {
+                $0.notes = "Show notes in the task list: on\nFormat notes as Markdown: off"
+            }
+        }
+        await mac.sync.sync()
+        let notes = await cloud.notes("Settings for all devices")
+        XCTAssertEqual(notes, "Show notes in the task list: off\nFormat notes as Markdown: off")
+        XCTAssertEqual(mac.settings.notesPreviewEnabled, false)
+        XCTAssertEqual(mac.settings.markdownNotesEnabled, false)
+        await syncAll()
+        await assertQuiet()
+    }
+
+    func testOfOneSettingChangedOnTwoDevicesAtOnceTheLastCounts() async {
+        await bothOn()
+        mac.settings.textScale = 1.15
+        let cloud = cloud!
+        await cloud.afterNextWrite { await cloud.replace("115%", with: "150%", in: "Settings for Macs") }
+        await mac.sync.sync()
+        await syncAll()
+        XCTAssertEqual(mac.settings.textScale, 1.5)
+        XCTAssertEqual(other.settings.textScale, 1.5)
+        await assertQuiet()
+    }
+
+    func testTwoPartsOfAViewSavedAtOnceAreBothKept() async {
+        mac.save(view("Week"))
+        await bothOn()
+        mac.change("Week") { $0.sort = .title }
+        let cloud = cloud!
+        let old = await cloud.notes("View: Week")!
+        await cloud.afterNextWrite {
+            await cloud.edit("View: Week") {
+                $0.notes = old.replacingOccurrences(of: "Show completed: off", with: "Show completed: on")
+            }
+        }
+        await mac.sync.sync()
+        await syncAll()
+        for device in [mac!, other!] {
+            XCTAssertEqual(device.view("Week")?.sort, .title)
+            XCTAssertEqual(device.view("Week")?.showsCompleted, true)
+        }
+        await assertQuiet()
+    }
+
+    func testTheFirstSettingsTaskMadeOnTwoDevicesAtOnceHasBothChanges() async {
+        for device in [mac!, other!] { device.neverSet = Self.allSettings }
+        await bothOn()
+        mac.neverSet.remove("textScale")
+        mac.settings.textScale = 1.5
+        let cloud = cloud!
+        await cloud.afterNextWrite {
+            await cloud.add("Settings for Macs", notes: "Reduce transparency: on", id: "aaa")
+        }
+        await mac.sync.sync()
+        await syncAll()
+        for device in [mac!, other!] {
+            XCTAssertEqual(device.settings.textScale, 1.5)
+            XCTAssertEqual(device.settings.reduceTransparency, true)
+        }
+        let titles = await cloud.settingsTasks.map(\.title)
+        XCTAssertEqual(titles.filter { $0 == "Settings for Macs" }.count, 1)
+        await assertQuiet()
     }
 
     // MARK: The views and settings TaskMenu comes with

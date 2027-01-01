@@ -98,6 +98,13 @@ final class SettingsSync {
     @ObservationIgnored private var watchID = 0
     @ObservationIgnored private var run: Task<Void, Never>?
     @ObservationIgnored private var needsAnotherRun = false
+    /// Runs that started over in a row because the list had changed meanwhile.
+    @ObservationIgnored private var restarts = 0
+    /// What was just written, until another look shows it is still there.
+    @ObservationIgnored private var written: [SettingsSyncPage: Written] = [:]
+    /// That look was taken: what it wrote again is not looked at once more, or
+    /// two devices could go on correcting each other.
+    @ObservationIgnored private var isWritingAgain = false
     @ObservationIgnored private var delayedRun: Task<Void, Never>?
     /// False only on a device new to TaskMenu, until the sync was turned on
     /// or declined there.
@@ -288,11 +295,7 @@ final class SettingsSync {
 
     /// Whether a list may be deleted: people can add tasks to it in Google.
     private func holdsOnlySettings(_ tasks: [TaskItem]) -> Bool {
-        let tasks = tasks.filter { !SettingsSyncNotes.isAbout($0) && SettingsDefaults.version(of: $0) == nil }
-        let read = SettingsSyncRemote(
-            tasks: tasks, pageTaskIDs: record?.pageTaskIDs ?? [:], lastGood: [:], names: SettingsNames()
-        )
-        return read.pages.count + read.repeated.count == tasks.count
+        tasks.allSatisfy(SettingsSyncNotes.isSurelyTaskMenus)
     }
 
     /// The account left this device.
@@ -321,6 +324,9 @@ final class SettingsSync {
         delayedRun?.cancel()
         delayedRun = nil
         needsAnotherRun = false
+        restarts = 0
+        written = [:]
+        isWritingAgain = false
         isSyncing = false
         viewClashes = []
         postponedClashes = []
@@ -411,6 +417,14 @@ final class SettingsSync {
         /// Turned off, or signed out, during a request.
         case superseded
         case listDeleted
+        /// Another device saved between reading the list and writing to it.
+        case changedMeanwhile
+    }
+
+    private struct Written {
+        var notes: String
+        /// Each value written, with what the list had before.
+        var before: [String: String?]
     }
 
     private func syncOnce(generation started: Int) async {
@@ -450,7 +464,12 @@ final class SettingsSync {
             guard generation == started else { return }
             record?.lastSync = now()
             problem = nil
+            restarts = 0
+            try await lookAgain(listID: listID, api: api, host: host, generation: started)
         } catch Stop.superseded {
+        } catch Stop.changedMeanwhile {
+            restarts += 1
+            needsAnotherRun = true
         } catch Stop.listDeleted {
             turnOff(note: """
                 Settings sync turned itself off because the \u{201C}\(Self.listTitle)\u{201D} list was deleted \
@@ -459,6 +478,40 @@ final class SettingsSync {
         } catch {
             guard generation == started else { return }
             problem = Self.problem(for: error)
+        }
+    }
+
+    /// Google takes a whole task, so a device that read it before this one
+    /// wrote and writes after it takes this one's change out again. A little
+    /// later, puts back what is as it was before.
+    private func lookAgain(
+        listID: String, api: any TasksAPIProtocol, host: any SettingsSyncHost, generation started: Int
+    ) async throws {
+        let written = written
+        self.written = [:]
+        guard !written.isEmpty, !isWritingAgain else {
+            isWritingAgain = false
+            return
+        }
+        try await Task.sleep(for: secondLookDelay)
+        try check(started)
+        let tasks = try await api.listTasks(listId: listID, showCompleted: true, showHidden: true)
+        try check(started)
+        guard let known = record else { return }
+        let remote = SettingsSyncRemote(
+            tasks: tasks, pageTaskIDs: known.pageTaskIDs,
+            lastGood: Self.localValues(of: host).merging(known.base) { $1 }, names: host.settingsNames
+        )
+        for (page, sent) in written {
+            guard let task = remote.pages[page], task.notes != sent.notes else { continue }
+            for (key, before) in sent.before where remote.values[key] != known.base[key] {
+                // The same setting changed elsewhere: the last one counts. In
+                // a view the next run merges what each device changed.
+                guard remote.values[key] == before || key.hasPrefix("view/") else { continue }
+                record?.base[key] = before
+                isWritingAgain = true
+                needsAnotherRun = true
+            }
         }
     }
 
@@ -561,6 +614,18 @@ final class SettingsSync {
         // a lost connection only leaves the rest for the next sync.
         let changes = Dictionary(grouping: plan.toWrite) { SettingsSyncPage(key: $0.key) }
         let pages = changes.keys.compactMap { $0 }.sorted { ($0.order, $0.id) < ($1.order, $1.id) }
+        let toReopen = remote.pages.filter { page, task in
+            // Ticked by hand: open again. A view written by hand gets its ID.
+            page != .accounts && !pages.contains(page) && !plan.pagesToDelete.contains(page)
+                && (task.isCompleted || remote.pagesWithoutID.contains(page))
+        }
+        if !(pages.isEmpty && plan.pagesToDelete.isEmpty && toReopen.isEmpty), restarts < 3 {
+            // Right before writing: what another device saved since is read
+            // first, not written over.
+            let latest = try await api.listTasks(listId: listID, showCompleted: true, showHidden: true)
+            try check(started)
+            guard Self.isSame(latest, tasks) else { throw Stop.changedMeanwhile }
+        }
         for page in pages {
             let values = Dictionary(uniqueKeysWithValues: (changes[page] ?? []).map { ($0.key, $0.value) })
             let existing = remote.pages[page]
@@ -571,6 +636,9 @@ final class SettingsSync {
             }
             try await save(text, page: page, existing: existing, listID: listID, api: api, generation: started)
             record?.base.merge(values) { $1 }
+            written[page] = Written(
+                notes: text.notes, before: Dictionary(uniqueKeysWithValues: values.keys.map { ($0, remote.values[$0]) })
+            )
         }
         for page in plan.pagesToDelete {
             guard let task = remote.pages[page] else { continue }
@@ -578,10 +646,7 @@ final class SettingsSync {
             record?.base[page.id] = nil
             record?.pageTaskIDs[page.id] = nil
         }
-        let written = Set(pages), deleted = Set(plan.pagesToDelete)
-        for (page, task) in remote.pages where !written.contains(page) && !deleted.contains(page) {
-            guard task.isCompleted || remote.pagesWithoutID.contains(page) else { continue }
-            // Ticked by hand: open again. A view written by hand gets its ID.
+        for (page, task) in toReopen {
             var notes = task.notes ?? ""
             if case .view(let id) = page, remote.pagesWithoutID.contains(page) {
                 notes = SettingsSyncNotes.addingID(id, to: notes)
@@ -592,6 +657,13 @@ final class SettingsSync {
             if case .view = page, !isSame { continue }
             try await delete(task, listID: listID, api: api, generation: started)
         }
+    }
+
+    private static func isSame(_ tasks: [TaskItem], _ others: [TaskItem]) -> Bool {
+        func text(_ tasks: [TaskItem]) -> [String: [String]] {
+            Dictionary(tasks.map { ($0.id, [$0.title, $0.notes ?? "", $0.status.rawValue]) }, uniquingKeysWith: { $1 })
+        }
+        return text(tasks) == text(others)
     }
 
     /// Shows people what TaskMenu comes with. A device with an older version
