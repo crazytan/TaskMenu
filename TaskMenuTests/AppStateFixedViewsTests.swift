@@ -423,6 +423,10 @@ final class AppStateFixedViewsTests: SeveralAccountsTestCase {
         let opened = await fetchCount()
         XCTAssertEqual(opened, 6)
 
+        await state.loadTaskLists(skippingRecent: true)
+        let returned = await fetchCount()
+        XCTAssertEqual(returned, 6, "coming back to the iOS app")
+
         await state.refreshTasks()
         let refreshed = await fetchCount()
         XCTAssertEqual(refreshed, 12, "the Refresh button asks for all of them")

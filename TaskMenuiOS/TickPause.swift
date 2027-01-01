@@ -58,8 +58,8 @@ final class TickPause {
         var changed = [task]
         hold.completion[task.id] = completes
         if completes {
-            // As `AppState.toggleTask` does, also those a search hides.
-            let subtasks = pane.tasks.filter {
+            // As `AppState.toggleTask` does, also those a search or a view hides.
+            let subtasks = state.siblingTasks(ofTaskID: task.id, in: pane).filter {
                 $0.parent == task.id && !(hold.completion[$0.id] ?? $0.isCompleted)
             }
             hold.tickedWithParent[task.id] = subtasks

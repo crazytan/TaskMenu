@@ -24,6 +24,7 @@ struct SettingsScreen: View {
                     accountsSection
                 }
                 tasksSection
+                if !state.taskLists.isEmpty { newTasksSection }
                 if !state.isDemoMode { signOutSection }
                 Section {
                     Link("Support", destination: Constants.supportURL)
@@ -100,6 +101,29 @@ struct SettingsScreen: View {
         .task(id: scenePhase) {
             let settings = await UNUserNotificationCenter.current().notificationSettings()
             notificationsAreOff = settings.authorizationStatus == .denied
+        }
+    }
+
+    private var newTasksSection: some View {
+        Section {
+            Picker(selection: Binding { state.newTaskList?.id } set: { state.setNewTaskList($0) }) {
+                ForEach(ListSections.make(taskLists: state.taskLists, accounts: state.accounts).filter { !$0.lists.isEmpty }) { section in
+                    Section(section.title ?? "") {
+                        ForEach(section.lists) { Text($0.title).tag(Optional($0.id)) }
+                    }
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Default list")
+                    if state.hasSeveralAccounts, let account = state.accounts.first(where: { $0.id == state.newTaskList?.accountID }) {
+                        Text(account.displayName).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        } header: {
+            Text("New Tasks")
+        } footer: {
+            Text("Tasks you add in Today, Scheduled or All go here, unless you pick another list while typing.")
         }
     }
 

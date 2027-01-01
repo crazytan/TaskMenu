@@ -6,13 +6,15 @@ struct MainView: View {
     let state: AppState
     let openRequests: OpenRequests
     @Environment(\.horizontalSizeClass) private var sizeClass
-    /// The highlighted list. Nil on iPhone while the lists screen shows.
+    /// The highlighted list or view. Nil on iPhone while the lists screen shows.
     @State private var selection: Selection?
     @State private var showsSettings: Bool
     /// New Task on the lists screen: the list starts with a row to type in.
     @State private var wantsNewTask = false
-    /// `--list` of the testing mode, until the lists are there.
-    @State private var requestedListID: String?
+    /// A search result to scroll to in its list.
+    @State private var revealedTaskID: String?
+    /// `--list` or `--view` of the testing mode, until the lists are there.
+    @State private var requested: Selection?
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
     @State private var columnVisibility = NavigationSplitViewVisibility.automatic
     @State private var hasRoomForSidebar = false
@@ -25,7 +27,7 @@ struct MainView: View {
         self.state = state
         self.openRequests = openRequests
         _showsSettings = State(initialValue: options.opensSettings)
-        _requestedListID = State(initialValue: options.listID)
+        _requested = State(initialValue: options.view.map { .view($0.id) } ?? options.listID.map(Selection.list))
     }
 
     private var pane: TaskListPane { state.primaryPane }
@@ -37,7 +39,7 @@ struct MainView: View {
         NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
             HomeScreen(
                 state: state, selection: $selection, showsSettings: $showsSettings, isSidebar: !isStack,
-                addTask: addTask
+                addTask: addTask, open: open
             )
             .navigationSplitViewColumnWidth(MainLayout.sidebarWidth)
         } detail: {
@@ -79,7 +81,7 @@ struct MainView: View {
         // `AppState` then moves to another one.
         .onChange(of: state.selection(in: pane), initial: true) { followSelection() }
         .onChange(of: state.taskLists, initial: true) {
-            openRequestedList()
+            openRequested()
             openTarget()
         }
         .onChange(of: openRequests.target) { openTarget() }
@@ -88,7 +90,7 @@ struct MainView: View {
     @ViewBuilder
     private var tasks: some View {
         if state.selection(in: pane) != nil {
-            TaskListScreen(state: state, pane: pane, wantsNewTask: $wantsNewTask)
+            TaskListScreen(state: state, pane: pane, wantsNewTask: $wantsNewTask, revealedTaskID: $revealedTaskID)
         } else if !state.isOffline, state.isLoading || state.isShowingInitialTaskLoad {
             ProgressView()
         } else if state.taskLists.isEmpty, state.isOffline || state.errorMessage != nil {
@@ -105,7 +107,7 @@ struct MainView: View {
             isLaunching = false
             // Back to where the last launch ended, unless that was the lists
             // screen, or that list is gone and another one took its place.
-            if isStack, requestedListID == nil, openRequests.target == nil, lastShown == shown.stored { selection = shown }
+            if isStack, requested == nil, openRequests.target == nil, lastShown == shown.stored { selection = shown }
         }
         // On iPhone the lists screen stays until a list is picked.
         guard !isStack || selection != nil else { return }
@@ -115,18 +117,32 @@ struct MainView: View {
     /// Into the list for new tasks, ready to type.
     private func addTask() {
         guard let list = state.newTaskList else { return }
-        pane.searchText = ""
-        // At once, so that the row opens in this list and not in the last one.
-        state.selectListWithoutRefresh(list.id, in: pane)
-        selection = .list(list.id)
+        go(to: .list(list.id))
         wantsNewTask = true
+    }
+
+    /// A search result, in its list.
+    private func open(_ found: FoundTask) {
+        revealedTaskID = found.task.id
+        go(to: .list(found.list.id))
+    }
+
+    /// At once from the saved tasks. `AppState` goes first, so that following
+    /// `selection` finds nothing to change, and a new row opens in this list
+    /// and not in the last one.
+    private func go(to target: Selection) {
+        state.showSaved(target, in: pane)
+        selection = target
+        // `selection` may be the same as before.
+        if !isStack, !hasRoomForSidebar { columnVisibility = .detailOnly }
         Task { await state.refreshTasks(in: pane) }
     }
 
-    private func openRequestedList() {
-        guard let id = requestedListID, state.taskLists.contains(where: { $0.id == id }) else { return }
-        requestedListID = nil
-        selection = .list(id)
+    private func openRequested() {
+        guard let requested, !state.taskLists.isEmpty else { return }
+        if case .list(let id) = requested, !state.taskLists.contains(where: { $0.id == id }) { return }
+        self.requested = nil
+        selection = requested
     }
 
     /// Waits for the lists, when the request launched the app. A list that is
@@ -135,6 +151,7 @@ struct MainView: View {
         guard !state.taskLists.isEmpty, let target = openRequests.take() else { return }
         switch target.selection {
         case .list(let id): guard state.taskLists.contains(where: { $0.id == id }) else { return }
+        case .view(let id): guard state.view(withID: id) != nil else { return }
         }
         showsSettings = false
         selection = target.selection

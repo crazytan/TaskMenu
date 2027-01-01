@@ -22,6 +22,8 @@ struct LaunchOptions: Equatable {
     var opensSettings = false
     /// `--list <id>`: opens that seeded list once the lists have loaded.
     var listID: String?
+    /// `--view <name>`: opens a view: today, scheduled, all or completed.
+    var view: FixedView?
 
     static let unitTestHost = LaunchOptions(isTesting: true, isSignedOut: true)
 }
@@ -42,5 +44,6 @@ extension LaunchOptions {
         hasTwoAccounts = isSecondAccountExpired || value(of: "--accounts") == "2"
         opensSettings = arguments.contains("--settings")
         listID = value(of: "--list")
+        view = value(of: "--view").flatMap { name in FixedView.allCases.first { $0.name.lowercased() == name } }
     }
 }

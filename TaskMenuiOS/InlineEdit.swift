@@ -17,6 +17,8 @@ final class InlineEdit: Identifiable {
     private(set) var parentID: String?
     /// Whether the notes have a field of their own under the title.
     var showsNotes = false
+    /// The date a new task starts with, see `FixedView.newTaskDueDate`.
+    private let firstDueDate: Date?
     /// How many tasks were added from this row. Each one moves it down.
     private(set) var addedCount = 0
 
@@ -32,26 +34,30 @@ final class InlineEdit: Identifiable {
         self.shownIn = shownIn
         self.listID = listID
         isNew = false
+        firstDueDate = nil
         editor = TaskEditor(task: task, listID: listID)
     }
 
     /// Types a new task.
-    init(newIn listID: String, parentID: String? = nil, shownIn: Selection?) {
+    init(newIn listID: String, parentID: String? = nil, dueDate: Date? = nil, shownIn: Selection?) {
         self.shownIn = shownIn
         self.listID = listID
         self.parentID = parentID
         isNew = true
-        editor = Self.blank(listID: listID)
+        firstDueDate = dueDate
+        editor = Self.blank(listID: listID, dueDate: dueDate)
     }
 
-    private static func blank(listID: String) -> TaskEditor {
-        TaskEditor(
+    private static func blank(listID: String, dueDate: Date?) -> TaskEditor {
+        let editor = TaskEditor(
             task: TaskItem(
                 id: "", title: "", notes: nil, status: .needsAction, due: nil,
                 selfLink: nil, parent: nil, position: nil, updated: nil
             ),
             listID: listID
         )
+        editor.dueDate = dueDate
+        return editor
     }
 
     /// Whether this is the row of `task`, also after Google gave it its real
@@ -99,7 +105,7 @@ final class InlineEdit: Identifiable {
             listID: listID,
             isLast: isLast
         )
-        editor = Self.blank(listID: listID)
+        editor = Self.blank(listID: listID, dueDate: firstDueDate)
         showsNotes = false
         addedCount += 1
         return true
@@ -107,27 +113,26 @@ final class InlineEdit: Identifiable {
 }
 
 extension AppState {
-    /// The list for a task added on the lists screen: the default account's
-    /// default one.
-    var newTaskList: TaskList? {
-        let accountID = accounts.first(where: \.isDefault)?.id
-        return taskLists.first { $0.accountID == accountID } ?? taskLists.first
-    }
-
     /// The lists a new task can go to here.
     func listsForNewTask(in pane: TaskListPane) -> [TaskList] { taskLists }
 
     /// Whether a task typed at the end of `pane` stays there: in Google's own
-    /// order, from top to bottom.
+    /// order, from top to bottom. In All, at the end of its list.
     func addsAtEnd(in pane: TaskListPane) -> Bool {
-        canReorderTasks(in: pane) && !pane.isSortReversed
+        canReorderWithinLists(in: pane) || (canReorderTasks(in: pane) && !pane.isSortReversed)
     }
 
     /// The new row of `pane`, under `parentID` if given; nil without a list to
-    /// add to.
+    /// add to, as in Completed.
     func newInlineEdit(in pane: TaskListPane, parentID: String? = nil) -> InlineEdit? {
-        guard let list = selectedList(in: pane) else { return nil }
-        return InlineEdit(newIn: list.id, parentID: parentID, shownIn: selection(in: pane))
+        guard fixedView(in: pane) != .completed,
+              let listID = parentID.flatMap({ self.listID(ofTaskID: $0, in: pane) })
+                ?? addTargetList(in: pane)?.id ?? selectedList(in: pane)?.id
+        else { return nil }
+        return InlineEdit(
+            newIn: listID, parentID: parentID, dueDate: fixedView(in: pane)?.newTaskDueDate(now: now),
+            shownIn: selection(in: pane)
+        )
     }
 
     /// The task a new last row would go under: the last open top-level one.
