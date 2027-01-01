@@ -28,7 +28,8 @@ It signs in with Google, shows the lists of every account and the tasks of one l
 - One window only, since `AppState` has one selected list.
 - `MainView.selection` is separate from `AppState`'s selected list: on iPhone it is nil while the lists show. It is kept in `UserDefaults` (`lastShownList`), so that the next launch opens the same place.
 - A task is added and renamed in its row. Return in a new row adds the task and starts the next one; in an existing row it saves and closes. An empty Return or a tap elsewhere closes the row, and what is still typed is saved. The row belongs to the list it was opened in, also after another list opens. While it is open rows can't be dragged.
-- `RowTitleField` is UIKit, because SwiftUI's fields let go of the keyboard at Return and lose what is typed right after.
+- `RowTitleField` is UIKit, because SwiftUI's fields let go of the keyboard at Return and lose what is typed right after. `RowNotesField`, in the same file, is too: Return on a hardware keyboard ends a `TextField`, and the list doesn't follow its last line.
+- At the largest text sizes the list takes the keyboard from the title as it draws the row again after the first letter, so the field takes it back.
 - `TaskEditor` changes only the fields the user changed, on top of the task as it is by then, in whichever list it is by then. It saves through `AppState.saveEdit`, so the change is on disk at once and a refusal waits for review.
 - New tasks go last, and in a list that ends with a task the new row can be indented under it. Google puts new tasks first, so `AppState.saveNewTask` queues the creation and a move. Under another sort, and in the demo, the task shows where the sort or Google puts it.
 - A swipe alone changes nothing: its button has to be tapped, and Delete asks. To the right are Indent and Outdent, to the left Delete.

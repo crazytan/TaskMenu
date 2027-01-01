@@ -5,6 +5,8 @@ import SwiftUI
 struct RowTitleField: UIViewRepresentable {
     @Binding var title: String
     var placeholder = ""
+    /// False while the notes have the keyboard.
+    var wantsKeyboard = true
     /// Return: true when something was added and the next one can be typed.
     let submit: () -> Bool
     /// Return with nothing to add, or Escape.
@@ -21,6 +23,7 @@ struct RowTitleField: UIViewRepresentable {
         view.onChange = { title = $0 }
         view.onReturn = submit
         view.onClose = close
+        view.wantsKeyboard = wantsKeyboard
         // Only what was not typed here, such as a change from Google: setting
         // the text upsets the keyboard.
         if view.field.text != title, view.field.markedTextRange == nil { view.show(title) }
@@ -43,6 +46,11 @@ final class RowTitleFieldView: UIView, UITextViewDelegate {
     var onChange: (String) -> Void = { _ in }
     var onReturn: () -> Bool = { false }
     var onClose: () -> Void = {}
+    /// Turning true takes the keyboard back.
+    var wantsKeyboard = true {
+        didSet { if wantsKeyboard, !oldValue { takeKeyboard(triesLeft: 20) } }
+    }
+    private var lastTyped = Date.distantPast
     private(set) var field = UITextView()
     private var spare = UITextView()
     private let placeholder = UILabel()
@@ -97,7 +105,7 @@ final class RowTitleFieldView: UIView, UITextViewDelegate {
     /// Far down a list the row is made before it is scrolled to, and the
     /// keyboard is refused until it shows, so this asks again for a second.
     private func takeKeyboard(triesLeft: Int) {
-        guard window != nil else { return }
+        guard window != nil, wantsKeyboard else { return }
         if field.becomeFirstResponder() {
             moveCursorToEnd()
         } else if triesLeft > 0 {
@@ -130,7 +138,17 @@ final class RowTitleFieldView: UIView, UITextViewDelegate {
             textView.text = textView.text.split(whereSeparator: \.isNewline).joined(separator: " ")
         }
         textChanged()
+        lastTyped = Date()
         onChange(textView.text)
+    }
+
+    /// At the largest text sizes the list can take the keyboard away as it
+    /// draws the row again after a letter.
+    func textViewDidEndEditing(_ textView: UITextView) {
+        guard textView === field, Date().timeIntervalSince(lastTyped) < 0.5 else { return }
+        DispatchQueue.main.async { [self] in
+            if window != nil, wantsKeyboard, textView === field { field.becomeFirstResponder() }
+        }
     }
 
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText: String) -> Bool {
@@ -159,4 +177,75 @@ final class RowTitleFieldView: UIView, UITextViewDelegate {
     }
 
     @objc private func escape() { onClose() }
+}
+
+/// The notes under it. UIKit too: a hardware keyboard's Return ends SwiftUI's
+/// `TextField`, whose last line the list doesn't follow either, and its
+/// `TextEditor` loses letters typed just before the notes close.
+struct RowNotesField: UIViewRepresentable {
+    @Binding var notes: String
+
+    func makeUIView(context: Context) -> RowNotesFieldView {
+        let view = RowNotesFieldView()
+        view.text = notes
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return view
+    }
+
+    func updateUIView(_ view: RowNotesFieldView, context: Context) {
+        view.onChange = { notes = $0 }
+        if view.text != notes, view.markedTextRange == nil { view.text = notes }
+        view.placeholder.isHidden = !notes.isEmpty
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: RowNotesFieldView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width > 0, width.isFinite else { return nil }
+        let height = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        return CGSize(width: width, height: height.rounded(.up))
+    }
+}
+
+final class RowNotesFieldView: UITextView, UITextViewDelegate {
+    var onChange: (String) -> Void = { _ in }
+    let placeholder = UILabel()
+
+    init() {
+        super.init(frame: .zero, textContainer: nil)
+        font = .preferredFont(forTextStyle: .subheadline)
+        adjustsFontForContentSizeCategory = true
+        textColor = .secondaryLabel
+        backgroundColor = .clear
+        // The list scrolls instead, and follows the cursor.
+        isScrollEnabled = false
+        textContainerInset = .zero
+        textContainer.lineFragmentPadding = 0
+        accessibilityLabel = "Notes"
+        delegate = self
+        placeholder.text = "Notes"
+        placeholder.font = font
+        placeholder.adjustsFontForContentSizeCategory = true
+        placeholder.textColor = .placeholderText
+        placeholder.isAccessibilityElement = false
+        addSubview(placeholder)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        placeholder.frame = CGRect(origin: .zero, size: placeholder.intrinsicContentSize)
+    }
+
+    /// Opening the notes is to type in them.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { becomeFirstResponder() }
+    }
+
+    func textViewDidChange(_ textView: UITextView) {
+        placeholder.isHidden = !text.isEmpty
+        invalidateIntrinsicContentSize()
+        onChange(text)
+    }
 }

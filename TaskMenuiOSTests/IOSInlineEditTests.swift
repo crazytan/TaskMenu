@@ -354,6 +354,74 @@ final class IOSInlineEditTests: XCTestCase {
         }
     }
 
+    private func showWindow(_ views: UIView...) throws -> UIWindow {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 300, height: 200)
+        window.makeKeyAndVisible()
+        for (index, view) in views.enumerated() {
+            view.frame = CGRect(x: 0, y: index * 50, width: 300, height: 40)
+            window.addSubview(view)
+        }
+        return window
+    }
+
+    /// At the largest text sizes the list takes it away as it draws the row
+    /// again.
+    func testTheKeyboardTakenAwayAfterALetterComesBack() async throws {
+        let view = RowTitleFieldView(text: "Mik")
+        let window = try showWindow(view)
+        defer { window.isHidden = true }
+        view.field.selectedRange = NSRange(location: 2, length: 0)
+        view.field.insertText("l")
+        XCTAssertTrue(view.field.resignFirstResponder())
+        for _ in 0..<40 where !view.field.isFirstResponder { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertTrue(view.field.isFirstResponder)
+        XCTAssertEqual(view.field.selectedRange.location, 3, "where it was typed")
+
+        // Put away later, such as with the iPad's own key, it stays away.
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertTrue(view.field.resignFirstResponder())
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(view.field.isFirstResponder)
+    }
+
+    func testTheNotesTakeTheKeyboardAndGiveItBack() async throws {
+        let title = RowTitleFieldView(text: "Milk")
+        let notes = RowNotesFieldView()
+        let window = try showWindow(title)
+        defer { window.isHidden = true }
+        title.field.insertText("!")
+        title.wantsKeyboard = false
+        notes.frame = CGRect(x: 0, y: 50, width: 300, height: 40)
+        window.addSubview(notes)
+        XCTAssertTrue(notes.isFirstResponder)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(notes.isFirstResponder, "the title doesn't take it back")
+
+        notes.removeFromSuperview()
+        title.wantsKeyboard = true
+        for _ in 0..<40 where !title.field.isFirstResponder { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertTrue(title.field.isFirstResponder)
+    }
+
+    /// The list makes room for every line, and so follows the cursor.
+    func testTheNotesGrowWithTheirLines() throws {
+        let view = RowNotesFieldView()
+        var typed = ""
+        view.onChange = { typed = $0 }
+        let window = try showWindow(view)
+        defer { window.isHidden = true }
+        func height() -> CGFloat { view.sizeThatFits(CGSize(width: 300, height: CGFloat.greatestFiniteMagnitude)).height }
+        let empty = height()
+        XCTAssertFalse(view.placeholder.isHidden)
+        for text in ["One", "\n", "Two", "\n", "Three"] { view.insertText(text) }
+        XCTAssertEqual(typed, "One\nTwo\nThree")
+        XCTAssertTrue(view.placeholder.isHidden)
+        XCTAssertGreaterThan(height(), empty * 2.5)
+        XCTAssertFalse(view.isScrollEnabled)
+    }
+
     func testPastedLinesBecomeOne() {
         let view = RowTitleFieldView(text: "")
         view.field.text = "Milk\nBread\n"
