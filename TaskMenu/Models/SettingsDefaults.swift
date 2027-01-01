@@ -39,31 +39,34 @@ enum SettingsDefaults {
 
     static let taskTitle = "Defaults"
 
-    /// Every line is a comment: it only shows people what they can change.
+    /// It only shows people what they can change, each default on a line that
+    /// starts with #. No space after the #: TaskMenu would show a heading.
+    /// A task with a line that starts with "View:" or a setting's name can be
+    /// read as settings, so no other line here may.
     /// The same in every build, or two of them would keep rewriting it.
     static let taskNotes: String = {
+        let commented = { (lines: [String]) in lines.map { $0.isEmpty ? "" : "#\($0)" }.joined(separator: "\n") }
         let views = viewsText.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
             .filter { !SettingsText.isComment($0) && SettingsSyncNotes.name(of: $0) != "id" }
-            .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         let settings = [SettingsSyncPage.allDevices, .macs].map { page in
-            ([page.title] + SettingsText.lines(of: Self.settings, in: page)).joined(separator: "\n")
+            "In the task \u{201C}\(page.title)\u{201D}\n" + commented(SettingsText.lines(of: Self.settings, in: page))
         }
-        let text = """
+        return """
             Version \(version)
             TaskMenu writes this task and ignores what it says.
 
-            These are the views it comes with. To change one, copy its lines to a new task in this list, without \
-            the #. Your view then stays as it is when TaskMenu is updated. Delete that task to get the default back.
+            These are the views it comes with. To change one, copy its lines to the notes of a new task in this list, \
+            without the #. Keep the name after View: as it is, because it says which view you change; with another name \
+            you make a new view. Your view then stays as it is when TaskMenu is updated. Delete that task to get the \
+            default back.
 
-            \(views)
+            \(commented(views).trimmingCharacters(in: .whitespacesAndNewlines))
 
-            These are the settings it comes with. To change one here, copy its line to a task with the name above it, \
-            without the #. The settings you change in TaskMenu get there by themselves.
+            These are the settings it comes with. To change one here, copy its line to the task named above it \
+            (make that task if it isn't there), without the #. The settings you change in TaskMenu get there by themselves.
 
             \(settings.joined(separator: "\n\n"))
             """
-        return text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-            .map { $0.isEmpty ? "#" : "# \($0)" }.joined(separator: "\n")
     }()
 
     /// The version a "Defaults" task was written by; nil for any other task,
@@ -72,8 +75,8 @@ enum SettingsDefaults {
         guard SettingsText.folded(task.title) == SettingsText.folded(taskTitle),
               let first = SettingsSyncNotes.lines(of: task.notes ?? "").first
         else { return nil }
-        let words = first.split(whereSeparator: \.isWhitespace)
-        guard words.count == 3, words[0] == "#", words[1] == "Version" else { return nil }
-        return Int(words[2])
+        let words = first.drop { $0 == "#" || $0.isWhitespace }.split(whereSeparator: \.isWhitespace)
+        guard words.count == 2, words[0] == "Version" else { return nil }
+        return Int(words[1])
     }
 }
