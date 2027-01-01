@@ -4,6 +4,7 @@ import SwiftUI
 /// other on iPhone.
 struct MainView: View {
     let state: AppState
+    let openRequests: OpenRequests
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// The highlighted list or view. Nil on iPhone while the lists screen shows.
     @State private var selection: Selection?
@@ -22,8 +23,9 @@ struct MainView: View {
     /// Until the lists are there for the first time.
     @State private var isLaunching = true
 
-    init(state: AppState, options: LaunchOptions) {
+    init(state: AppState, options: LaunchOptions, openRequests: OpenRequests) {
         self.state = state
+        self.openRequests = openRequests
         _showsSettings = State(initialValue: options.opensSettings)
         _requested = State(initialValue: options.view.map { .view($0.id) } ?? options.listID.map(Selection.list))
     }
@@ -78,7 +80,11 @@ struct MainView: View {
         // The list on screen can go away (deleted elsewhere, account removed);
         // `AppState` then moves to another one.
         .onChange(of: state.selection(in: pane), initial: true) { followSelection() }
-        .onChange(of: state.taskLists, initial: true) { openRequested() }
+        .onChange(of: state.taskLists, initial: true) {
+            openRequested()
+            openTarget()
+        }
+        .onChange(of: openRequests.target) { openTarget() }
     }
 
     @ViewBuilder
@@ -101,7 +107,7 @@ struct MainView: View {
             isLaunching = false
             // Back to where the last launch ended, unless that was the lists
             // screen, or that list is gone and another one took its place.
-            if isStack, requested == nil, lastShown == shown.stored { selection = shown }
+            if isStack, requested == nil, openRequests.target == nil, lastShown == shown.stored { selection = shown }
         }
         // On iPhone the lists screen stays until a list is picked.
         guard !isStack || selection != nil else { return }
@@ -137,6 +143,18 @@ struct MainView: View {
         if case .list(let id) = requested, !state.taskLists.contains(where: { $0.id == id }) { return }
         self.requested = nil
         selection = requested
+    }
+
+    /// Waits for the lists, when the request launched the app. A list that is
+    /// gone by now opens nothing.
+    private func openTarget() {
+        guard !state.taskLists.isEmpty, let target = openRequests.take() else { return }
+        switch target.selection {
+        case .list(let id): guard state.taskLists.contains(where: { $0.id == id }) else { return }
+        case .view(let id): guard state.view(withID: id) != nil else { return }
+        }
+        showsSettings = false
+        selection = target.selection
     }
 }
 

@@ -7,7 +7,7 @@ Entry point for coding agents working on TaskMenu. Keep this file short and repo
 - Native macOS menu bar app for Google Tasks, and an iPhone and iPad app over the same code.
 - Swift 6, AppKit UI, macOS 14.4+, `@Observable`, strict concurrency.
 - XcodeGen build graph targeting Xcode 26.4 project settings: edit `project.yml`, then regenerate `TaskMenu.xcodeproj`.
-- Targets: `TaskMenu`, `TaskMenuWidget` and `TaskMenuTests` for the Mac, `TaskMenuiOS` (SwiftUI, iOS 17.4+) and `TaskMenuiOSTests` for iPhone and iPad, plus `TaskMenuShared`, which only checks that the widget's code compiles for iOS too. The iOS targets take every file in `Models/`, `Services/`, `Utilities/` and `WidgetSupport/` except those excluded in `project.yml`.
+- Targets: `TaskMenu`, `TaskMenuWidget` and `TaskMenuTests` for the Mac, `TaskMenuiOS` (SwiftUI, iOS 17.4+), `TaskMenuiOSWidget` and `TaskMenuiOSTests` for iPhone and iPad. The iOS app takes every file in `Models/`, `Services/`, `Utilities/` and `WidgetSupport/` except those excluded in `project.yml`.
 - Two XcodeGen specs: `project.yml` makes the checked-in `TaskMenu.xcodeproj` (development and the Mac App Store, no updater), and `project-direct.yml` adds Sparkle and `DIRECT_DOWNLOAD_BUILD` and makes the gitignored `TaskMenuDirect.xcodeproj` (the DMG). App Review guideline 2.4.5(vii) forbids an updater in the App Store build, so update code stays behind `#if DIRECT_DOWNLOAD_BUILD`.
 - Configurations: `Debug`, `Release` (direct-download DMG), and `AppStore`. Only `AppStore` defines `APP_STORE_BUILD`.
 - Tips: both versions have the same Support window. `DIRECT_DOWNLOAD_BUILD` makes it link to Buy Me a Coffee; without it, tips are In-App Purchases (guideline 3.1.1) and StoreKit is linked. Changes near updates or tips must keep both variants building; see `docs/RELEASING.md`.
@@ -23,6 +23,7 @@ Entry point for coding agents working on TaskMenu. Keep this file short and repo
 - `TaskMenu/Utilities/README.md` - constants, OAuth config values, and date formatting expectations.
 - `TaskMenu/Resources/README.md` - Info.plist, entitlements, URL schemes, app icons, and generated asset notes.
 - `TaskMenuiOS/README.md` - the iPhone and iPad app: screens, launch code, testing switches.
+- `TaskMenuiOSWidget/README.md` - its widget.
 - `TaskMenuiOSTests/README.md` - its tests.
 - `TaskMenuTests/README.md` - unit-test map, test doubles, and focused test selection.
 - `AppStorePreviews/README.md` - generated marketing/App Store preview assets.
@@ -71,13 +72,9 @@ xcodebuild build -project TaskMenu.xcodeproj -scheme "TaskMenu (App Store)" \
   -configuration AppStore \
   -destination "platform=macOS"
 
-# The iPhone and iPad app. Needed when a change touches TaskMenuiOS or the folders it shares.
+# The iPhone and iPad app. Needed when a change touches TaskMenuiOS, TaskMenuWidget or the folders they share.
 xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenuiOS \
   -destination "platform=iOS Simulator,name=<an installed iPhone>"
-
-# The widget's code for iOS. Needed when a change touches TaskMenuWidget.
-xcodebuild build -project TaskMenu.xcodeproj -scheme "TaskMenu (iOS check)" \
-  -destination "generic/platform=iOS Simulator" CODE_SIGNING_ALLOWED=NO
 
 # The direct download, with Sparkle. Needed when a change touches updates.
 xcodegen generate --spec project-direct.yml
