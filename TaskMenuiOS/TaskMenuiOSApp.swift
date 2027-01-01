@@ -4,6 +4,7 @@ import UserNotifications
 @main
 struct TaskMenuiOSApp: App {
     @State private var state: AppState
+    @State private var keys = KeyCommands()
     private let options: LaunchOptions
     private let isLive: Bool
     private let metricKitService: MetricKitService?
@@ -36,7 +37,9 @@ struct TaskMenuiOSApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(state: state, options: options, openRequests: openRequests, checkSignIn: checkSignIn)
+                .environment(keys)
         }
+        .commands { TaskCommands(keys: keys) }
         .backgroundTask(.appRefresh(BackgroundRefresh.identifier)) { [state] in
             await BackgroundRefresh.run(state)
         }

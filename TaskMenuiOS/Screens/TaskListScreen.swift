@@ -5,20 +5,29 @@ struct TaskListScreen: View {
     let state: AppState
     @Bindable var pane: TaskListPane
     let openTask: OpenTask
+    let picks: TaskPicks
     /// The task whose details are open.
     @Binding var selectedTaskID: String?
     /// Set to start typing a new task as soon as the list is there.
     @Binding var wantsNewTask: Bool
     /// Set to scroll to a task as soon as the list is there.
     @Binding var revealedTaskID: String?
+    /// Of two lists, the one used last gets the keys.
+    var takesKeys = true
+    /// Set where a second list has room.
+    var showsTwoLists: Binding<Bool>?
+    /// Set with two lists on screen: the title then picks what this one shows.
+    var choose: ((Selection) -> Void)?
     @AppStorage("showsCompletedTasks") private var listsShowCompleted = true
     /// Whether the completed tasks show at the end.
     @AppStorage("expandsCompletedTasks") private var keepsCompletedExpanded = false
     /// The list whose completed tasks opened to scroll to one of them.
     @State private var expandedToReveal: Selection?
-    @State private var taskToDelete: TaskItem?
+    @State private var tasksToDelete: [TaskItem] = []
     @State private var isSearchOpen = false
+    @Environment(KeyCommands.self) private var keys: KeyCommands?
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.windowWidth) private var windowWidth
     /// The rows as just dropped, for one update. The list shows that order by
     /// itself and only leaves it when its data changes, so a refused drop
     /// would stay on screen.
@@ -57,8 +66,11 @@ struct TaskListScreen: View {
     var body: some View {
         let held = tickPause.rows(for: TickPause.Shown(state: state, pane: pane, showsCompleted: showsCompleted))
         let rows = held ?? TaskRows(state: state, pane: pane, showsCompleted: showsCompleted)
-        let list = laidOut(list(rows, isHeld: held != nil))
-        withSheets(withBars(followingChanges(list, isEmpty: rows.isEmpty)))
+        // A search shows every match.
+        let active = pane.isSearching ? rows.active : rows.active(folding: pane.collapsedTaskIDs)
+        let shown = active.map(\.task) + (expandsCompleted || pane.isSearching ? rows.completed.map(\.task) : [])
+        let list = laidOut(list(rows, active: active, isHeld: held != nil))
+        withSheets(withBars(followingChanges(list, isEmpty: rows.isEmpty), shown: shown))
     }
 
     // `body` in parts: in one piece it takes the compiler too long.
@@ -97,14 +109,23 @@ struct TaskListScreen: View {
             .overlay { if isEmpty, edit == nil { emptyState } }
     }
 
-    private func withBars(_ content: some View) -> some View {
+    private func withBars(_ content: some View, shown: [TaskItem]) -> some View {
         content
             .refreshable { await state.refreshShownList(in: pane) }
             .searchable(text: $pane.searchText, isPresented: $isSearchOpen, prompt: fixedView == nil ? "Search this list" : "Search this view")
-            .navigationTitle(isTitleHidden ? title : "")
+            // With two lists the title is also the menu of lists.
+            .navigationTitle(
+                picks.isSelecting ? selectionTitle(shown) : (choose != nil || isTitleHidden ? title : "")
+            )
+            .navigationBarBackButtonHidden(picks.isSelecting)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { toolbarItems }
-            .safeAreaInset(edge: .bottom) { bottomBar }
+            .modifier(TitleMenu(state: state, pane: pane, choose: choose))
+            .onChange(of: selectedTaskID) { if selectedTaskID != nil { picks.clear() } }
+            .onChange(of: keys?.pressCount) { performKeys(on: shown) }
+            .onChange(of: picks.wantsCursor) { picks.placeCursor(in: shown.map(\.id)) }
+            .toolbar { toolbar(shown) }
+            .safeAreaInset(edge: .bottom) { bottomBar(shown) }
+            .holdsLayout(while: !tasksToDelete.isEmpty || edit != nil || selectedTaskID != nil)
     }
 
     private func withSheets(_ content: some View) -> some View {
@@ -126,20 +147,23 @@ struct TaskListScreen: View {
                     .presentationCompactAdaptation(.sheet)
             }
             .deleteConfirmation(
-                of: [taskToDelete].compactMap { $0 },
-                haveSubtasks: taskToDelete.map { task in
+                of: tasksToDelete,
+                haveSubtasks: tasksToDelete.contains { task in
                     state.listID(ofTaskID: task.id, in: pane).map { !state.subtasks(of: task.id, inList: $0).isEmpty } ?? false
-                } ?? false,
-                isPresented: Binding { taskToDelete != nil } set: { if !$0 { taskToDelete = nil } }
-            ) { [taskToDelete] in
+                },
+                isPresented: Binding { !tasksToDelete.isEmpty } set: { if !$0 { tasksToDelete = [] } }
+            ) { [tasksToDelete] in
+                if picks.isSelecting { withAnimation { picks.clear() } }
                 openTask.save(in: state)
-                if let taskToDelete { await state.deleteTask(taskToDelete, in: pane) }
+                if tasksToDelete.count == 1 {
+                    await state.deleteTask(tasksToDelete[0], in: pane)
+                } else {
+                    await state.deleteTasks(tasksToDelete, in: pane)
+                }
             }
     }
 
-    private func list(_ rows: TaskRows, isHeld: Bool) -> some View {
-        // A search shows every match.
-        let active = pane.isSearching ? rows.active : rows.active(folding: pane.collapsedTaskIDs)
+    private func list(_ rows: TaskRows, active: [TaskListTaskEntry], isHeld: Bool) -> some View {
         let parentIDs = pane.isSearching ? [] : rows.parentIDs
         let sections = TaskSection.make(
             droppedRows ?? active, in: fixedView, now: now,
@@ -160,7 +184,7 @@ struct TaskListScreen: View {
                         }
                     }
                     // While typing the rows are not in their places.
-                    .onMove(perform: canDrag && edit == nil
+                    .onMove(perform: canDrag && edit == nil && !picks.isSelecting
                         ? { source, offset in
                             move(
                                 active, from: IndexSet(source.map { $0 + section.start }),
@@ -175,6 +199,9 @@ struct TaskListScreen: View {
                         ForEach(rows.completed, id: \.task.id) { row($0, id: $0.task.id, heading: nil, isParent: false) }
                     }
                 }
+            }
+            .onChange(of: picks.cursor) {
+                if let cursor = picks.cursor { withAnimation { proxy.scrollTo(state.firstID(ofTask: cursor)) } }
             }
             // Known once the list on screen is the task's own.
             .onChange(of: revealedTaskID.flatMap { id in pane.tasks.first { $0.id == id } }, initial: true) { _, task in
@@ -200,22 +227,49 @@ struct TaskListScreen: View {
     // MARK: - Bars
 
     @ToolbarContentBuilder
-    private var toolbarItems: some ToolbarContent {
-        if edit != nil {
+    private func toolbar(_ shown: [TaskItem]) -> some ToolbarContent {
+        if picks.isSelecting {
+            ToolbarItem(placement: .topBarLeading) {
+                let all = Set(shown.map(\.id))
+                let hasAll = !all.isEmpty && all.isSubset(of: picks.ids)
+                Button(hasAll ? "Deselect All" : "Select All") { picks.startSelecting(hasAll ? [] : all) }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Done") { withAnimation { picks.clear() } }
+            }
+        } else if edit != nil {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Done", systemImage: "checkmark") { endEditing() }
             }
-        } else if fixedView == nil {
+        } else {
             ToolbarItem(placement: .primaryAction) {
-                ListMenu(state: state, pane: pane, showsCompleted: $listsShowCompleted)
+                if fixedView == nil {
+                    ListMenu(
+                        state: state, pane: pane, showsCompleted: $listsShowCompleted, showsTwoLists: showsTwoLists,
+                        select: select
+                    )
+                } else {
+                    ViewMenu(showsTwoLists: showsTwoLists, select: select)
+                }
             }
         }
     }
 
-    /// New Task, or the buttons for the row being typed in.
+    /// New Task, the buttons for the row being typed in, or the actions on the
+    /// selected tasks.
     @ViewBuilder
-    private var bottomBar: some View {
-        if let edit {
+    private func bottomBar(_ shown: [TaskItem]) -> some View {
+        if picks.isSelecting {
+            let tasks = picks.targets(in: shown, openTask: nil)
+            SelectionBar(tasks: tasks, destinations: destinations(for: tasks)) { done in
+                withAnimation { picks.clear() }
+                Task { await state.setTasksCompleted(done, tasks, in: pane) }
+            } move: { list in
+                move(tasks, to: list)
+            } delete: {
+                tasksToDelete = tasks
+            }
+        } else if let edit {
             editBar(edit)
         } else if fixedView != .completed {
             HStack {
@@ -247,15 +301,15 @@ struct TaskListScreen: View {
     }
 
     /// Beside the start of the open task's row, so that its title stays in
-    /// sight; to the left of the row where there is no room for that.
+    /// sight; to the left of the row where there is no room for that, as in the
+    /// right one of two lists.
     private var detailsPlace: (anchor: CGRect, opensRight: Bool) {
         // `frames` is not observed: this has the details follow their row.
         _ = openRowFrame
         guard var row = openTaskID.flatMap({ frames.byRow[$0] }) else {
             return (CGRect(x: 0, y: 0, width: 200, height: 60), true)
         }
-        // This screen ends where the window does.
-        let room = frame.maxX - row.minX - Self.detailsWidth - 40
+        let room = windowWidth - row.minX - Self.detailsWidth - 40
         let opensRight = room >= 160
         if opensRight { row.size.width = min(row.width, room) }
         return (row.offsetBy(dx: -frame.minX, dy: -frame.minY), opensRight)
@@ -285,6 +339,7 @@ struct TaskListScreen: View {
     private func startEditing(_ task: TaskItem) {
         guard edit?.edits(task.id, in: state) != true else { return }
         endEditing()
+        picks.clear()
         guard let listID = state.listID(ofTaskID: task.id, in: pane) else { return }
         edit = InlineEdit(task: task, listID: listID, shownIn: state.selection(in: pane))
     }
@@ -293,6 +348,7 @@ struct TaskListScreen: View {
 
     private func startNewTask(under parent: TaskItem?) {
         endEditing()
+        picks.clear()
         // A search could hide the new task at once.
         if !pane.searchText.isEmpty { pane.searchText = "" }
         isSearchOpen = false
@@ -368,22 +424,85 @@ struct TaskListScreen: View {
         return EditBar.Indentation(isOut: command == .moveOutOfParent) { move(task, by: command) }
     }
 
+    // MARK: - Selecting
+
+    private func selectionTitle(_ rows: [TaskItem]) -> String {
+        let count = picks.targets(in: rows, openTask: nil).count
+        return count == 0 ? "Select Tasks" : "\(count) selected"
+    }
+
+    private func select() {
+        endEditing()
+        withAnimation { picks.startSelecting() }
+    }
+
+    /// None for subtasks alone, which only move with their parent.
+    private func destinations(for tasks: [TaskItem]) -> [TaskList] {
+        state.moveDestinationLists(for: tasks, in: pane)
+    }
+
+    private func move(_ tasks: [TaskItem], to list: TaskList) {
+        withAnimation { picks.clear() }
+        openTask.save(in: state)
+        Task { await state.moveTasks(tasks, toList: list.id, from: pane) }
+    }
+
+    // MARK: - Keyboard
+
+    private func performKeys(on rows: [TaskItem]) {
+        guard takesKeys, let keys else { return }
+        for command in keys.take(where: { !$0.isForMainScreen }) { perform(command, on: rows) }
+    }
+
+    private func perform(_ command: KeyCommand, on rows: [TaskItem]) {
+        let tasks = picks.targets(in: rows, openTask: selectedTaskID)
+        switch command {
+        case .newTask: startNewTask()
+        case .search: isSearchOpen = true
+        case .refresh: Task { await state.refreshShownList(in: pane) }
+        case .previousTask: picks.moveCursor(by: -1, in: rows.map(\.id), openTask: selectedTaskID)
+        case .nextTask: picks.moveCursor(by: 1, in: rows.map(\.id), openTask: selectedTaskID)
+        case .open: if tasks.count == 1 { selectedTaskID = tasks[0].id }
+        case .toggleDone:
+            if picks.isSelecting {
+                let done = marksDone(tasks)
+                Task { await state.setTasksCompleted(done, tasks, in: pane) }
+            } else {
+                tasks.forEach(toggle)
+            }
+        case .delete: tasksToDelete = tasks
+        case .selectAll:
+            endEditing()
+            withAnimation { picks.startSelecting(Set(rows.map(\.id))) }
+        case .endSelection: withAnimation { picks.clear() }
+        default:
+            guard let move = command.move, tasks.count == 1, canUseMoveCommands, applies(move, to: tasks[0]) else { return }
+            self.move(tasks[0], by: move)
+        }
+    }
+
+    private func toggle(_ task: TaskItem) {
+        tickPause.toggle(task, in: state, pane: pane, showsCompleted: showsCompleted)
+    }
+
     // MARK: - Headers
 
     /// The title and, under it, whose list this is, in the list itself.
     private var header: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.largeTitle.bold())
-                .foregroundStyle(fixedView?.color ?? .primary)
-                .accessibilityAddTraits(.isHeader)
-                .onGeometryChange(for: Bool.self) { $0.frame(in: .named(Self.space)).maxY < 0 } action: {
-                    isTitleHidden = $0
-                }
-                // The list lets go of the row once it is out of sight, and
-                // of all rows when another screen covers it.
-                .onAppear { isTitleHidden = false }
-                .onDisappear { isTitleHidden = true }
+            if choose == nil {
+                Text(title)
+                    .font(.largeTitle.bold())
+                    .foregroundStyle(fixedView?.color ?? .primary)
+                    .accessibilityAddTraits(.isHeader)
+                    .onGeometryChange(for: Bool.self) { $0.frame(in: .named(Self.space)).maxY < 0 } action: {
+                        isTitleHidden = $0
+                    }
+                    // The list lets go of the row once it is out of sight, and
+                    // of all rows when another screen covers it.
+                    .onAppear { isTitleHidden = false }
+                    .onDisappear { isTitleHidden = true }
+            }
             if state.hasSeveralAccounts, let account {
                 Text(account.displayName).font(.subheadline).foregroundStyle(.secondary)
             }
@@ -444,8 +563,10 @@ struct TaskListScreen: View {
         let task = entry.task
         let edited = edit?.edits(task.id, in: state) == true ? edit : nil
         return rowLayout(id: id, indentLevel: entry.indentLevel) {
-            TaskCheckbox(task: task, isSubtask: entry.indentLevel > 0) {
-                tickPause.toggle(task, in: state, pane: pane, showsCompleted: showsCompleted)
+            if picks.isSelecting {
+                SelectionMark(isSelected: picks.isPicked(task.id), isSubtask: entry.indentLevel > 0)
+            } else {
+                TaskCheckbox(task: task, isSubtask: entry.indentLevel > 0) { toggle(task) }
             }
         } text: {
             if let edited {
@@ -476,10 +597,22 @@ struct TaskListScreen: View {
                 }
             }
         }
+        // Takes every tap on the row, also on links and arrows.
+        .overlay {
+            if picks.isSelecting {
+                Color.clear.contentShape(.rect)
+                    .onTapGesture { picks.toggle(task.id) }
+                    .accessibilityElement()
+                    .accessibilityLabel(task.title)
+                    .accessibilityAddTraits(picks.isPicked(task.id) ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityAction(.default) { picks.toggle(task.id) }
+            }
+        }
+        .listRowBackground(picks.isPicked(task.id) ? Color.accentColor.opacity(0.16) : nil)
         .moveDisabled(task.isCompleted)
         // Neither swipe does anything until its button is tapped.
         .swipeActions(edge: .leading, allowsFullSwipe: false) {
-            if let command = indentCommand(for: task) {
+            if !picks.isSelecting, let command = indentCommand(for: task) {
                 Button(
                     command == .makeSubtask ? "Indent" : "Outdent",
                     systemImage: command == .makeSubtask ? "increase.indent" : "decrease.indent"
@@ -490,15 +623,17 @@ struct TaskListScreen: View {
         // No destructive role: that would take the row away before the question
         // is answered.
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button("Delete", systemImage: "trash") { taskToDelete = task }.tint(.red)
-            Button("Details", systemImage: "info.circle") { openDetails(of: task) }.tint(Color(.systemGray))
+            if !picks.isSelecting {
+                Button("Delete", systemImage: "trash") { tasksToDelete = [task] }.tint(.red)
+                Button("Details", systemImage: "info.circle") { openDetails(of: task) }.tint(Color(.systemGray))
+            }
         }
-        .contextMenu { if edited == nil { menu(for: entry) } }
+        .contextMenu { if !picks.isSelecting, edited == nil { menu(for: entry) } }
     }
 
     private func newTaskRow(_ edit: InlineEdit) -> some View {
         rowLayout(id: TaskListRow.newTaskID, indentLevel: edit.parentID == nil ? 0 : 1) {
-            NewTaskMark(isSubtask: edit.parentID != nil)
+            SelectionMark(isSelected: false, isSubtask: edit.parentID != nil)
         } text: {
             editedText(edit, task: edit.editor.original, listTag: nil)
         } end: {
@@ -604,7 +739,7 @@ struct TaskListScreen: View {
             }
         }
         Divider()
-        Button("Delete…", systemImage: "trash", role: .destructive) { taskToDelete = task }
+        Button("Delete…", systemImage: "trash", role: .destructive) { tasksToDelete = [task] }
     }
 
     // MARK: - Moving
@@ -684,6 +819,41 @@ private final class RowFrames {
     /// In the window: in the list's own space, a tap and a row differ by the
     /// height of the bar above.
     var byRow: [String: CGRect] = [:]
+}
+
+/// The views and lists under the title of one of two lists.
+private struct TitleMenu: ViewModifier {
+    let state: AppState
+    let pane: TaskListPane
+    let choose: ((Selection) -> Void)?
+
+    func body(content: Content) -> some View {
+        if let choose {
+            content.toolbarTitleMenu {
+                Picker("Views", selection: selection(choose)) {
+                    ForEach(FixedView.allCases, id: \.self) {
+                        Label($0.name, systemImage: $0.symbolName).tag(Selection.view($0.id) as Selection?)
+                    }
+                }
+                .pickerStyle(.inline)
+                ForEach(ListSections.make(taskLists: state.taskLists, accounts: state.accounts)) { section in
+                    // This menu shows no headings, so the account goes with the name.
+                    Picker(section.title ?? "Lists", selection: selection(choose)) {
+                        ForEach(section.lists) { list in
+                            Text(state.titleWithAccount(of: list)).tag(Selection.list(list.id) as Selection?)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                }
+            }
+        } else {
+            content
+        }
+    }
+
+    private func selection(_ choose: @escaping (Selection) -> Void) -> Binding<Selection?> {
+        Binding { state.selection(in: pane) } set: { if let selection = $0 { choose(selection) } }
+    }
 }
 
 private extension FixedViewHeading? {

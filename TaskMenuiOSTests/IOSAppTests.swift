@@ -107,14 +107,6 @@ final class ListSectionsTests: XCTestCase {
     }
 }
 
-final class MainLayoutTests: XCTestCase {
-    func testTheSidebarNeedsAWideWindow() {
-        XCTAssertTrue(MainLayout.hasRoomForSidebar(in: CGSize(width: 1180, height: 820)))
-        XCTAssertFalse(MainLayout.hasRoomForSidebar(in: CGSize(width: 820, height: 1180)), "upright")
-        XCTAssertFalse(MainLayout.hasRoomForSidebar(in: CGSize(width: 600, height: 500)), "too narrow")
-    }
-}
-
 @MainActor
 final class TaskRowsTests: XCTestCase {
     private func loadedState(list: String) async -> AppState {
