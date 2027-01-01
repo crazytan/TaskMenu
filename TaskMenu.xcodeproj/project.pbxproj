@@ -479,6 +479,7 @@
 		2132C0C9C496BC887ACF1D16 /* TaskMenuMainMenuTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskMenuMainMenuTests.swift; sourceTree = "<group>"; };
 		21A767E5ED4B21B49FCBF9A9 /* IOSWidgetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSWidgetTests.swift; sourceTree = "<group>"; };
 		220E8145372B626FB6D267C7 /* MetricKitService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetricKitService.swift; sourceTree = "<group>"; };
+		22C2FBA14B47F88C34A91663 /* BuildConfig.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = BuildConfig.xcconfig; sourceTree = "<group>"; };
 		22F7972F03F0E01D5A04E95D /* TaskMenuiOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = TaskMenuiOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		23F4E98DD803DBE92AE82B7B /* PendingMarkerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PendingMarkerTests.swift; sourceTree = "<group>"; };
 		246C75CF9B4CE92C49A9A967 /* TaskListContentAppKitView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskListContentAppKitView.swift; sourceTree = "<group>"; };
@@ -692,7 +693,6 @@
 		F65DF3D7628DFC8CC420B342 /* TaskDragging.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskDragging.swift; sourceTree = "<group>"; };
 		F6BF063AE5CE68556E9C36FC /* AlertServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertServiceTests.swift; sourceTree = "<group>"; };
 		F6FCE83914D5D0AAA8EE92EB /* GoogleAccountSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoogleAccountSession.swift; sourceTree = "<group>"; };
-		F737CD430E50F5BCD286C58C /* BuildConfig.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = BuildConfig.xcconfig; sourceTree = "<group>"; };
 		F77677BDAE588F7BE307E34E /* TaskMoveCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskMoveCommand.swift; sourceTree = "<group>"; };
 		F82AF55CA1F47E671F3AA9D8 /* TaskListScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskListScreen.swift; sourceTree = "<group>"; };
 		F95C19C85283A3D88C90D6FF /* SettingsGlobalShortcutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsGlobalShortcutTests.swift; sourceTree = "<group>"; };
@@ -701,6 +701,15 @@
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
+		02C7954B6F0AE7D4B33301DC /* TaskMenu */ = {
+			isa = PBXGroup;
+			children = (
+				22C2FBA14B47F88C34A91663 /* BuildConfig.xcconfig */,
+			);
+			name = TaskMenu;
+			path = .;
+			sourceTree = "<group>";
+		};
 		141A484087CC4923B5F2371C /* Resources */ = {
 			isa = PBXGroup;
 			children = (
@@ -951,15 +960,6 @@
 			path = Fixtures;
 			sourceTree = "<group>";
 		};
-		AC9F090AFCEC4A9E76295329 /* w94 */ = {
-			isa = PBXGroup;
-			children = (
-				F737CD430E50F5BCD286C58C /* BuildConfig.xcconfig */,
-			);
-			name = w94;
-			path = .;
-			sourceTree = "<group>";
-		};
 		B4C856BF7116CA682A7B7851 /* Utilities */ = {
 			isa = PBXGroup;
 			children = (
@@ -1092,12 +1092,12 @@
 			isa = PBXGroup;
 			children = (
 				A34BA795C75683448AFABACA /* TaskMenu */,
+				02C7954B6F0AE7D4B33301DC /* TaskMenu */,
 				8D26087CEDAA5FA8FDDEB5F9 /* TaskMenuiOS */,
 				4D9E3424E88598BDAD55FB2C /* TaskMenuiOSTests */,
 				A1DE6BFCDAC31EC8F1D61ED3 /* TaskMenuiOSWidget */,
 				C53DB1319E1111ADB350C841 /* TaskMenuTests */,
 				A640BC2830586BB9BAFCEA7B /* TaskMenuWidget */,
-				AC9F090AFCEC4A9E76295329 /* w94 */,
 				1E011DB940E268BD3223C95C /* Products */,
 			);
 			sourceTree = "<group>";
@@ -1869,7 +1869,7 @@
 		};
 		3CFA4C8FD23F975093D810C6 /* AppStore */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = F737CD430E50F5BCD286C58C /* BuildConfig.xcconfig */;
+			baseConfigurationReference = 22C2FBA14B47F88C34A91663 /* BuildConfig.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -1982,7 +1982,7 @@
 		};
 		6EF47391B5EF770AC931DC3F /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = F737CD430E50F5BCD286C58C /* BuildConfig.xcconfig */;
+			baseConfigurationReference = 22C2FBA14B47F88C34A91663 /* BuildConfig.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -2114,7 +2114,7 @@
 		};
 		A734F39AA9B691088E02AEFF /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = F737CD430E50F5BCD286C58C /* BuildConfig.xcconfig */;
+			baseConfigurationReference = 22C2FBA14B47F88C34A91663 /* BuildConfig.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
