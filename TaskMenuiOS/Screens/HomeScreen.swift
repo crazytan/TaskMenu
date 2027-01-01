@@ -11,6 +11,7 @@ struct HomeScreen: View {
     let addTask: () -> Void
     let open: (FoundTask) -> Void
     @Environment(\.today) private var today
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var addsList = false
     @State private var newListTitle = ""
     @State private var newListAccountID: String?
@@ -85,17 +86,28 @@ struct HomeScreen: View {
         }
     }
 
+    @ViewBuilder
     private var tiles: some View {
         // Their numbers change with the day.
-        _ = today
-        return Grid(horizontalSpacing: 12, verticalSpacing: 12) {
-            GridRow {
+        let _ = today
+        if typeSize.isAccessibilitySize {
+            // Two side by side would cut their names off.
+            VStack(spacing: 12) {
                 tile(.today)
                 tile(.scheduled)
-            }
-            GridRow {
                 tile(.all)
                 tile(.completed)
+            }
+        } else {
+            Grid(horizontalSpacing: 12, verticalSpacing: 12) {
+                GridRow {
+                    tile(.today)
+                    tile(.scheduled)
+                }
+                GridRow {
+                    tile(.all)
+                    tile(.completed)
+                }
             }
         }
     }
