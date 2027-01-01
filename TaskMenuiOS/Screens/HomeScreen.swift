@@ -18,6 +18,7 @@ struct HomeScreen: View {
     @State private var newListTitle = ""
     @State private var newListAccountID: String?
     @State private var searchText = ""
+    @State private var barShrink = BarShrink()
 
     private var isSearching: Bool { !searchText.allSatisfy(\.isWhitespace) }
 
@@ -45,6 +46,7 @@ struct HomeScreen: View {
                 }
             }
         }
+        .shrinksBar($barShrink)
         .refreshable { await state.refreshEverything() }
         .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
         // The tiles say where you are; the title is for the back button.
@@ -187,7 +189,25 @@ struct HomeScreen: View {
 
     // MARK: - Bottom
 
+    @ViewBuilder
     private var bottomBar: some View {
+        if isSidebar || !BarStyle.floats {
+            strip
+        } else if barShrink.isSmall, !isSearching {
+            SmallBar { SmallBarButton(title: "New Task", symbol: "plus", showsTitle: true, action: addTask) }
+        } else {
+            HStack {
+                NewTaskButton(action: addTask).padding(.horizontal, 14).frame(height: 48).frosted()
+                Spacer()
+                addListButton.padding(.horizontal, 18).frame(height: 48).frosted()
+            }
+            .padding(.horizontal, 20)
+            .transition(.opacity)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        }
+    }
+
+    private var strip: some View {
         HStack {
             if !isSidebar {
                 NewTaskButton(action: addTask)

@@ -64,3 +64,82 @@ final class MainLayoutTests: XCTestCase {
         XCTAssertNil(requests.take(isHeld: false), "only once")
     }
 }
+
+final class BarShrinkTests: XCTestCase {
+    private func small(_ offsets: [CGFloat], end: CGFloat = 1000, top: CGFloat = 0) -> Bool {
+        var shrink = BarShrink()
+        for offset in offsets { shrink.scroll(to: .init(offset: offset, top: top, end: end)) }
+        return shrink.isSmall
+    }
+
+    func testScrollingDownShrinksTheBarAndUpBringsItBack() {
+        XCTAssertFalse(small([0, 8]), "a resting finger")
+        XCTAssertFalse(small([0, 40]), "less than the room of the bar")
+        XCTAssertTrue(small([0, 40, 90]))
+        XCTAssertTrue(small([0, 300, 295]), "a resting finger")
+        XCTAssertFalse(small([0, 300, 295, 280]))
+        XCTAssertTrue(small([0, 300, 280, 300]), "down again")
+        XCTAssertFalse(small([0, 300, 0]), "at the top")
+    }
+
+    /// By a tap on the iPad's small title, or to search.
+    func testABarBroughtBackByATapStaysUntilTheNextScroll() {
+        XCTAssertFalse(small([300, 300, 305]))
+        XCTAssertTrue(small([300, 300, 320]))
+    }
+
+    func testAListThatFitsKeepsTheBar() {
+        XCTAssertFalse(small([0, 40], end: 0))
+        XCTAssertFalse(small([0, 40], end: -200))
+    }
+
+    /// Else the bar would flicker at the end of the list.
+    func testTheBounceAtTheEndAndTheNewEndAreNoScroll() {
+        XCTAssertTrue(small([0, 1000, 1080, 1000]))
+        var shrink = BarShrink()
+        shrink.scroll(to: .init(offset: 0, top: 0, end: 1000))
+        shrink.scroll(to: .init(offset: 1000, top: 0, end: 1000))
+        shrink.scroll(to: .init(offset: 960, top: 0, end: 960))
+        XCTAssertTrue(shrink.isSmall, "the smaller bar moved the end")
+    }
+
+    func testAListThatSettlesAtItsEndKeepsTheBarSmall() {
+        var shrink = BarShrink()
+        shrink.scroll(to: .init(offset: 0, top: 0, end: 300))
+        shrink.scroll(to: .init(offset: 300, top: 0, end: 300))
+        shrink.scroll(to: .init(offset: 270, top: 0, end: 300), byFinger: false)
+        XCTAssertTrue(shrink.isSmall)
+        shrink.scroll(to: .init(offset: 255, top: 0, end: 300))
+        XCTAssertFalse(shrink.isSmall)
+    }
+
+    /// On iPad the bar is at the top, over the list.
+    func testTheRoomLeftByABarAtTheTopIsNoScroll() {
+        XCTAssertFalse(small([-116, -110], top: -116))
+        var shrink = BarShrink()
+        shrink.scroll(to: .init(offset: -116, top: -116, end: 1000))
+        shrink.scroll(to: .init(offset: -30, top: -116, end: 1000))
+        XCTAssertTrue(shrink.isSmall)
+        shrink.scroll(to: .init(offset: -45, top: -50, end: 1000))
+        XCTAssertTrue(shrink.isSmall, "the bar is gone")
+        shrink.scroll(to: .init(offset: -50, top: -50, end: 1000))
+        XCTAssertFalse(shrink.isSmall, "at the top")
+    }
+
+    /// The app hung: the bar came and went without end.
+    func testTheBarSettlesWhereverTheScrollStops() {
+        for end in stride(from: CGFloat(-80), through: 200, by: 5) {
+            for offset in stride(from: CGFloat(-80), through: end, by: 5) {
+                var shrink = BarShrink()
+                shrink.scroll(to: .init(offset: -80, top: -80, end: end))
+                var changes = 0
+                for _ in 0..<20 {
+                    let wasSmall = shrink.isSmall
+                    shrink.scroll(to: .init(offset: offset, top: wasSmall ? -24 : -80, end: end))
+                    if shrink.isSmall != wasSmall { changes += 1 }
+                }
+                XCTAssertLessThanOrEqual(changes, 1, "at \(offset) of \(end)")
+            }
+        }
+    }
+}
