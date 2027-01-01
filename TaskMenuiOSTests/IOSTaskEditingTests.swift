@@ -392,6 +392,21 @@ final class IOSTaskDropTests: XCTestCase {
         XCTAssertEqual(drop(1, 7), TaskMoveDestination(parentID: "C", previousTaskID: "C1"))
     }
 
+    func testASubtaskShownWithoutItsCompletedParent() {
+        // S's parent is completed, so All shows S at the left edge. C is in another list.
+        let orphan = TaskListTaskEntry(task: Self.entry("S", under: "done").task, indentLevel: 0, section: .active)
+        let rows = [Self.entry("A"), Self.entry("B"), Self.entry("B1", under: "B"), orphan, Self.entry("C")]
+        let lists = ["A": "1", "S": "1", "B": "1", "B1": "1", "C": "2"]
+        func drop(_ source: Int, _ offset: Int, in rows: [TaskListTaskEntry]) -> TaskMoveDestination? {
+            taskDropDestination(in: rows, from: source, to: offset, reversed: false, listIDs: lists)
+        }
+        XCTAssertEqual(drop(0, 4, in: rows), TaskMoveDestination(parentID: nil, previousTaskID: "B"), "below S")
+        XCTAssertNil(drop(2, 4, in: rows), "a subtask can't go under another one")
+        let first = [orphan, rows[0], rows[4]]
+        XCTAssertEqual(drop(1, 0, in: first), TaskMoveDestination(parentID: nil, previousTaskID: nil))
+        XCTAssertNil(drop(1, 3, in: first), "another list")
+    }
+
     func testDropsThatMakeNoSense() {
         XCTAssertNil(drop(1, 0), "a subtask above every parent")
         XCTAssertNil(drop(3, 1), "a completed subtask")

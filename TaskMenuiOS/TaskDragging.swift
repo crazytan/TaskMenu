@@ -28,11 +28,11 @@ func taskDropDestination(
         if let listIDs {
             func listID(at index: Int) -> String? { roots.indices.contains(index) ? listIDs[roots[index]] : nil }
             guard let own = listIDs[moved.id] else { return nil }
-            if listID(at: index - 1) == own {
-                return TaskMoveDestination(parentID: nil, previousTaskID: roots[index - 1])
-            }
-            // Just above its list's first task.
-            return listID(at: index) == own ? TaskMoveDestination(parentID: nil, previousTaskID: nil) : nil
+            guard listID(at: index - 1) == own || listID(at: index) == own else { return nil }
+            // Not after a subtask shown without its completed parent: to
+            // Google it is still a subtask.
+            let previous = above.last { $0.parent == nil && listIDs[$0.id] == own }
+            return TaskMoveDestination(parentID: nil, previousTaskID: previous?.id)
         }
         return TaskMoveDestination(
             parentID: nil,
@@ -41,7 +41,7 @@ func taskDropDestination(
     }
 
     let rootIDs = Set(rows.filter { $0.indentLevel == 0 }.map(\.task.id))
-    guard let parent = above.last(where: { rootIDs.contains($0.id) }),
+    guard let parent = above.last(where: { rootIDs.contains($0.id) }), parent.parent == nil,
           listIDs?[parent.id] == listIDs?[moved.id]
     else { return nil }
     return TaskMoveDestination(
