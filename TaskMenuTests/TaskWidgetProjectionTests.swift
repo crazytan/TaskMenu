@@ -161,6 +161,7 @@ final class TaskWidgetProjectionTests: XCTestCase {
         XCTAssertEqual(TaskWidgetProjectionConstants.mediumRowBudget, 6)
         XCTAssertEqual(TaskWidgetProjectionConstants.largeRowBudget, 10)
         XCTAssertEqual(TaskWidgetProjectionConstants.extraLargeRowBudget, 24)
+        XCTAssertEqual(TaskWidgetProjectionConstants.extraLargePairedRowBudget, 12)
     }
 
     // MARK: Extra Large — two columns
@@ -219,6 +220,25 @@ final class TaskWidgetProjectionTests: XCTestCase {
             arrangements("rrrrrrrrrrrr", height: 200).first,
             TaskWidgetArrangement(visibleCount: 12, firstColumnCount: 6)
         )
+    }
+
+    /// Each of two lists side by side has one column, and the same guarantee:
+    /// the layout with the most rows that fits is measured.
+    func testAListBesideAnotherHasOneColumn() {
+        for pattern in ["rrrrrrrrrrrr", "RRRRRRRRRRRR", "RsrRsrRsrRsr", "rs", "R"] {
+            let rows = columnRows(pattern)
+            for height in stride(from: 60.0, through: 500, by: 5) {
+                let measured = TaskWidgetArrangement.candidates(
+                    rows: rows, remainderCount: 0, showsLastUpdated: false, height: height, allowsTwoColumns: false
+                )
+                XCTAssertTrue(measured.allSatisfy { $0.firstColumnCount == nil })
+                XCTAssertLessThanOrEqual(measured.count, 4, "three with rows, \(pattern) \(height)")
+                let best = (1...rows.count).last { count in
+                    25 + TaskWidgetColumns.height(of: rows.prefix(count)) + (count < rows.count ? 21 : 0) <= height
+                } ?? 0
+                XCTAssertTrue(measured.contains { $0.visibleCount == best }, "\(pattern) \(height): \(measured)")
+            }
+        }
     }
 
     func testLayoutsEndWithoutRows() {

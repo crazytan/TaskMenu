@@ -32,6 +32,27 @@ final class TaskWidgetIntentMetadataTests: XCTestCase {
         XCTAssertEqual(parameters.first?["name"] as? String, "show")
     }
 
+    #if os(macOS)
+    /// Only the small sizes leave Second List out. Naming a large one could
+    /// hide it there: iPadOS 26.4 calls Extra Large `systemLarge` in this rule.
+    /// The sort settings stay for a view beside a list.
+    func testSecondListIsOfferedForTheLargeSizes() throws {
+        let configuration = try XCTUnwrap(configurationIntent()["actionConfiguration"] as? [String: Any])
+        func text(_ value: Any?) throws -> String {
+            String(decoding: try JSONSerialization.data(withJSONObject: XCTUnwrap(value)), as: UTF8.self)
+        }
+        XCTAssertTrue(try text(configuration).contains(TaskWidgetSource.list("").identifier), "the rule lost its comparison text")
+        let rule = try XCTUnwrap(configuration["whenClause"] as? [String: Any])
+        let wrapper = try XCTUnwrap(rule["wrapper"] as? [String: Any])
+        let sizes = try text(wrapper["condition"])
+        XCTAssertTrue(sizes.contains("widgetFamily"), "the size rule is gone: \(sizes)")
+        for size in ["systemSmall", "systemMedium"] { XCTAssertTrue(sizes.contains(size), sizes) }
+        XCTAssertFalse(sizes.contains("Large"), sizes)
+        XCTAssertFalse(try text(wrapper["when"]).contains("\"second\""), "the small sizes ask for a second list")
+        XCTAssertTrue(try text(wrapper["otherwise"]).contains("\"second\""), "Extra Large does not ask for a second list")
+    }
+    #endif
+
     #if os(iOS)
     func testTextSizeIsASettingThatFollowsTheDevice() throws {
         let intent = try configurationIntent()

@@ -14,14 +14,16 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
     private var keychain: any KeychainServiceProtocol { WidgetServices.keychain }
     private func makeAPI(_ slot: GoogleCredentialSlot) -> any TasksAPIProtocol { WidgetServices.api(slot: slot) }
 
-    static func rowBudget(for family: WidgetFamily) -> Int {
+    /// `isPaired`: the list shares an Extra Large widget with another.
+    static func rowBudget(for family: WidgetFamily, isPaired: Bool = false) -> Int {
         #if os(iOS)
         if WidgetFamily.lockScreen.contains(family) { return TaskWidgetProjectionConstants.lockScreenRowBudget }
         #endif
         return switch family {
         case .systemSmall: TaskWidgetProjectionConstants.smallRowBudget
         case .systemLarge: TaskWidgetProjectionConstants.largeRowBudget
-        case .systemExtraLarge: TaskWidgetProjectionConstants.extraLargeRowBudget
+        case .systemExtraLarge:
+            isPaired ? TaskWidgetProjectionConstants.extraLargePairedRowBudget : TaskWidgetProjectionConstants.extraLargeRowBudget
         default: TaskWidgetProjectionConstants.mediumRowBudget
         }
     }
@@ -33,7 +35,9 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
     }
 
     /// What the widget shows, and the name it was chosen by.
-    private func source(for configuration: TaskListWidgetConfigurationIntent) -> (source: TaskWidgetSource, title: String?)? {
+    private typealias Choice = (source: TaskWidgetSource, title: String?)
+
+    private func choice(for configuration: TaskListWidgetConfigurationIntent) -> Choice? {
         let show = configuration.show, list = configuration.list
         guard let source = TaskWidgetSource.resolve(show: show?.id, olderList: list?.id) else {
             #if os(iOS)
@@ -47,14 +51,37 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
         return (source, show?.title)
     }
 
+    /// What is beside it: only the Extra Large size has room for that. The
+    /// choice stays saved while the widget has another size.
+    private func secondChoice(for configuration: TaskListWidgetConfigurationIntent, family: WidgetFamily) -> Choice? {
+        #if os(macOS)
+        guard family == .systemExtraLarge, let second = configuration.second else { return nil }
+        return TaskWidgetSource(identifier: second.id).map { ($0, second.title) }
+        #else
+        return nil
+        #endif
+    }
+
     /// Gallery/preview snapshot: fictional sample content in preview
     /// context, otherwise a cache-only read. Never waits on Google.
     func snapshot(for configuration: TaskListWidgetConfigurationIntent, in context: Context) async -> TaskListWidgetEntry {
         if context.isPreview {
             return .placeholder(family: context.family)
         }
-        let rowBudget = Self.rowBudget(for: context.family)
-        let content = switch source(for: configuration) {
+        let second = secondChoice(for: configuration, family: context.family)
+        let rowBudget = Self.rowBudget(for: context.family, isPaired: second != nil)
+        return Self.entry(
+            savedContent(for: choice(for: configuration), configuration: configuration, rowBudget: rowBudget),
+            second: second.map { savedContent(for: $0, configuration: configuration, rowBudget: rowBudget) },
+            for: configuration, in: context
+        )
+    }
+
+    /// One list's or view's content from the shared snapshot alone.
+    private func savedContent(
+        for choice: Choice?, configuration: TaskListWidgetConfigurationIntent, rowBudget: Int
+    ) -> TaskWidgetEntryContent {
+        switch choice {
         case nil:
             Self.unconfiguredContent(sortOrder: configuration.sortOrder.sortOrder)
         case (.view(let view), _)?:
@@ -72,7 +99,6 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
                 accounts: TaskWidgetAccounts(keychain: keychain)
             )
         }
-        return Self.entry(content, for: configuration, in: context)
     }
 
     /// Live-first, cache-fallback load; always returns exactly one entry and
@@ -80,22 +106,30 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
     /// that is sooner: Today and the names of the days change then. WidgetKit
     /// owns actual scheduling — this is a request, not a guarantee.
     func timeline(for configuration: TaskListWidgetConfigurationIntent, in context: Context) async -> Timeline<TaskListWidgetEntry> {
-        let content = await liveContent(for: configuration, rowBudget: Self.rowBudget(for: context.family))
+        let second = secondChoice(for: configuration, family: context.family)
+        let rowBudget = Self.rowBudget(for: context.family, isPaired: second != nil)
+        // One after the other: both may need the same account's new token.
+        let content = await liveContent(for: choice(for: configuration), configuration: configuration, rowBudget: rowBudget)
+        var secondContent: TaskWidgetEntryContent?
+        if let second {
+            secondContent = await liveContent(for: second, configuration: configuration, rowBudget: rowBudget)
+        }
         let now = Date()
         let calendar = Calendar.current
         let halfHour = now.addingTimeInterval(30 * 60)
         let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? halfHour
         return Timeline(
-            entries: [Self.entry(content, for: configuration, in: context, date: now)],
+            entries: [Self.entry(content, second: secondContent, for: configuration, in: context, date: now)],
             policy: .after(min(halfHour, midnight))
         )
     }
 
+    /// One list's or view's content, fresh from Google when it answers.
     private func liveContent(
-        for configuration: TaskListWidgetConfigurationIntent, rowBudget: Int
+        for choice: Choice?, configuration: TaskListWidgetConfigurationIntent, rowBudget: Int
     ) async -> TaskWidgetEntryContent {
         let sortOrder = configuration.sortOrder.sortOrder
-        switch source(for: configuration) {
+        switch choice {
         case nil:
             return Self.unconfiguredContent(sortOrder: sortOrder)
         case (.view(let view), _)?:
@@ -119,13 +153,13 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
     }
 
     private static func entry(
-        _ content: TaskWidgetEntryContent, for configuration: TaskListWidgetConfigurationIntent,
+        _ content: TaskWidgetEntryContent, second: TaskWidgetEntryContent?, for configuration: TaskListWidgetConfigurationIntent,
         in context: Context, date: Date = Date()
     ) -> TaskListWidgetEntry {
         #if os(iOS)
         TaskListWidgetEntry(date: date, family: context.family, content: content, textSize: configuration.textSize)
         #else
-        TaskListWidgetEntry(date: date, family: context.family, content: content)
+        TaskListWidgetEntry(date: date, family: context.family, content: content, secondContent: second)
         #endif
     }
 

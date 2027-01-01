@@ -9,6 +9,8 @@ struct TaskListWidgetEntry: TimelineEntry {
     let date: Date
     let family: WidgetFamily
     let content: TaskWidgetEntryContent
+    /// The list or view beside it, in an Extra Large widget set to show two.
+    var secondContent: TaskWidgetEntryContent? = nil
     #if os(iOS)
     var textSize = WidgetTextSize.device
     #endif
