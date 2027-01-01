@@ -27,6 +27,7 @@ security boundary and invariants agents must preserve.
   routing is owned elsewhere (see `AGENTS.md`'s target-membership notes).
 - `TaskWidgetChangeSignal.swift` - Darwin notification wrapper used after a
   widget-originated mutation so a running TaskMenu process can reconcile.
+  `changes()` is the same signal as an async sequence, for the iOS app.
 - `TaskWidgetSnapshotPublisher.swift` - `TaskWidgetSnapshotPublishing`, the
   narrow protocol `AppState` depends on to keep the shared snapshot current,
   plus `NoOpTaskWidgetSnapshotPublisher` (test/default-safe) and
@@ -119,8 +120,8 @@ security boundary and invariants agents must preserve.
 
 ## Target Membership
 
-Every file here except this `README.md` compiles into **both** `TaskMenu`
-and `TaskMenuWidget` (per `project.yml`, owned outside this file's scope).
+Every file here except this `README.md` compiles into the apps, `TaskMenu` and
+`TaskMenuiOS`, **and** their widgets, `TaskMenuWidget` and `TaskMenuiOSWidget` (per `project.yml`, owned outside this file's scope).
 Consequences:
 
 - No SwiftUI, AppIntents, or AppKit imports here. Those belong in

@@ -52,6 +52,25 @@ targetTemplates:
       - path: TaskMenu/WidgetSupport
         excludes: ["README.md"]
       - path: TaskMenu/TaskWidgetDeepLinkRouting.swift
+  # What the Mac's widget and the iOS one have in common with the apps.
+  WidgetCode:
+    sources:
+      - path: TaskMenu/WidgetSupport
+        excludes: ["README.md"]
+      - path: TaskMenu/Models/GoogleAccountList.swift
+      - path: TaskMenu/Models/TaskItem.swift
+      - path: TaskMenu/Models/TaskList.swift
+      - path: TaskMenu/Models/TaskSortOrder.swift
+      - path: TaskMenu/Models/TaskOrdering.swift
+      - path: TaskMenu/Utilities/DateFormatting.swift
+      - path: TaskMenu/Utilities/SharedConstants.swift
+      - path: TaskMenu/Services/GoogleAccountStore.swift
+      - path: TaskMenu/Services/KeychainService.swift
+      - path: TaskMenu/Services/TasksAPIProtocol.swift
+      - path: TaskMenu/Services/GoogleTasksAPI.swift
+      - path: TaskMenu/Services/AccessTokenProviding.swift
+      - path: TaskMenu/Services/GoogleTokenRefresher.swift
+      - path: TaskMenu/Services/WidgetGoogleAccessTokenProvider.swift
 
 targets:
   TaskMenu:
@@ -105,25 +124,10 @@ targets:
   TaskMenuWidget:
     type: app-extension
     platform: macOS
+    templates: [WidgetCode]
     sources:
       - path: TaskMenuWidget
         excludes: ["README.md"]
-      - path: TaskMenu/WidgetSupport
-        excludes: ["README.md"]
-      - path: TaskMenu/Models/GoogleAccountList.swift
-      - path: TaskMenu/Models/TaskItem.swift
-      - path: TaskMenu/Models/TaskList.swift
-      - path: TaskMenu/Models/TaskSortOrder.swift
-      - path: TaskMenu/Models/TaskOrdering.swift
-      - path: TaskMenu/Utilities/DateFormatting.swift
-      - path: TaskMenu/Utilities/SharedConstants.swift
-      - path: TaskMenu/Services/GoogleAccountStore.swift
-      - path: TaskMenu/Services/KeychainService.swift
-      - path: TaskMenu/Services/TasksAPIProtocol.swift
-      - path: TaskMenu/Services/GoogleTasksAPI.swift
-      - path: TaskMenu/Services/AccessTokenProviding.swift
-      - path: TaskMenu/Services/GoogleTokenRefresher.swift
-      - path: TaskMenu/Services/WidgetGoogleAccessTokenProvider.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.crazytan.TaskMenu.Widget
@@ -176,6 +180,10 @@ targets:
         # iOS apps update through the App Store or TestFlight only.
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) APP_STORE_BUILD"
         KEYCHAIN_ACCESS_GROUP: "$(DEVELOPMENT_TEAM).$(TASKMENU_IOS_BUNDLE_ID).shared"
+        # What the app shares with its widget. No team prefix on iOS.
+        APP_GROUP_IDENTIFIER: "group.$(TASKMENU_IOS_BUNDLE_ID)"
+    dependencies:
+      - target: TaskMenuiOSWidget
     info:
       path: TaskMenuiOS/Info.plist
       properties:
@@ -193,10 +201,53 @@ targets:
         GOOGLE_CLIENT_ID: "$(GOOGLE_CLIENT_ID)"
         GOOGLE_REDIRECT_SCHEME: "$(GOOGLE_REDIRECT_SCHEME)"
         KEYCHAIN_ACCESS_GROUP: "$(KEYCHAIN_ACCESS_GROUP)"
+        APP_GROUP_IDENTIFIER: "$(APP_GROUP_IDENTIFIER)"
     entitlements:
       path: TaskMenuiOS/TaskMenuiOS.entitlements
       properties:
-        # Shared, so that a widget can use the sign-in later.
+        # Both shared with the widget: the tasks it shows, and the sign-in.
+        com.apple.security.application-groups:
+          - "$(APP_GROUP_IDENTIFIER)"
+        keychain-access-groups:
+          - "$(AppIdentifierPrefix)$(TASKMENU_IOS_BUNDLE_ID).shared"
+  # The iPhone and iPad widget: the Mac's widget code with a view of its own.
+  TaskMenuiOSWidget:
+    type: app-extension
+    platform: iOS
+    templates: [WidgetCode]
+    sources:
+      - path: TaskMenuWidget
+        excludes: ["README.md", "Info.plist", "*.entitlements", "TaskListWidgetView.swift"]
+      - path: TaskMenuiOSWidget
+        excludes: ["README.md", "Info.plist", "*.entitlements"]
+      - path: TaskMenu/Testing/WidgetTestingMode.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(TASKMENU_IOS_BUNDLE_ID).Widget"
+        # iOS refuses an extension whose version is not the app's.
+        MARKETING_VERSION: "1.0.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        CODE_SIGN_STYLE: Automatic
+        KEYCHAIN_ACCESS_GROUP: "$(DEVELOPMENT_TEAM).$(TASKMENU_IOS_BUNDLE_ID).shared"
+        APP_GROUP_IDENTIFIER: "group.$(TASKMENU_IOS_BUNDLE_ID)"
+    info:
+      path: TaskMenuiOSWidget/Info.plist
+      properties:
+        CFBundleDisplayName: TaskMenu
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+        GOOGLE_CLIENT_ID: "$(GOOGLE_CLIENT_ID)"
+        KEYCHAIN_ACCESS_GROUP: "$(KEYCHAIN_ACCESS_GROUP)"
+        APP_GROUP_IDENTIFIER: "$(APP_GROUP_IDENTIFIER)"
+    entitlements:
+      path: TaskMenuiOSWidget/TaskMenuiOSWidget.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - "$(APP_GROUP_IDENTIFIER)"
         keychain-access-groups:
           - "$(AppIdentifierPrefix)$(TASKMENU_IOS_BUNDLE_ID).shared"
   TaskMenuiOSTests:
@@ -217,21 +268,6 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(TASKMENU_IOS_BUNDLE_ID)Tests"
         GENERATE_INFOPLIST_FILE: YES
-  # Checks that the widget's code keeps building for iOS too. Nothing ships it.
-  TaskMenuShared:
-    type: framework
-    platform: iOS
-    templates: [SharedCode]
-    sources:
-      - path: TaskMenuWidget
-        excludes: ["README.md", "Info.plist", "*.entitlements", "TaskMenuWidgetBundle.swift"]
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.crazytan.TaskMenu.Shared
-        # The app's module name, which AppState uses to name a global function.
-        PRODUCT_MODULE_NAME: TaskMenu
-        GENERATE_INFOPLIST_FILE: YES
-        SKIP_INSTALL: YES
   TaskMenuTests:
     type: bundle.unit-test
     platform: macOS
@@ -289,11 +325,6 @@ schemes:
         - name: TaskMenuiOSTests
     archive:
       config: Release
-  # Build only: checks that the shared code still compiles for iOS.
-  TaskMenu (iOS check):
-    build:
-      targets:
-        TaskMenuShared: all
   # Archive with this scheme for Mac App Store uploads.
   TaskMenu (App Store):
     build:

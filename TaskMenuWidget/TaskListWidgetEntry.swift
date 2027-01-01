@@ -9,6 +9,9 @@ struct TaskListWidgetEntry: TimelineEntry {
     let date: Date
     let family: WidgetFamily
     let content: TaskWidgetEntryContent
+    #if os(iOS)
+    var textSize = WidgetTextSize.device
+    #endif
 
     /// `TaskListWidgetProvider.placeholder(in:)`: fictional sample content,
     /// faithful to `family`, with no I/O.

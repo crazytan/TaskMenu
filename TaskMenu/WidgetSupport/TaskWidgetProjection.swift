@@ -4,6 +4,8 @@ import Foundation
 /// than folded into a WidgetKit-only type) so both the widget provider and
 /// tests can reference them without this file importing WidgetKit.
 enum TaskWidgetProjectionConstants {
+    /// The Lock Screen's rectangle, on iOS.
+    static let lockScreenRowBudget = 2
     static let smallRowBudget = 3
     static let mediumRowBudget = 6
     static let largeRowBudget = 10
@@ -38,6 +40,13 @@ struct TaskWidgetProjectedRow: Sendable, Equatable, Identifiable {
     /// `TaskWidgetProjection`'s orphan policy).
     let isSubtask: Bool
     let dueTreatment: TaskWidgetDueTreatment
+
+    /// Its day in as few letters as say it: "Yesterday", "Dec 19", and the
+    /// year only when it is another one.
+    func shortDateText(now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) -> String? {
+        task.due.flatMap { DateFormatting.parseGoogleTaskDueDate($0, calendar: calendar) }
+            .map { DateFormatting.shortString(from: $0, relativeTo: now, calendar: calendar, locale: locale) }
+    }
 }
 
 /// The rows selected for one widget rendering, plus how many additional

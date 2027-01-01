@@ -5,23 +5,39 @@ import SwiftUI
 struct RootView: View {
     let state: AppState
     let options: LaunchOptions
+    let openRequests: OpenRequests
     @Environment(\.scenePhase) private var scenePhase
     @State private var needsRefresh = true
+    @State private var widgetChanges = 0
 
     var body: some View {
         Group {
             if state.isSignedIn {
-                MainView(state: state, options: options)
+                MainView(state: state, options: options, openRequests: openRequests)
             } else {
                 SignInView(state: state)
             }
         }
         .modifier(OtherAccountQuestion(state: state))
+        .onOpenURL { openRequests.open($0) }
+        // A task ticked in a widget, also under Notification Center, where the
+        // app is only inactive. Counted, because a long task like this one
+        // doesn't see `scenePhase` change.
+        .task { for await _ in TaskWidgetChangeSignal().changes() { widgetChanges += 1 } }
+        .onChange(of: widgetChanges) {
+            needsRefresh = true
+            state.widgetDidChangeTasks()
+            if scenePhase == .active { state.importWidgetCompletions() }
+            refreshIfNeeded()
+        }
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .background {
                 needsRefresh = true
                 BackgroundTime.finishRecentWork()
             }
+            // Ticked in a widget without a connection: done here at once, and
+            // the refresh sends it.
+            if phase == .active, state.importWidgetCompletions() { needsRefresh = true }
             refreshIfNeeded()
         }
         // A load the background interrupted may still be ending on return.

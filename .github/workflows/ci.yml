@@ -49,9 +49,6 @@ jobs:
           test -n "$udid"
           xcodebuild test -project TaskMenu.xcodeproj -scheme TaskMenuiOS -destination "id=$udid" -test-timeouts-enabled YES -default-test-execution-time-allowance 120
 
-      - name: Build the shared code for iOS
-        run: xcodebuild build -project TaskMenu.xcodeproj -scheme "TaskMenu (iOS check)" -destination "generic/platform=iOS Simulator" CODE_SIGNING_ALLOWED=NO
-
   # The build that ships in the DMG, with Sparkle linked.
   direct-download:
     runs-on: macos-26

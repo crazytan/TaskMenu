@@ -50,6 +50,13 @@ final class TaskWidgetProviderTests: XCTestCase {
         XCTAssertEqual(extraLarge.projection?.rows.count, 12, "enough to fill two columns")
     }
 
+    func testTheOpenTaskCountIncludesWhatDoesNotFit() {
+        let all = TaskWidgetEntryContent.placeholderSample(rowBudget: TaskWidgetProjectionConstants.largeRowBudget)
+        let two = TaskWidgetEntryContent.placeholderSample(rowBudget: TaskWidgetProjectionConstants.lockScreenRowBudget)
+        XCTAssertEqual(two.projection?.rows.count, 2)
+        XCTAssertEqual(two.openTaskCount, all.projection?.rows.count)
+    }
+
     // MARK: Cached (gallery/preview) content — never touches the network
 
     func testCachedContentReadsCacheAndReportsStale() {
