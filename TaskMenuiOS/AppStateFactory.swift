@@ -6,9 +6,13 @@ enum AppStateFactory {
     /// The real Keychain and Google. The lists, and changes that have not
     /// reached Google, are saved on the device.
     static func live() -> AppState {
+        #if DEBUG
+        WidgetTestingMode.stop()
+        #endif
         let state = AppState(
             taskCacheStore: FileTaskCacheStore(),
             pendingEditStore: FilePendingEditStore(),
+            widgetPendingCompletions: TaskWidgetPendingCompletionStore(),
             networkMonitor: SystemNetworkPathMonitor(),
             accountProvider: KeychainGoogleAccountProvider()
         )
@@ -26,14 +30,16 @@ enum AppStateFactory {
             ? FileTaskCacheStore(directoryURL: FileManager.default.temporaryDirectory
                 .appendingPathComponent("TaskMenu.TestingWindow.TaskCache.\(UUID().uuidString)"))
             : NoOpTaskCacheStore()
+        let widgetStore = widgetStore(for: options)
         let hasAccounts = !options.isSignedOut && !options.isDemo && !options.isOffline
         let state = AppState(
             authService: GoogleAuthService(keychain: TestingWindowKeychainService(), legacyKeychain: nil),
             api: options.isOffline ? OfflineTestingWindowTasksAPI() as any TasksAPIProtocol : TestingWindowTasksAPI(),
             userDefaults: userDefaults,
             dueDateNotificationService: NoOpDueDateNotificationService(),
-            widgetSnapshotPublisher: NoOpTaskWidgetSnapshotPublisher(),
+            widgetSnapshotPublisher: TaskWidgetSnapshotPublisher(store: widgetStore),
             taskCacheStore: taskCacheStore,
+            widgetPendingCompletions: widgetStore.pendingCompletions,
             accountProvider: hasAccounts
                 ? TestingWindowAccountProvider(
                     count: options.hasTwoAccounts ? 2 : 1, isSecondExpired: options.isSecondAccountExpired
@@ -59,6 +65,16 @@ enum AppStateFactory {
             state.restoreSavedTasks()
         }
         return state
+    }
+
+    /// The widget shows the sample tasks too, in Debug builds. Unit tests
+    /// leave it alone.
+    static func widgetStore(for options: LaunchOptions) -> TaskWidgetSnapshotStore {
+        #if DEBUG
+        let isUnitTest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        if !isUnitTest { return WidgetTestingMode.start(isOffline: options.isWidgetOffline) }
+        #endif
+        return TaskWidgetSnapshotStore(directoryURL: nil)
     }
 
     /// The lists screen shows each list's open tasks. The refresh behind the

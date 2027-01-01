@@ -229,6 +229,29 @@ final class AppStateTaskCacheTests: XCTestCase {
         XCTAssertEqual(listCalls, 4, "the lists themselves, each time")
     }
 
+    /// Coming back to the iOS app after ticking a task in the widget: its list
+    /// was fetched less than five minutes ago, but shows the task open.
+    func testComingBackFetchesEveryListAfterAChangeInAWidget() async {
+        signIn()
+        let now = now
+        let state = makeState(currentDate: { now })
+        state.menuBarCounterMode = .openTasks
+        defer { state.menuBarCounterMode = .off }
+        await state.loadTaskLists(skippingRecent: true)
+        await waitUntil { !state.isMenuBarCountSweepInFlight }
+
+        state.widgetDidChangeTasks()
+        await state.loadTaskLists(skippingRecent: true)
+        await waitUntil { !state.isMenuBarCountSweepInFlight }
+        var calls = await api.listTasksCallsByListID
+        XCTAssertEqual(calls, ["list1": 2, "list2": 2], "the list off screen too")
+
+        await state.loadTaskLists(skippingRecent: true)
+        await waitUntil { !state.isMenuBarCountSweepInFlight }
+        calls = await api.listTasksCallsByListID
+        XCTAssertEqual(calls, ["list1": 3, "list2": 2], "once")
+    }
+
     // MARK: - Review notes (#17)
 
     /// (4) The widget can sign the app out by deleting the shared

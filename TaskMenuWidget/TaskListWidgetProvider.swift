@@ -10,24 +10,15 @@ import WidgetKit
 /// to a row budget via `TaskWidgetProjectionConstants`, so `WidgetSupport`
 /// itself never has to import WidgetKit.
 struct TaskListWidgetProvider: AppIntentTimelineProvider {
-    private let store: TaskWidgetSnapshotStore
-    private let keychain: any KeychainServiceProtocol
-    private let makeAPI: @Sendable (GoogleCredentialSlot) -> any TasksAPIProtocol
-
-    init(
-        store: TaskWidgetSnapshotStore = TaskWidgetSnapshotStore(),
-        keychain: any KeychainServiceProtocol = KeychainService(accessGroup: SharedConstants.keychainAccessGroup),
-        makeAPI: @escaping @Sendable (GoogleCredentialSlot) -> any TasksAPIProtocol = {
-            GoogleTasksAPI(tokenProvider: WidgetGoogleAccessTokenProvider(slot: $0))
-        }
-    ) {
-        self.store = store
-        self.keychain = keychain
-        self.makeAPI = makeAPI
-    }
+    private var store: TaskWidgetSnapshotStore { WidgetServices.store }
+    private var keychain: any KeychainServiceProtocol { WidgetServices.keychain }
+    private func makeAPI(_ slot: GoogleCredentialSlot) -> any TasksAPIProtocol { WidgetServices.api(slot: slot) }
 
     static func rowBudget(for family: WidgetFamily) -> Int {
-        switch family {
+        #if os(iOS)
+        if WidgetFamily.lockScreen.contains(family) { return TaskWidgetProjectionConstants.lockScreenRowBudget }
+        #endif
+        return switch family {
         case .systemSmall: TaskWidgetProjectionConstants.smallRowBudget
         case .systemLarge: TaskWidgetProjectionConstants.largeRowBudget
         case .systemExtraLarge: TaskWidgetProjectionConstants.extraLargeRowBudget
@@ -58,7 +49,7 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
             rowBudget: Self.rowBudget(for: context.family),
             snapshot: store.read()
         )
-        return TaskListWidgetEntry(date: Date(), family: context.family, content: content)
+        return Self.entry(content, for: configuration, in: context)
     }
 
     /// Live-first, cache-fallback load; always returns exactly one entry and
@@ -82,8 +73,18 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
             api: makeAPI(slot),
             isOffline: await TaskWidgetNetworkCheck.isOffline()
         )
-        let entry = TaskListWidgetEntry(date: Date(), family: context.family, content: content)
+        let entry = Self.entry(content, for: configuration, in: context)
         return Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(30 * 60)))
+    }
+
+    private static func entry(
+        _ content: TaskWidgetEntryContent, for configuration: TaskListWidgetConfigurationIntent, in context: Context
+    ) -> TaskListWidgetEntry {
+        #if os(iOS)
+        TaskListWidgetEntry(date: Date(), family: context.family, content: content, textSize: configuration.textSize)
+        #else
+        TaskListWidgetEntry(date: Date(), family: context.family, content: content)
+        #endif
     }
 
     /// `configuration.list` is only `nil` before `TaskListEntityQuery.defaultResult()`

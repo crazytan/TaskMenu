@@ -39,10 +39,10 @@ struct CompleteTaskIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        let store = TaskWidgetSnapshotStore()
-        let keychain = KeychainService(accessGroup: SharedConstants.keychainAccessGroup)
+        let store = WidgetServices.store
+        let keychain = WidgetServices.keychain
         let slot = GoogleAccountStore(keychain: keychain).widgetSlot
-        let api = GoogleTasksAPI(tokenProvider: WidgetGoogleAccessTokenProvider(slot: slot))
+        let api = WidgetServices.api(slot: slot)
 
         let outcome = await TaskWidgetCompletionCoordinator.complete(
             listID: listID,

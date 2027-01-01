@@ -41,7 +41,7 @@ struct TaskListEntityQuery: EntityQuery {
     /// exactly that way too). Production always resolves the real App Group
     /// container via `TaskWidgetSnapshotStore()`'s own default init.
     init() {
-        self.store = TaskWidgetSnapshotStore()
+        self.store = WidgetServices.store
     }
 
     /// Test/injection initializer.
@@ -101,7 +101,11 @@ enum TaskWidgetSortOrderOption: String, AppEnum {
 /// resolution, or if the snapshot has no lists at all) as `.noCache`.
 struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Task List"
+    #if os(macOS)
     static let description = IntentDescription("Choose a Google Tasks list and sort order to show on your desktop.")
+    #else
+    static let description = IntentDescription("Choose a Google Tasks list and sort order.")
+    #endif
 
     @Parameter(title: "List")
     var list: TaskListEntity?
@@ -111,6 +115,28 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
 
     @Parameter(title: "Reverse Order", default: false)
     var sortReversed: Bool
+
+    #if os(iOS)
+    /// `WidgetTextSize`, for the Home Screen: the Lock Screen has room for one
+    /// size only, so its settings leave this out.
+    @Parameter(title: "Text Size", default: .device)
+    var textSize: WidgetTextSize
+
+    static var parameterSummary: some ParameterSummary {
+        When(widgetFamily: .oneOf, [.accessoryInline, .accessoryCircular, .accessoryRectangular]) {
+            Summary("Show \(\.$list)") {
+                \.$sortOrder
+                \.$sortReversed
+            }
+        } otherwise: {
+            Summary("Show \(\.$list)") {
+                \.$sortOrder
+                \.$sortReversed
+                \.$textSize
+            }
+        }
+    }
+    #endif
 
     init() {}
 

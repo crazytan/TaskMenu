@@ -38,6 +38,12 @@ struct TaskWidgetEntryContent: Sendable, Equatable {
     /// rows and a zero remainder).
     let projection: TaskWidgetProjectedList?
 
+    /// Every open task of the list, subtasks and the rows past the budget
+    /// included; nil when there is nothing to count.
+    var openTaskCount: Int? {
+        projection.map { $0.rows.count + $0.remainderCount }
+    }
+
     /// Fictional, clearly-sample content for the widget placeholder and the
     /// gallery/preview snapshot when `context.isPreview` is true. Never
     /// reads Keychain, the App Group container, or the network — every field

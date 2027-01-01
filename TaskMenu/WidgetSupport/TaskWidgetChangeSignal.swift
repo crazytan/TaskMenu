@@ -57,6 +57,14 @@ struct TaskWidgetChangeSignal: Sendable {
         return token
     }
 
+    /// One element per change, until the task that iterates ends.
+    func changes() -> AsyncStream<Void> {
+        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            let token = startObserving { continuation.yield() }
+            continuation.onTermination = { _ in stopObserving(token) }
+        }
+    }
+
     /// Unregisters a token returned by `startObserving(_:)`. Safe to call
     /// more than once.
     func stopObserving(_ token: TaskWidgetChangeSignalToken) {

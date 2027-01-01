@@ -6,6 +6,9 @@ the desktop or in Notification Center. Embedded and codesigned into
 `scratch/issue-11-desktop-widget/CONTRACT.md` and `implementation-spec.md`
 for the full design; this file tracks what actually exists in this folder.
 
+The iPhone and iPad widget, `TaskMenuiOSWidget`, compiles the same folder, except
+for `TaskListWidgetView.swift`: it has its own, see `TaskMenuiOSWidget/README.md`.
+
 ## Files
 
 - `TaskMenuWidgetBundle.swift` - `@main` `WidgetBundle` entry point; body is
@@ -44,6 +47,9 @@ for the full design; this file tracks what actually exists in this folder.
   list-unavailable, and no-cache, across small, medium and large. Extra Large
   puts the list in two columns once it does not fit in one, and has previews
   for subtasks, truncated and the sample content.
+- `WidgetServices.swift` - the snapshot store, Keychain and API client that
+  every type here uses; in an iOS Debug build, the sample ones while the app is
+  in testing mode (`WidgetTestingMode`).
 - `CompleteTaskIntent.swift` - the interactive completion `AppIntent`
   (`openAppWhenRun = false`). Carries `listID`/`taskID` (untrusted, used only
   for API path/query construction) and a display-only `taskTitle`. All

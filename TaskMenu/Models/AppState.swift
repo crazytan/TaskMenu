@@ -350,8 +350,8 @@ final class AppState {
             || (isSignedIn && !isDemoMode && (savedOnlyListIDs.contains(listID) || staleListIDs.contains(listID)))
     }
 
-    /// Lists not fetched since the connection came back: like a saved copy,
-    /// another device may have changed them meanwhile.
+    /// Lists not fetched since the connection came back, or since a widget
+    /// completed a task: like a saved copy, they may have changed meanwhile.
     @ObservationIgnored private var staleListIDs: Set<String> = []
 
     /// As `shouldQueueEdit(to:)`, and also while an earlier request for one
@@ -4964,6 +4964,13 @@ final class AppState {
     }
 
     // MARK: - Widget completions made offline
+
+    /// A widget completed a task in some list, so none counts as recently
+    /// fetched: coming back to the iOS app asks for all of them.
+    func widgetDidChangeTasks() {
+        guard isSignedIn, !isDemoMode else { return }
+        staleListIDs.formUnion(taskCacheByListID.keys)
+    }
 
     /// Takes completions the widget saved while offline into the queue, and
     /// shows them as completed. A task this app has loaded is queued as an
