@@ -65,8 +65,11 @@ struct MainView: View {
         .sheet(isPresented: $showsSettings) { SettingsScreen(state: state) }
         // What is typed in the open task is saved when the app leaves the
         // foreground, when the task closes, and before Settings, where signing
-        // out counts what is not saved yet.
-        .onChange(of: scenePhase) { _, phase in if phase != .active { openTask.save(in: state) } }
+        // out counts what is not saved yet. Control Center and the app switcher
+        // only make it inactive: a subtask being typed stays in its field.
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { openTask.save(in: state, addsSubtask: phase == .background) }
+        }
         .onChange(of: showsSettings) { _, isShown in if isShown { openTask.save(in: state) } }
         .onChange(of: openTaskIDs) { _, ids in openTask.close(allBut: ids, in: state) }
         .onDisappear { openTask.close(allBut: [], in: state) }

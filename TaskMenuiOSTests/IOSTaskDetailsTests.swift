@@ -74,6 +74,26 @@ final class IOSTaskDetailsTests: XCTestCase {
         XCTAssertEqual(onGoogle.first { $0.title == "New subtask" }?.parent, task.id)
     }
 
+    /// Control Center and the app switcher make the app inactive and no more.
+    func testAHalfTypedSubtaskIsNotAddedWhileTheAppIsInactive() throws {
+        let openTask = OpenTask()
+        let task = try task("active-standalone")
+        let draft = openTask.draft(task.id, task: task, listID: listID)
+        draft.editor.title = "Typed"
+        draft.newSubtask = "Half a subt"
+
+        openTask.save(in: state, addsSubtask: false)
+
+        XCTAssertEqual(try self.task(task.id).title, "Typed")
+        XCTAssertEqual(draft.newSubtask, "Half a subt")
+        XCTAssertTrue(state.subtasks(of: task.id, inList: listID).isEmpty)
+
+        draft.newSubtask = "Half a subtask no more"
+        openTask.save(in: state)
+        openTask.save(in: state)
+        XCTAssertEqual(state.subtasks(of: task.id, inList: listID).map(\.title), ["Half a subtask no more"])
+    }
+
     func testOpeningAnotherTaskSavesTheFirst() throws {
         let openTask = OpenTask()
         let first = try task("active-standalone"), second = try task("active-parent")
