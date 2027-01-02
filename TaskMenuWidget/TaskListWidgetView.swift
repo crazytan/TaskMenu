@@ -7,7 +7,8 @@ import WidgetKit
 /// or network access anywhere in this file. In a view each circle completes
 /// the task in its own list, and a tap anywhere else opens the view. The Extra
 /// Large size shows one of them in two columns, or two side by side, where a tap
-/// on empty space opens the one on that side.
+/// on empty space opens the one on that side. Every font is a `scaledFont`, so
+/// that it follows Text Size.
 struct TaskListWidgetView: View {
     let entry: TaskListWidgetEntry
 
@@ -20,6 +21,7 @@ struct TaskListWidgetView: View {
         }
         .padding(.vertical, 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .environment(\.widgetTextScale, entry.textSize.scale)
         .widgetURL(entry.content.view.flatMap(TaskWidgetDeepLink.url(for:)))
         .containerBackground(for: .widget) {
             #if os(macOS)
@@ -39,6 +41,7 @@ private struct TaskWidgetPane: View {
     let content: TaskWidgetEntryContent
     let family: WidgetFamily
     let isPaired: Bool
+    @Environment(\.widgetTextScale) private var textScale
 
     /// Nil in a view that has the widget to itself, where the whole widget is
     /// one link instead.
@@ -58,6 +61,10 @@ private struct TaskWidgetPane: View {
                     // Measure complete layouts, including due dates and the remainder
                     // footer. A family row budget alone cannot predict their height.
                     ForEach((0...rowCount).reversed(), id: \.self) { visibleCount in
+                        if visibleCount == 0, rowCount > 0 {
+                            // Big text in a low widget: a task is worth more than the footer.
+                            singleColumn(visibleCount: 1, showsFooter: false)
+                        }
                         singleColumn(visibleCount: visibleCount)
                     }
                 }
@@ -74,11 +81,11 @@ private struct TaskWidgetPane: View {
         }
     }
 
-    private func singleColumn(visibleCount: Int) -> some View {
+    private func singleColumn(visibleCount: Int, showsFooter: Bool = true) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             header
             statusContent(visibleCount: visibleCount)
-            footer(hiddenRows: rowCount - visibleCount)
+            if showsFooter { footer(hiddenRows: rowCount - visibleCount) }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -108,7 +115,8 @@ private struct TaskWidgetPane: View {
             remainderCount: content.projection?.remainderCount ?? 0,
             showsLastUpdated: showsLastUpdated,
             height: height,
-            allowsTwoColumns: !isPaired
+            allowsTwoColumns: !isPaired,
+            textScale: textScale
         )
     }
 
@@ -155,7 +163,7 @@ private struct TaskWidgetPane: View {
                 Text(title)
                 if content.view != nil, let count = content.openTaskCount {
                     Text("\(count)")
-                        .font(.system(size: 13, weight: .semibold))
+                        .scaledFont(13, weight: .semibold)
                         .foregroundStyle(.secondary)
                         .accessibilityLabel(count == 1 ? "1 task" : "\(count) tasks")
                 }
@@ -163,7 +171,7 @@ private struct TaskWidgetPane: View {
         } icon: {
             Image(systemName: content.view?.symbolName ?? "checklist")
         }
-        .font(.system(size: 16, weight: .bold))
+        .scaledFont(16, weight: .bold)
         .lineLimit(1)
     }
 
@@ -191,22 +199,32 @@ private struct TaskWidgetPane: View {
         }
     }
 
-    @ViewBuilder
+    /// The small size has no room for a whole sentence in Extra Large: Large there.
+    private var messageScale: Double {
+        family == .systemSmall ? min(textScale, WidgetTextSize.large.scale) : textScale
+    }
+
+    /// Bigger text wraps more, and the end of the sentence says what to do.
+    private var messageLineLimit: Int { textScale > 1 ? 4 : 2 }
+
     private func messageBody(systemImage: String, text: String) -> some View {
-        if let deepLinkURL {
-            Link(destination: deepLinkURL) {
+        Group {
+            if let deepLinkURL {
+                Link(destination: deepLinkURL) {
+                    Label(text, systemImage: systemImage)
+                        .scaledFont(14)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(messageLineLimit)
+                }
+                .accessibilityLabel(text)
+            } else {
                 Label(text, systemImage: systemImage)
-                    .font(.system(size: 14))
+                    .scaledFont(14)
                     .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                    .lineLimit(messageLineLimit)
             }
-            .accessibilityLabel(text)
-        } else {
-            Label(text, systemImage: systemImage)
-                .font(.system(size: 14))
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
         }
+        .environment(\.widgetTextScale, messageScale)
     }
 
     private func rows(_ rows: ArraySlice<TaskWidgetProjectedRow>) -> some View {
@@ -230,12 +248,12 @@ private struct TaskWidgetPane: View {
                 if let deepLinkURL {
                     Link(destination: deepLinkURL) {
                         Text("+\(remainder) more")
-                            .font(.system(size: 12))
+                            .scaledFont(12)
                     }
                     .accessibilityLabel("View \(remainder) more tasks in \(content.listTitle ?? "this list") in TaskMenu")
                 } else {
                     Text("+\(remainder) more")
-                        .font(.system(size: 12))
+                        .scaledFont(12)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -251,7 +269,7 @@ private struct TaskWidgetPane: View {
                 Text("Offline")
             }
         }
-        .font(.system(size: 12))
+        .scaledFont(12)
         .foregroundStyle(.secondary)
     }
 }
@@ -287,13 +305,14 @@ private struct TaskListWidgetRowView: View {
     private var textContent: some View {
         let rowText = VStack(alignment: .leading, spacing: 1) {
             Text(row.task.title)
-                .font(.system(size: 14))
+                .scaledFont(14)
                 .lineLimit(1)
                 .truncationMode(.tail)
             if let dueText {
                 Text(dueText)
-                    .font(.system(size: 12))
+                    .scaledFont(12)
                     .foregroundStyle(dueColor)
+                    .lineLimit(1)
             }
         }
 
@@ -329,7 +348,7 @@ private struct TaskListWidgetRowView: View {
 private struct CompletionCircleStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         Image(systemName: configuration.isOn ? "checkmark.circle.fill" : "circle")
-            .font(.system(size: 18))
+            .scaledFont(18)
             .foregroundStyle(configuration.isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
             .contentShape(Circle())
     }
@@ -416,6 +435,12 @@ private enum WidgetPreviewFixture {
         return TaskListWidgetEntry(date: .now, family: family, content: TaskWidgetEntryContent(
             status: .live, listID: listID, listTitle: listTitle, sortOrder: .myOrder, projection: projection
         ))
+    }
+
+    static func sized(_ family: WidgetFamily, _ textSize: WidgetTextSize) -> TaskListWidgetEntry {
+        var entry = overdue(family)
+        entry.textSize = textSize
+        return entry
     }
 
     static func twoLists() -> TaskListWidgetEntry {
@@ -581,5 +606,11 @@ private enum WidgetPreviewFixture {
     TaskListWidget()
 } timeline: {
     WidgetPreviewFixture.noCache(.systemMedium)
+}
+
+#Preview("Extra Large Text — Medium", as: .systemMedium) {
+    TaskListWidget()
+} timeline: {
+    WidgetPreviewFixture.sized(.systemMedium, .extraLarge)
 }
 #endif

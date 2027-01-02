@@ -13,6 +13,11 @@ enum TaskWidgetProjectionConstants {
     static let extraLargeRowBudget = 24
     /// Each of two lists side by side in the Extra Large size.
     static let extraLargePairedRowBudget = 12
+
+    /// Room for the tasks that only fit with Text Size on Small.
+    static func smallTextRowBudget(_ budget: Int) -> Int {
+        Int((Double(budget) * 17 / 15).rounded(.up))
+    }
 }
 
 /// Compact due-date presentation bucket for one row. Computed with the
@@ -68,7 +73,8 @@ struct TaskWidgetProjectedList: Sendable, Equatable {
 enum TaskWidgetColumns {
     // Measured with `TaskListWidgetView`'s fonts, where a row with a due date
     // has a second line. They vary by half a point with the version of macOS.
-    // Update them with the fonts.
+    // Update them with the fonts. They are for a `textScale` of 1 and grow with
+    // it; the spacing does not.
     static let datedRowHeight: Double = 32.75
     static let undatedRowHeight: Double = 21.5
     static let rowSpacing: Double = 4
@@ -76,20 +82,22 @@ enum TaskWidgetColumns {
     /// a group is too tall to stay in one column.
     private static let splitGroupPenalty: Double = 60
 
-    static func height(of rows: some Collection<TaskWidgetProjectedRow>) -> Double {
-        rows.reduce(0) { $0 + ($1.dueTreatment == .undated ? undatedRowHeight : datedRowHeight) }
+    static func height(of rows: some Collection<TaskWidgetProjectedRow>, textScale: Double = 1) -> Double {
+        rows.reduce(0) { $0 + ($1.dueTreatment == .undated ? undatedRowHeight : datedRowHeight) * textScale }
             + rowSpacing * Double(max(rows.count - 1, 0))
     }
 
     /// How many of `rows` go in the first column: the break that keeps the
     /// taller column shortest, the first column being the longer one when it
     /// can. `footerHeight` is what follows the rows in the second column.
-    static func firstColumnCount(of rows: [TaskWidgetProjectedRow], footerHeight: Double) -> Int {
+    static func firstColumnCount(of rows: [TaskWidgetProjectedRow], footerHeight: Double, textScale: Double = 1) -> Int {
         guard rows.count > 1 else { return rows.count }
         var best = (count: rows.count, cost: Double.infinity)
         for count in 1..<rows.count {
-            let cost = max(height(of: rows.prefix(count)), height(of: rows.dropFirst(count)) + footerHeight)
-                + (rows[count].isSubtask ? splitGroupPenalty : 0)
+            let cost = max(
+                height(of: rows.prefix(count), textScale: textScale),
+                height(of: rows.dropFirst(count), textScale: textScale) + footerHeight
+            ) + (rows[count].isSubtask ? splitGroupPenalty * textScale : 0)
             if cost <= best.cost { best = (count, cost) }
         }
         return best.count
@@ -105,8 +113,9 @@ struct TaskWidgetArrangement: Hashable, Sendable {
 
     /// How far the estimated height of a layout may be from the real one.
     static let tolerance: Double = 10
-    /// The header is 19 to 23, and 6 parts it from the rows.
-    private static let headerHeight: Double = 26
+    /// It is 19 to 23.
+    private static let headerHeight: Double = 20
+    private static let headerSpacing: Double = 6
     private static let footerSpacing: Double = 6
     private static let footerLineHeight: Double = 15
 
@@ -117,23 +126,26 @@ struct TaskWidgetArrangement: Hashable, Sendable {
     /// Instead, the heights are estimated first, and only the layouts that
     /// may fit are measured, down to the first that fits even if the estimate
     /// is off by `tolerance`. `remainderCount` is what the row budget left out.
-    /// A list beside another one has no room for two columns.
+    /// A list beside another one has no room for two columns. `textScale` is the
+    /// text's size, 1 being Medium; bigger text makes the estimates miss by more.
     static func candidates(
         rows: [TaskWidgetProjectedRow], remainderCount: Int, showsLastUpdated: Bool, height: Double,
-        allowsTwoColumns: Bool = true
+        allowsTwoColumns: Bool = true, textScale: Double = 1
     ) -> [TaskWidgetArrangement] {
+        let tolerance = Self.tolerance * max(textScale, 1)
         func footerHeight(visibleCount: Int) -> Double {
             let lines = (showsLastUpdated ? 1 : 0) + (remainderCount + rows.count - visibleCount > 0 ? 1 : 0)
-            return lines == 0 ? 0 : footerSpacing + footerLineHeight * Double(lines)
+            return lines == 0 ? 0 : footerSpacing + footerLineHeight * textScale * Double(lines)
         }
         func estimatedHeight(_ arrangement: TaskWidgetArrangement) -> Double {
             let visible = rows.prefix(arrangement.visibleCount)
             let first = arrangement.firstColumnCount ?? 0
             let content = max(
-                TaskWidgetColumns.height(of: visible.prefix(first)),
-                TaskWidgetColumns.height(of: visible.dropFirst(first)) + footerHeight(visibleCount: arrangement.visibleCount)
+                TaskWidgetColumns.height(of: visible.prefix(first), textScale: textScale),
+                TaskWidgetColumns.height(of: visible.dropFirst(first), textScale: textScale)
+                    + footerHeight(visibleCount: arrangement.visibleCount)
             )
-            return headerHeight + content
+            return headerHeight * textScale + headerSpacing + content
         }
 
         var all = [TaskWidgetArrangement(visibleCount: rows.count)]
@@ -143,7 +155,7 @@ struct TaskWidgetArrangement: Hashable, Sendable {
                 continue
             }
             all.append(TaskWidgetArrangement(visibleCount: count, firstColumnCount: TaskWidgetColumns.firstColumnCount(
-                of: Array(rows.prefix(count)), footerHeight: footerHeight(visibleCount: count)
+                of: Array(rows.prefix(count)), footerHeight: footerHeight(visibleCount: count), textScale: textScale
             )))
         }
         if allowsTwoColumns, rows.count > 1 { all.append(TaskWidgetArrangement(visibleCount: 1)) }

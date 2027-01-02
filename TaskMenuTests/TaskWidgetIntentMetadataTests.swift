@@ -51,6 +51,22 @@ final class TaskWidgetIntentMetadataTests: XCTestCase {
         XCTAssertFalse(try text(wrapper["when"]).contains("\"second\""), "the small sizes ask for a second list")
         XCTAssertTrue(try text(wrapper["otherwise"]).contains("\"second\""), "Extra Large does not ask for a second list")
     }
+
+    /// Medium is the size widgets had before the setting: they must get it.
+    func testTextSizeIsASettingOfEverySizeThatStartsAtMedium() throws {
+        let intent = try configurationIntent()
+        func text(_ value: Any?) throws -> String {
+            String(decoding: try JSONSerialization.data(withJSONObject: XCTUnwrap(value)), as: UTF8.self)
+        }
+        let parameters = try XCTUnwrap(intent["parameters"] as? [[String: Any]])
+        let parameter = try text(parameters.first { $0["name"] as? String == "textSize" })
+        XCTAssertTrue(parameter.contains("medium"), "its default is not Medium: \(parameter)")
+        let configuration = try XCTUnwrap(intent["actionConfiguration"] as? [String: Any])
+        let rule = try XCTUnwrap(configuration["whenClause"] as? [String: Any])
+        let wrapper = try XCTUnwrap(rule["wrapper"] as? [String: Any])
+        XCTAssertTrue(try text(wrapper["when"]).contains("\"textSize\""), "small and medium don't offer it")
+        XCTAssertTrue(try text(wrapper["otherwise"]).contains("\"textSize\""), "the large sizes don't offer it")
+    }
     #endif
 
     #if os(iOS)

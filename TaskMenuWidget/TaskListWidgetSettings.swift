@@ -17,11 +17,14 @@ extension TaskListWidgetConfigurationIntent {
     static var parameterSummary: some ParameterSummary {
         When(widgetFamily: .oneOf, [.systemSmall, .systemMedium]) {
             When(\.$show, identifier: .hasPrefix, "view:") {
-                Summary("Show \(\.$show)")
+                Summary("Show \(\.$show)") {
+                    \.$textSize
+                }
             } otherwise: {
                 Summary("Show \(\.$show)") {
                     \.$sortOrder
                     \.$sortReversed
+                    \.$textSize
                 }
             }
         } otherwise: {
@@ -31,10 +34,12 @@ extension TaskListWidgetConfigurationIntent {
                         \.$second
                         \.$sortOrder
                         \.$sortReversed
+                        \.$textSize
                     }
                 } otherwise: {
                     Summary("Show \(\.$show)") {
                         \.$second
+                        \.$textSize
                     }
                 }
             } otherwise: {
@@ -42,6 +47,7 @@ extension TaskListWidgetConfigurationIntent {
                     \.$second
                     \.$sortOrder
                     \.$sortReversed
+                    \.$textSize
                 }
             }
         }

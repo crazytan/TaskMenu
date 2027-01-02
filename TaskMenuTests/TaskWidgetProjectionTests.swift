@@ -207,10 +207,11 @@ final class TaskWidgetProjectionTests: XCTestCase {
     }
 
     private func arrangements(
-        _ pattern: String, remainder: Int = 0, stale: Bool = false, height: Double
+        _ pattern: String, remainder: Int = 0, stale: Bool = false, height: Double, textScale: Double = 1
     ) -> [TaskWidgetArrangement] {
         TaskWidgetArrangement.candidates(
-            rows: columnRows(pattern), remainderCount: remainder, showsLastUpdated: stale, height: height
+            rows: columnRows(pattern), remainderCount: remainder, showsLastUpdated: stale, height: height,
+            textScale: textScale
         )
     }
 
@@ -241,6 +242,24 @@ final class TaskWidgetProjectionTests: XCTestCase {
         }
     }
 
+    /// Small, Medium, Large and Extra Large of Text Size.
+    private let textScales = [15.0 / 17, 1, 21.0 / 17, 28.0 / 17]
+
+    func testBiggerTextLeavesRoomForFewerRows() {
+        let most = textScales.map { scale in
+            TaskWidgetArrangement.candidates(
+                rows: columnRows("rrrrrrrrrrrr"), remainderCount: 0, showsLastUpdated: false, height: 250,
+                allowsTwoColumns: false, textScale: scale
+            ).first?.visibleCount ?? 0
+        }
+        XCTAssertEqual(most, most.sorted(by: >))
+        XCTAssertEqual(Set(most).count, 4, "\(most)")
+    }
+
+    func testSmallTextHasABiggerRowBudget() {
+        XCTAssertEqual([3, 6, 10].map(TaskWidgetProjectionConstants.smallTextRowBudget), [4, 7, 12])
+    }
+
     func testLayoutsEndWithoutRows() {
         XCTAssertEqual(arrangements("", height: 300), [TaskWidgetArrangement(visibleCount: 0)])
         XCTAssertEqual(arrangements("rrr", height: 5), [TaskWidgetArrangement(visibleCount: 0)])
@@ -256,34 +275,36 @@ final class TaskWidgetProjectionTests: XCTestCase {
     }
 
     /// The heights are estimates: with real ones a little different, the
-    /// layout with the most rows must still be among those measured. Two
-    /// columns lose two rows for each step in height, so a fixed number of
-    /// layouts can miss it and leave the widget empty.
+    /// layout with the most rows must still be among those measured, at every
+    /// text size. Two columns lose two rows for each step in height, so a fixed
+    /// number of layouts can miss it and leave the widget empty.
     func testTheBestLayoutIsAlwaysMeasured() {
         let budget = TaskWidgetProjectionConstants.extraLargeRowBudget
-        for (header, undated, dated) in [(19.0, 21.0, 32.5), (23.0, 21.0, 32.5), (19.0, 22.0, 33.0), (23.0, 22.0, 33.0)] {
-            for pattern in ["r", "R", "Rr", "rrR", "rss", "Rsssss"].map({ String(repeating: $0, count: budget / $0.count) }) {
-                let rows = columnRows(pattern)
-                func height(_ rows: some Collection<TaskWidgetProjectedRow>) -> Double {
-                    rows.reduce(0) { $0 + ($1.dueTreatment == .undated ? undated : dated) } + 4 * Double(max(rows.count - 1, 0))
-                }
-                func fits(_ arrangement: TaskWidgetArrangement, in available: Double) -> Bool {
-                    let visible = rows.prefix(arrangement.visibleCount)
-                    let first = arrangement.firstColumnCount ?? 0
-                    let footer = arrangement.visibleCount < rows.count ? 6 + 14.5 : 0
-                    return header + 6 + max(height(visible.prefix(first)), height(visible.dropFirst(first)) + footer) <= available
-                }
-                let twoColumns = (2...rows.count).map { count in
-                    TaskWidgetArrangement(visibleCount: count, firstColumnCount: TaskWidgetColumns.firstColumnCount(
-                        of: Array(rows.prefix(count)), footerHeight: count < rows.count ? 21 : 0
-                    ))
-                }
-                for available in stride(from: 200.0, through: 400, by: 2) {
-                    let best = twoColumns.last { fits($0, in: available) }?.visibleCount ?? 0
-                    let measured = arrangements(pattern, height: available)
-                    let shown = measured.first { $0.visibleCount == 0 || fits($0, in: available) }?.visibleCount ?? 0
-                    XCTAssertGreaterThanOrEqual(shown, best, "\(pattern) \(available): \(measured)")
-                    XCTAssertLessThanOrEqual(measured.map(\.visibleCount).reduce(0, +), 150, "half of one layout per row count")
+        for scale in textScales {
+            for (header, undated, dated) in [(19.0, 21.0, 32.5), (23.0, 21.0, 32.5), (19.0, 22.0, 33.0), (23.0, 22.0, 33.0)] {
+                for pattern in ["r", "R", "Rr", "rrR", "rss", "Rsssss"].map({ String(repeating: $0, count: budget / $0.count) }) {
+                    let rows = columnRows(pattern)
+                    func height(_ rows: some Collection<TaskWidgetProjectedRow>) -> Double {
+                        rows.reduce(0) { $0 + ($1.dueTreatment == .undated ? undated : dated) * scale } + 4 * Double(max(rows.count - 1, 0))
+                    }
+                    func fits(_ arrangement: TaskWidgetArrangement, in available: Double) -> Bool {
+                        let visible = rows.prefix(arrangement.visibleCount)
+                        let first = arrangement.firstColumnCount ?? 0
+                        let footer = arrangement.visibleCount < rows.count ? 6 + 14.5 * scale : 0
+                        return header * scale + 6 + max(height(visible.prefix(first)), height(visible.dropFirst(first)) + footer) <= available
+                    }
+                    let twoColumns = (2...rows.count).map { count in
+                        TaskWidgetArrangement(visibleCount: count, firstColumnCount: TaskWidgetColumns.firstColumnCount(
+                            of: Array(rows.prefix(count)), footerHeight: count < rows.count ? 6 + 15 * scale : 0, textScale: scale
+                        ))
+                    }
+                    for available in stride(from: 200.0, through: 400, by: 2) {
+                        let best = twoColumns.last { fits($0, in: available) }?.visibleCount ?? 0
+                        let measured = arrangements(pattern, height: available, textScale: scale)
+                        let shown = measured.first { $0.visibleCount == 0 || fits($0, in: available) }?.visibleCount ?? 0
+                        XCTAssertGreaterThanOrEqual(shown, best, "\(scale) \(pattern) \(available): \(measured)")
+                        XCTAssertLessThanOrEqual(measured.map(\.visibleCount).reduce(0, +), 150, "half of one layout per row count")
+                    }
                 }
             }
         }

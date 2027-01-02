@@ -230,11 +230,14 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
     @Parameter(title: "Reverse Order", default: false)
     var sortReversed: Bool
 
+    /// A widget added before this setting existed gets the default, on the Mac
+    /// the size it always had. The iPhone's Lock Screen has room for one size
+    /// only, so its settings leave this out (`parameterSummary`).
     #if os(iOS)
-    /// `WidgetTextSize`, for the Home Screen: the Lock Screen has room for one
-    /// size only, so its settings leave this out (`parameterSummary`, in
-    /// `WidgetTextSize.swift`).
     @Parameter(title: "Text Size", default: .device)
+    var textSize: WidgetTextSize
+    #else
+    @Parameter(title: "Text Size", default: .medium)
     var textSize: WidgetTextSize
     #endif
 

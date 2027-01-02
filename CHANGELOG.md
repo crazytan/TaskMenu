@@ -14,13 +14,14 @@
 - **Resizable popover** — drag the sides, the bottom or a bottom corner to make it bigger. It stays under its icon and remembers its size, with a width of its own for two lists side by side. The lists and the task editor use the new width. Reset in Settings > Tasks brings the usual size back.
 - **Pin the popover open** — with the pin in its header on, the popover stays under its icon when you click in another app or open Settings or Support, until you turn the pin off. Clicking the icon or pressing the keyboard shortcut still closes and opens it, and TaskMenu remembers the pin.
 - **Support TaskMenu** — a window for leaving a tip, in the "…" menu and in Settings › About. The Mac App Store version now has tips too, as three one-time In-App Purchases. The direct download and Homebrew versions open Buy Me a Coffee. Tips unlock nothing. After 50 completed tasks and two weeks, a card under the list mentions it once and never returns after you answer. The count stays on your Mac.
-- **Text size** — make the text of your task lists and the task editor bigger or smaller, from 80% to 150%, with ⌘+, ⌘− and ⌘0 or in Settings > Tasks. It is remembered, and the widget keeps its own size.
+- **Text size** — make the text of your task lists and the task editor bigger or smaller, from 80% to 150%, with ⌘+, ⌘− and ⌘0 or in Settings > Tasks. It is remembered, and the widget has its own Text Size.
 - **Select several tasks** — ⌘-click, ⇧-click or ⌘A in the list, then mark them all done, move them to another list or delete them, from the bar that shows at the bottom or with a right-click.
 - **Space and Delete in the list** — with tasks selected, Space marks them done, or not done, and Delete deletes them after asking. The next task is then selected.
 - **Global keyboard shortcut** — open and close TaskMenu from any app, with the cursor ready for a new task. Record the keys you want in Settings > General. There is no shortcut until you do. With "Keep open when opened with the shortcut" on, what it opens stays open when you click elsewhere, without changing the pin.
 - **Longer notes previews** — a wider list shows more of a task's notes under its title: up to two lines from 400 points, up to three from 560. At the usual size it stays one line.
 - **Open tasks per list** — the list picker shows how many open tasks each list has, subtasks included.
 - **Extra Large widget** — a wide desktop widget that shows a long list in two columns, keeping a task and its subtasks together when they fit. Second List in Edit Widget puts another list or view beside it instead.
+- **Text size in the desktop widget** — Text Size in Edit Widget makes its text Small, Medium, Large or Extra Large. The widget shows as many tasks as fit. Widgets you already have stay at Medium, the size they had.
 
 ### Changed
 - While the popover is open, the lists on screen are checked every minute for changes made on your other devices. Before, they were only checked when you opened it, or every 5 minutes with the menu bar count on. A pinned popover you are not using is checked every 5 minutes, and not while the screen is off.

@@ -15,17 +15,26 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
     private func makeAPI(_ slot: GoogleCredentialSlot) -> any TasksAPIProtocol { WidgetServices.api(slot: slot) }
 
     /// `isPaired`: the list shares an Extra Large widget with another.
-    static func rowBudget(for family: WidgetFamily, isPaired: Bool = false) -> Int {
+    static func rowBudget(
+        for family: WidgetFamily, isPaired: Bool = false, textSize: WidgetTextSize = .standard
+    ) -> Int {
         #if os(iOS)
         if WidgetFamily.lockScreen.contains(family) { return TaskWidgetProjectionConstants.lockScreenRowBudget }
         #endif
-        return switch family {
+        let budget = switch family {
         case .systemSmall: TaskWidgetProjectionConstants.smallRowBudget
         case .systemLarge: TaskWidgetProjectionConstants.largeRowBudget
         case .systemExtraLarge:
             isPaired ? TaskWidgetProjectionConstants.extraLargePairedRowBudget : TaskWidgetProjectionConstants.extraLargeRowBudget
         default: TaskWidgetProjectionConstants.mediumRowBudget
         }
+        #if os(macOS)
+        // Extra Large has room to spare in its budget.
+        if textSize == .small, family != .systemExtraLarge {
+            return TaskWidgetProjectionConstants.smallTextRowBudget(budget)
+        }
+        #endif
+        return budget
     }
 
     /// Never touches Keychain, the App Group, or the network — pure
@@ -69,7 +78,7 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
             return .placeholder(family: context.family)
         }
         let second = secondChoice(for: configuration, family: context.family)
-        let rowBudget = Self.rowBudget(for: context.family, isPaired: second != nil)
+        let rowBudget = Self.rowBudget(for: context.family, isPaired: second != nil, textSize: configuration.textSize)
         return Self.entry(
             savedContent(for: choice(for: configuration), configuration: configuration, rowBudget: rowBudget),
             second: second.map { savedContent(for: $0, configuration: configuration, rowBudget: rowBudget) },
@@ -107,7 +116,7 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
     /// owns actual scheduling — this is a request, not a guarantee.
     func timeline(for configuration: TaskListWidgetConfigurationIntent, in context: Context) async -> Timeline<TaskListWidgetEntry> {
         let second = secondChoice(for: configuration, family: context.family)
-        let rowBudget = Self.rowBudget(for: context.family, isPaired: second != nil)
+        let rowBudget = Self.rowBudget(for: context.family, isPaired: second != nil, textSize: configuration.textSize)
         // One after the other: both may need the same account's new token.
         let content = await liveContent(for: choice(for: configuration), configuration: configuration, rowBudget: rowBudget)
         var secondContent: TaskWidgetEntryContent?
@@ -156,11 +165,9 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
         _ content: TaskWidgetEntryContent, second: TaskWidgetEntryContent?, for configuration: TaskListWidgetConfigurationIntent,
         in context: Context, date: Date = Date()
     ) -> TaskListWidgetEntry {
-        #if os(iOS)
-        TaskListWidgetEntry(date: date, family: context.family, content: content, textSize: configuration.textSize)
-        #else
-        TaskListWidgetEntry(date: date, family: context.family, content: content, secondContent: second)
-        #endif
+        TaskListWidgetEntry(
+            date: date, family: context.family, content: content, secondContent: second, textSize: configuration.textSize
+        )
     }
 
     /// Nothing is chosen only before `defaultResult()` has ever resolved
