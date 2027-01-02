@@ -11,6 +11,8 @@ enum TaskWidgetProjectionConstants {
     static let largeRowBudget = 10
     /// In two columns.
     static let extraLargeRowBudget = 24
+    /// Each of two lists side by side in the Extra Large size.
+    static let extraLargePairedRowBudget = 12
 }
 
 /// Compact due-date presentation bucket for one row. Computed with the
@@ -115,8 +117,10 @@ struct TaskWidgetArrangement: Hashable, Sendable {
     /// Instead, the heights are estimated first, and only the layouts that
     /// may fit are measured, down to the first that fits even if the estimate
     /// is off by `tolerance`. `remainderCount` is what the row budget left out.
+    /// A list beside another one has no room for two columns.
     static func candidates(
-        rows: [TaskWidgetProjectedRow], remainderCount: Int, showsLastUpdated: Bool, height: Double
+        rows: [TaskWidgetProjectedRow], remainderCount: Int, showsLastUpdated: Bool, height: Double,
+        allowsTwoColumns: Bool = true
     ) -> [TaskWidgetArrangement] {
         func footerHeight(visibleCount: Int) -> Double {
             let lines = (showsLastUpdated ? 1 : 0) + (remainderCount + rows.count - visibleCount > 0 ? 1 : 0)
@@ -134,11 +138,15 @@ struct TaskWidgetArrangement: Hashable, Sendable {
 
         var all = [TaskWidgetArrangement(visibleCount: rows.count)]
         for count in stride(from: rows.count, to: 1, by: -1) {
+            guard allowsTwoColumns else {
+                all.append(TaskWidgetArrangement(visibleCount: count - 1))
+                continue
+            }
             all.append(TaskWidgetArrangement(visibleCount: count, firstColumnCount: TaskWidgetColumns.firstColumnCount(
                 of: Array(rows.prefix(count)), footerHeight: footerHeight(visibleCount: count)
             )))
         }
-        if rows.count > 1 { all.append(TaskWidgetArrangement(visibleCount: 1)) }
+        if allowsTwoColumns, rows.count > 1 { all.append(TaskWidgetArrangement(visibleCount: 1)) }
         var measured: [TaskWidgetArrangement] = []
         for arrangement in all where arrangement.visibleCount > 0 {
             let estimate = estimatedHeight(arrangement)
