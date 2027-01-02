@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Details: a task with everything that has no place in the list. A sheet on
-/// iPhone, a popover beside the row on iPad. Subtasks open in it too.
+/// Details: a task with everything that has no place in the list. This is the
+/// sheet on iPhone; on iPad `MainView` pushes the same pages. Subtasks open in
+/// it too.
 struct TaskDetails: View {
     let state: AppState
     /// The list it was opened from.
@@ -45,11 +46,12 @@ struct TaskDetails: View {
 }
 
 /// Keeps the draft while the screen closes, when `OpenTask` has let go of it.
-private struct TaskDetailPage: View {
+struct TaskDetailPage: View {
     let state: AppState
     let pane: TaskListPane
     let openTask: OpenTask
     let id: String
+    var isPushed = false
     let open: (TaskItem) -> Void
     let leave: () -> Void
     let close: () -> Void
@@ -60,7 +62,7 @@ private struct TaskDetailPage: View {
             if let draft {
                 TaskDetailScreen(
                     state: state, pane: pane, task: task, listID: listID, draft: draft,
-                    open: open, leave: leave, close: close
+                    isPushed: isPushed, open: open, leave: leave, close: close
                 )
             } else {
                 Color.clear.onAppear { draft = openTask.draft(id, task: task, listID: listID) }
@@ -80,6 +82,9 @@ struct TaskDetailScreen: View {
     let task: TaskItem
     let listID: String
     @Bindable var draft: TaskDraft
+    /// In place of the list, with a back button and more width than a line of
+    /// text needs.
+    var isPushed = false
     /// Shows a subtask, or the parent.
     let open: (TaskItem) -> Void
     /// This task is deleted.
@@ -87,10 +92,13 @@ struct TaskDetailScreen: View {
     let close: () -> Void
     @State private var confirmsDeletion = false
     @State private var focusesNotes = false
+    @State private var width: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var typeSize
     /// As wide as the circles of the subtasks above.
     @ScaledMetric(relativeTo: .body) private var markWidth: CGFloat = 28
     @FocusState private var isAddingSubtask: Bool
+
+    private static let maxWidth: CGFloat = 700
 
     private var editor: TaskEditor { draft.editor }
 
@@ -148,15 +156,19 @@ struct TaskDetailScreen: View {
         }
         // Starts right under the bar, with its sections close together.
         .contentMargins(.top, 4, for: .scrollContent)
+        .safeAreaPadding(.horizontal, isPushed ? max(width - Self.maxWidth, 0) / 2 : 0)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .listSectionSpacing(.compact)
         .holdsLayout(while: confirmsDeletion)
         .navigationTitle("Details")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Done", systemImage: "checkmark") {
-                    save()
-                    close()
+            if !isPushed {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done", systemImage: "checkmark") {
+                        save()
+                        close()
+                    }
                 }
             }
         }
