@@ -6,7 +6,7 @@ import Foundation
 /// members so existing call sites and tests are unaffected.
 enum SharedConstants {
     static let googleClientId: String = {
-        guard let id = Bundle.main.object(forInfoDictionaryKey: "GOOGLE_CLIENT_ID") as? String, !id.isEmpty else {
+        guard let id = buildSetting("GOOGLE_CLIENT_ID"), !id.isEmpty else {
             fatalError("GOOGLE_CLIENT_ID not set. Copy Config.xcconfig.example to Config.xcconfig and add your credentials.")
         }
         return id
@@ -21,6 +21,16 @@ enum SharedConstants {
         static let refreshTokenKey = "refresh_token"
         static let expirationKey = "token_expiration"
         static let accountProfileKey = "account_profile"
+    }
+
+    /// A value of `Config.xcconfig`. Xcode copies them into the Info.plist. The
+    /// Linux app has none and brings `InstalledConfig`, which reads the file.
+    static func buildSetting(_ key: String) -> String? {
+        #if os(Linux)
+        InstalledConfig.shared[key]
+        #else
+        Bundle.main.object(forInfoDictionaryKey: key) as? String
+        #endif
     }
 
     /// Resolved App Group container id (`$(DEVELOPMENT_TEAM).group.dev.crazytan.TaskMenu.shared`),
