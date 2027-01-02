@@ -29,13 +29,8 @@ struct HomeScreen: View {
         .modifier(HomeListStyle(isSidebar: isSidebar))
         .contentMargins(.top, 8, for: .scrollContent)
         .listSectionSpacing(.compact)
-        .holdsLayout(while: addsList)
-        .alert("New List", isPresented: $addsList) {
-            TextField("Name", text: $newListTitle)
-            Button("Cancel", role: .cancel) {}
-            Button("Create") {
-                Task { await state.createTaskList(title: newListTitle, accountID: newListAccountID) }
-            }
+        .nameAlert("New List", isPresented: $addsList, name: $newListTitle, action: "Create") {
+            Task { await state.createTaskList(title: newListTitle, accountID: newListAccountID) }
         }
         .overlay {
             if state.taskLists.isEmpty {

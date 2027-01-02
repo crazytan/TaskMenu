@@ -1124,6 +1124,43 @@ final class TaskListViewTests: XCTestCase {
         }
     }
 
+    /// Sorting closes the field; what was typed is there when it opens again.
+    @MainActor
+    func testAHalfTypedSubtaskComesBackAfterSorting() async throws {
+        let state = makeMoveCommandState()
+        state.isSignedIn = true
+        let page = TaskListAppKitViewController(
+            appState: state, pane: state.primaryPane, onOpenSettings: {}, onRequestClose: {}
+        )
+        let content = try XCTUnwrap(findContentView(in: page.view))
+        let outline = try XCTUnwrap(findOutlineView(in: content))
+        let header = try XCTUnwrap(page.view.firstDescendant(of: TaskListHeaderView.self))
+        func field() -> TaskMenuTextField? {
+            (0..<outline.numberOfRows).lazy.compactMap {
+                outline.view(atColumn: 0, row: $0, makeIfNecessary: true)?.firstDescendant(of: TaskMenuTextField.self)
+            }.first
+        }
+        let task = try XCTUnwrap(state.tasks.first { $0.id == "b" })
+        content.onBeginAddSubtask?(task)
+        let typed = try XCTUnwrap(field())
+        typed.stringValue = "Half typed"
+        typed.onChange?("Half typed")
+
+        header.onSelectSortOrder?(.dueDate)
+        for _ in 0..<200 where field() != nil { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertNil(field())
+        content.onBeginAddSubtask?(task)
+        XCTAssertEqual(field()?.stringValue, "Half typed")
+
+        // Escape asks, and then it is gone for good.
+        field()?.onEscape?()
+        XCTAssertEqual(state.alerts.current, .discardSubtask)
+        state.alerts.answer(try XCTUnwrap(state.alerts.current?.buttons.last))
+        XCTAssertNil(field())
+        content.onBeginAddSubtask?(task)
+        XCTAssertEqual(field()?.stringValue, "")
+    }
+
     @MainActor
     private func findContentView(in view: NSView) -> TaskListContentView? {
         (view as? TaskListContentView) ?? view.subviews.lazy.compactMap { self.findContentView(in: $0) }.first
@@ -1461,5 +1498,11 @@ final class TaskListViewTests: XCTestCase {
             found.append(contentsOf: buttons(in: subview))
         }
         return found
+    }
+}
+
+private extension NSView {
+    func firstDescendant<View: NSView>(of type: View.Type) -> View? {
+        subviews.lazy.compactMap { ($0 as? View) ?? $0.firstDescendant(of: type) }.first
     }
 }

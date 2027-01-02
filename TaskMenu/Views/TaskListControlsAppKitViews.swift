@@ -32,6 +32,8 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     var onCommitRenameList: ((String) -> Void)?
     /// Escape, or Enter with a blank or unchanged title, in the rename field.
     var onCancelRenameList: (() -> Void)?
+    /// Asks before something typed is dropped; unset, it is dropped at once.
+    var confirmDiscard: AlertService.ConfirmDiscard = { _, discard in discard() }
     /// "Delete List…" was chosen from the list picker.
     var onRequestDeleteList: (() -> Void)?
     /// Selected state of the two-column layout button.
@@ -88,6 +90,10 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     /// Last rendered composer state; visibility and the field's text only
     /// change on transitions so background re-renders never clear typing.
     private var composerMode = ComposerMode.none
+    /// Names still being typed when their field closed without an answer
+    /// (another list, a task opened): back when it opens again. By the ID of
+    /// the list being renamed, "" for a new one.
+    private var unfinishedNames: [String: String] = [:]
     private var canRenameList = true
     private var canDeleteList = false
     private var isDefaultList = false
@@ -197,7 +203,9 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
             }
             composerMode = mode
         } else {
+            if hasTypedName { unfinishedNames[Self.key(of: composerMode)] = newListField.stringValue }
             composerMode = mode
+            let unfinished = mode == .none ? nil : unfinishedNames.removeValue(forKey: Self.key(of: mode))
             let isComposing = mode != .none
             listPopup.isHidden = isComposing
             newListContainer.isHidden = !isComposing
@@ -209,14 +217,14 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
                 ? accounts.first { $0.id == newListAccountID }?.email
                 : nil
             if case let .rename(_, originalTitle) = mode {
-                newListField.stringValue = originalTitle
+                newListField.stringValue = unfinished ?? originalTitle
                 newListField.setAccessibilityLabel("List name")
             } else {
-                newListField.stringValue = ""
+                newListField.stringValue = unfinished ?? ""
                 newListField.setAccessibilityLabel("New list name")
             }
             if isComposing {
-                focusNewListField(selectingAll: mode != .newList)
+                focusNewListField(selectingAll: mode != .newList && unfinished == nil)
             }
         }
         refreshButton.isEnabled = !isLoading
@@ -225,6 +233,20 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         } else {
             hideRefreshSpinnerAfterMinimumDelay()
         }
+    }
+
+    /// Whether the inline field holds a name that closing it would lose.
+    var hasTypedName: Bool {
+        let name = newListField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return switch composerMode {
+        case .none: false
+        case .newList: !name.isEmpty
+        case let .rename(_, originalTitle): !name.isEmpty && name != originalTitle
+        }
+    }
+
+    private static func key(of mode: ComposerMode) -> String {
+        if case let .rename(listID, _) = mode { listID } else { "" }
     }
 
     var isRefreshEnabled: Bool { refreshButton.isEnabled }
@@ -425,17 +447,30 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
                 onCancelNewList?()
                 return
             }
+            newListField.stringValue = ""
             onCommitNewList?(title)
         case let .rename(_, originalTitle):
             guard !title.isEmpty, title != originalTitle else {
                 onCancelRenameList?()
                 return
             }
+            newListField.stringValue = originalTitle
             onCommitRenameList?(title)
         }
     }
 
     private func cancelComposer() {
+        guard hasTypedName else {
+            closeComposer()
+            return
+        }
+        confirmDiscard(.discardListName) { [weak self] in
+            self?.newListField.stringValue = ""
+            self?.closeComposer()
+        }
+    }
+
+    private func closeComposer() {
         switch composerMode {
         case .none:
             return

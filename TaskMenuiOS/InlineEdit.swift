@@ -84,7 +84,8 @@ final class InlineEdit: Identifiable {
 
     // MARK: - Saving
 
-    /// Saves what is typed. A new task without a title is not added. Returns
+    /// Saves what is typed. A new task without a title is not added, unless it
+    /// has notes: their first line is then its title, so they are kept. Returns
     /// whether there was something to add; `added` gets the task.
     @discardableResult
     func save(in state: AppState, isLast: Bool, added: (@MainActor (TaskItem) -> Void)? = nil) -> Bool {
@@ -92,8 +93,12 @@ final class InlineEdit: Identifiable {
             editor.save(in: state)
             return false
         }
-        let title = editor.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return false }
+        let firstLine = { (text: String) in
+            text.split(whereSeparator: \.isNewline).lazy
+                .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
+        }
+        let typed = editor.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let title = typed.isEmpty ? firstLine(editor.notes) : typed else { return false }
         let listID = state.adoptedListIDs[self.listID] ?? self.listID
         guard state.taskLists.contains(where: { $0.id == listID }) else { return false }
         // Its parent can be gone by now; the task is not lost with it.

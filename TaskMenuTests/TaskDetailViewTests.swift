@@ -624,8 +624,8 @@ final class TaskDetailViewTests: XCTestCase {
         XCTAssertEqual(title.frame.height, threeLines, accuracy: 0.5, "the title shows three lines", file: file, line: line)
     }
 
-    /// Back, the View / Edit switch (when there is one), the trash button and
-    /// Done, left to right, inside the editor and never overlapping.
+    /// × or Back, the View / Edit switch (when there is one) and the trash
+    /// button, left to right, inside the editor and never overlapping.
     @MainActor
     private func assertHeaderFits(
         _ editor: TaskDetailAppKitViewController,
@@ -636,18 +636,16 @@ final class TaskDetailViewTests: XCTestCase {
         window.layoutIfNeeded()
         let back = try XCTUnwrap(editor.backButton, file: file, line: line)
         let delete = try XCTUnwrap(editor.deleteButton, file: file, line: line)
-        let done = try XCTUnwrap(editor.doneButton, file: file, line: line)
         let middle: NSView = try XCTUnwrap(
             editor.notesModeControl ?? findLabel("Edit Task", in: editor.view), file: file, line: line
         )
-        let frames = [back, middle, delete, done].map { $0.convert($0.bounds, to: editor.view) }
+        let frames = [back, middle, delete].map { $0.convert($0.bounds, to: editor.view) }
         for (left, right) in zip(frames, frames.dropFirst()) {
             XCTAssertLessThanOrEqual(left.maxX, right.minX, "header controls overlap: \(frames)", file: file, line: line)
         }
         XCTAssertGreaterThanOrEqual(frames[0].minX, 0, file: file, line: line)
-        XCTAssertLessThanOrEqual(frames[3].maxX, editor.view.bounds.maxX, file: file, line: line)
-        XCTAssertEqual(frames[2].midY, frames[3].midY, accuracy: 1.5, "the trash lines up with Done", file: file, line: line)
-        XCTAssertGreaterThanOrEqual(done.frame.width, done.intrinsicContentSize.width - 0.5, "Done is squashed", file: file, line: line)
+        XCTAssertLessThanOrEqual(frames[2].maxX, editor.view.bounds.maxX, file: file, line: line)
+        XCTAssertEqual(frames[0].midY, frames[2].midY, accuracy: 1.5, "the trash lines up with ×", file: file, line: line)
         XCTAssertEqual(delete.frame.width, 24, accuracy: 0.5, "the trash is squashed", file: file, line: line)
     }
 

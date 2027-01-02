@@ -295,6 +295,92 @@ final class IOSTaskEditingTests: XCTestCase {
         XCTAssertEqual(state.unsyncedChangeCount, 0)
     }
 
+    /// Waits for `condition`, for 5 seconds at most.
+    private func wait(_ what: String, until condition: () -> Bool) async throws {
+        for _ in 0..<500 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("still waiting: \(what)")
+    }
+
+    func testTheCircleOfAnOpenTaskSavesWhatIsTypedFirst() async throws {
+        let id = "active-standalone"
+        let draft = TaskDraft(task: try task(id), listID: listID)
+        draft.editor.title = "Typed"
+        draft.editor.notes = "Notes"
+        draft.newSubtask = "Half a sub"
+        draft.toggleDone(try task(id), listID: listID, in: state, pane: state.primaryPane)
+        try await wait("the tick") { state.currentTask(id, inList: listID)?.isCompleted == true }
+        XCTAssertEqual(try task(id).title, "Typed")
+        XCTAssertEqual(draft.newSubtask, "Half a sub", "still being typed")
+        await state.waitForPendingEditSync()
+
+        let saved = try await api.listTasks(listId: listID, showCompleted: true, showHidden: true)
+        let onGoogle = try XCTUnwrap(saved.first { $0.id == id })
+        XCTAssertTrue(onGoogle.isCompleted)
+        XCTAssertEqual(onGoogle.title, "Typed")
+        XCTAssertEqual(onGoogle.notes, "Notes")
+        XCTAssertEqual(state.unsyncedChangeCount, 0)
+    }
+
+    func testASecondTapInAnOpenTaskOpensTheSubtasksItTicked() async throws {
+        let draft = TaskDraft(task: try task("active-parent"), listID: listID)
+        let before = state.subtasks(of: "active-parent", inList: listID)
+        XCTAssertEqual(Set(before.map(\.isCompleted)), [true, false], "one of each")
+        draft.toggleDone(try task("active-parent"), listID: listID, in: state, pane: state.primaryPane)
+        try await wait("the ticks") {
+            state.currentTask("active-parent", inList: listID)?.isCompleted == true
+                && state.subtasks(of: "active-parent", inList: listID).allSatisfy(\.isCompleted)
+        }
+
+        draft.toggleDone(try task("active-parent"), listID: listID, in: state, pane: state.primaryPane)
+        try await wait("open again") {
+            state.currentTask("active-parent", inList: listID)?.isCompleted == false
+                && state.subtasks(of: "active-parent", inList: listID).map(\.isCompleted) == before.map(\.isCompleted)
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        await state.waitForPendingEditSync()
+        let onGoogle = try await api.listTasks(listId: listID, showCompleted: true, showHidden: true)
+        for task in before {
+            XCTAssertEqual(onGoogle.first { $0.id == task.id }?.isCompleted, task.isCompleted, task.id)
+        }
+        XCTAssertEqual(onGoogle.first { $0.id == "active-parent" }?.isCompleted, false)
+    }
+
+    func testTheCircleOfAnOpenTaskWorksOffline() async throws {
+        await api.setOffline(true)
+        await state.refreshEverything()
+        let id = "active-standalone"
+        let draft = TaskDraft(task: try task(id), listID: listID)
+        draft.editor.title = "Typed offline"
+        draft.toggleDone(try task(id), listID: listID, in: state, pane: state.primaryPane)
+        try await wait("the tick") { state.currentTask(id, inList: listID)?.isCompleted == true }
+
+        await api.setOffline(false)
+        await state.refreshEverything()
+        await state.waitForPendingEditSync()
+        let saved = try await api.listTasks(listId: listID, showCompleted: true, showHidden: true)
+        let onGoogle = try XCTUnwrap(saved.first { $0.id == id })
+        XCTAssertTrue(onGoogle.isCompleted)
+        XCTAssertEqual(onGoogle.title, "Typed offline")
+    }
+
+    func testTheCircleKeepsWhatIsTypedInTheDemo() async throws {
+        let demo = AppStateFactory.testing(LaunchOptions(isTesting: true, isDemo: true))
+        await demo.loadTaskLists()
+        let listID = try XCTUnwrap(demo.taskLists.first).id
+        await demo.selectList(listID)
+        let task = try XCTUnwrap(demo.tasks.first { !$0.isCompleted })
+        let draft = TaskDraft(task: task, listID: listID)
+        draft.editor.title = "Typed"
+        draft.toggleDone(task, listID: listID, in: demo, pane: demo.primaryPane)
+        try await wait("the tick") { demo.currentTask(task.id, inList: listID)?.isCompleted == true }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(demo.currentTask(task.id, inList: listID)?.title, "Typed")
+        XCTAssertEqual(demo.currentTask(task.id, inList: listID)?.isCompleted, true)
+    }
+
     func testASpaceAfterTheTitleIsNoChange() throws {
         let task = try task("active-standalone")
         let editor = TaskEditor(task: task, listID: listID)

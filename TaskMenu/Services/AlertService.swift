@@ -33,6 +33,20 @@ struct InAppAlert: Equatable, Sendable {
     let message: String
     /// In this order: side by side, or below each other when more than two.
     let buttons: [Button]
+
+    /// Asked before anything typed is dropped. Return and Escape keep it.
+    static func discard(title: String, message: String) -> InAppAlert {
+        InAppAlert(
+            icon: .warning,
+            title: title,
+            message: message,
+            buttons: [Button(title: "Keep Editing", role: .cancel), Button(title: "Discard", role: .destructive)]
+        )
+    }
+
+    static let discardNewTask = discard(title: "Discard this new task?", message: "It has not been added yet.")
+    static let discardSubtask = discard(title: "Discard this subtask?", message: "It has not been added yet.")
+    static let discardListName = discard(title: "Discard this name?", message: "It has not been saved yet.")
 }
 
 /// Asks one question at a time and hands back the answer. Holds no views:
@@ -41,6 +55,8 @@ struct InAppAlert: Equatable, Sendable {
 @MainActor
 final class AlertService {
     typealias ID = Int
+    /// How a view asks before it drops something typed.
+    typealias ConfirmDiscard = @MainActor (InAppAlert, @escaping @MainActor () -> Void) -> Void
 
     /// The question showing, if any.
     private(set) var current: InAppAlert?
@@ -65,6 +81,13 @@ final class AlertService {
         current = alert
         onChange?()
         return currentID
+    }
+
+    /// Asks `question`, and calls `discard` only if that is the answer.
+    func confirmDiscard(_ question: InAppAlert, discard: @escaping @MainActor () -> Void) {
+        present(question) { button in
+            if button.role == .destructive { discard() }
+        }
     }
 
     /// Takes the question down and reports `button`; does nothing when none

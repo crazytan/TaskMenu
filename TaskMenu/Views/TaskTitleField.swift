@@ -4,12 +4,17 @@ import AppKit
 /// sideways: one line for a short title, growing a line at a time as the
 /// text wraps (while typing too), up to `maximumLines`, past which it scrolls
 /// inside itself. Titles stay one paragraph, as in Google Tasks: a pasted
-/// line break becomes a space, and the editor turns Return into Done.
+/// line break becomes a space, and the editor saves on Return.
 @MainActor
 final class TaskTitleField: NSTextField {
     /// Most lines the field grows to before it scrolls inside itself.
     var maximumLines = 3 {
         didSet { invalidateIntrinsicContentSize() }
+    }
+
+    /// A completed task's title, grey and crossed out like its row.
+    var isCrossedOut = false {
+        didSet { if isCrossedOut || oldValue { showCrossedOut() } }
     }
 
     /// The width the height was last measured at.
@@ -72,6 +77,7 @@ final class TaskTitleField: NSTextField {
                 editor.selectedRanges = selection
             }
         }
+        if isCrossedOut { showCrossedOut() }
         super.textDidChange(notification)
         invalidateIntrinsicContentSize()
         // Typing keeps the caret in view past the cap on its own; text
@@ -83,7 +89,62 @@ final class TaskTitleField: NSTextField {
     }
 
     override var stringValue: String {
-        didSet { invalidateIntrinsicContentSize() }
+        didSet {
+            invalidateIntrinsicContentSize()
+            if isCrossedOut { showCrossedOut() }
+        }
+    }
+
+    override var font: NSFont? {
+        didSet { if isCrossedOut { showCrossedOut() } }
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepts = super.becomeFirstResponder()
+        if accepts, isCrossedOut { showCrossedOut() }
+        return accepts
+    }
+
+    override func textDidEndEditing(_ notification: Notification) {
+        if let editor = notification.object as? NSTextView {
+            // The window's text fields share this editor.
+            editor.typingAttributes[.strikethroughStyle] = nil
+        }
+        super.textDidEndEditing(notification)
+        if isCrossedOut { showCrossedOut() }
+    }
+
+    private func showCrossedOut() {
+        let color: NSColor = isCrossedOut ? .secondaryLabelColor : .labelColor
+        if let editor = currentEditor() as? NSTextView {
+            let all = NSRange(location: 0, length: (editor.string as NSString).length)
+            editor.textStorage?.removeAttribute(.strikethroughStyle, range: all)
+            editor.textStorage?.addAttribute(.foregroundColor, value: color, range: all)
+            editor.typingAttributes[.foregroundColor] = color
+            editor.typingAttributes[.strikethroughStyle] = nil
+            if isCrossedOut {
+                let line = NSUnderlineStyle.single.rawValue
+                editor.textStorage?.addAttribute(.strikethroughStyle, value: line, range: all)
+                editor.typingAttributes[.strikethroughStyle] = line
+            }
+            return
+        }
+        textColor = color
+        let text = stringValue
+        guard isCrossedOut else {
+            cell?.stringValue = text
+            needsDisplay = true
+            return
+        }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byWordWrapping
+        cell?.attributedStringValue = NSAttributedString(string: text, attributes: [
+            .font: font ?? .systemFont(ofSize: NSFont.systemFontSize),
+            .foregroundColor: color,
+            .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+            .paragraphStyle: paragraph
+        ])
+        needsDisplay = true
     }
 
     /// The text as typed so far, while editing.

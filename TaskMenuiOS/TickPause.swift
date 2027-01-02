@@ -50,7 +50,10 @@ final class TickPause {
     }
 
     /// A tap on the circle of `task`, a row of what the list shows now.
-    func toggle(_ task: TaskItem, in state: AppState, pane: TaskListPane, showsCompleted: Bool = true) {
+    /// `saved` is the task as it was just typed in that row.
+    func toggle(
+        _ task: TaskItem, in state: AppState, pane: TaskListPane, showsCompleted: Bool = true, saved: TaskItem? = nil
+    ) {
         let shown = Shown(state: state, pane: pane, showsCompleted: showsCompleted)
         var hold = hold.flatMap { $0.shown == shown ? $0 : nil }
             ?? Hold(shown: shown, rows: TaskRows(state: state, pane: pane, showsCompleted: showsCompleted))
@@ -73,7 +76,10 @@ final class TickPause {
         }
         self.hold = hold
         for task in changed {
-            Task { await state.toggleTask(task, in: pane) }
+            Task {
+                await state.finishSaving(saved)
+                await state.toggleTask(task, in: pane)
+            }
         }
 
         end?.cancel()

@@ -111,6 +111,78 @@ final class IOSTaskDetailsTests: XCTestCase {
         XCTAssertTrue(TaskDraft(task: try task("active-standalone"), listID: listID).editsNotes)
     }
 
+    // MARK: - The circle
+
+    private func wait(_ what: String, until condition: () -> Bool) async throws {
+        for _ in 0..<500 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("still waiting: \(what)")
+    }
+
+    /// On iPad the details close when `AppState.openTask` no longer finds the
+    /// task, and a view drops a task that is done.
+    func testATickedTaskStaysOpenInAViewThatNoLongerShowsIt() async throws {
+        let id = "due-parent", list = "seeded-due-dates"
+        let pane = state.primaryPane
+        await state.show(.view(FixedView.all.id), in: pane)
+        await state.refreshTasks(in: pane)
+        let task = try XCTUnwrap(state.openTask(id, in: pane)?.task)
+        let before = state.subtasks(of: id, inList: list)
+        XCTAssertEqual(Set(before.map(\.isCompleted)), [true, false], "one of each")
+        let draft = TaskDraft(task: task, listID: list)
+
+        draft.toggleDone(task, listID: list, in: state, pane: pane)
+        try await wait("out of the view") { !pane.tasks.contains { $0.id == id } }
+        XCTAssertEqual(state.openTask(id, in: pane)?.task.isCompleted, true)
+        XCTAssertEqual(state.openTask(id, in: pane)?.listID, list)
+        try await wait("the subtasks") { state.subtasks(of: id, inList: list).allSatisfy(\.isCompleted) }
+
+        try await Task.sleep(for: .milliseconds(200))
+        await state.refreshTasks(in: pane)
+        let ticked = try XCTUnwrap(state.openTask(id, in: pane)?.task, "also after a refresh")
+        XCTAssertTrue(ticked.isCompleted)
+
+        draft.toggleDone(ticked, listID: list, in: state, pane: pane)
+        try await wait("back in the view") { pane.tasks.contains { $0.id == id } }
+        try await wait("the subtasks as before") {
+            state.subtasks(of: id, inList: list).map(\.isCompleted) == before.map(\.isCompleted)
+        }
+    }
+
+    func testTheCircleAndItsUndoAreQueuedOffline() async throws {
+        let id = "active-parent"
+        let pane = state.primaryPane
+        let before = state.subtasks(of: id, inList: listID)
+        await api.setOffline(true)
+        await state.refreshEverything()
+        let draft = TaskDraft(task: try task(id), listID: listID)
+
+        draft.toggleDone(try task(id), listID: listID, in: state, pane: pane)
+        try await wait("the ticks") {
+            state.openTask(id, in: pane)?.task.isCompleted == true
+                && state.subtasks(of: id, inList: listID).allSatisfy(\.isCompleted)
+        }
+        XCTAssertTrue(state.isPending(taskID: id), "sent later")
+
+        draft.toggleDone(try task(id), listID: listID, in: state, pane: pane)
+        try await wait("open again") {
+            state.openTask(id, in: pane)?.task.isCompleted == false
+                && state.subtasks(of: id, inList: listID).map(\.isCompleted) == before.map(\.isCompleted)
+        }
+
+        await api.setOffline(false)
+        await state.refreshEverything()
+        await state.waitForPendingEditSync()
+        let onGoogle = await api.serverTasks(in: listID)
+        XCTAssertEqual(onGoogle.first { $0.id == id }?.isCompleted, false)
+        for subtask in before {
+            XCTAssertEqual(onGoogle.first { $0.id == subtask.id }?.isCompleted, subtask.isCompleted, subtask.id)
+        }
+        XCTAssertEqual(state.unsyncedChangeCount, 0)
+    }
+
     // MARK: - Subtasks and new tasks
 
     func testABlankSubtaskIsNotAdded() async throws {

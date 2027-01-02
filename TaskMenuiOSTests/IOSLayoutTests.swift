@@ -44,6 +44,36 @@ final class MainLayoutTests: XCTestCase {
     }
 }
 
+/// Long notes in the open task.
+@MainActor
+final class NotesCutTests: XCTestCase {
+    private func height(of notes: CGFloat, limit: CGFloat?) -> CGFloat {
+        let view = NotesCut(limit: limit) { Color.clear.frame(height: notes) }
+        return UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: 300, height: 5000)).height
+    }
+
+    func testOnlyLongNotesAreCut() {
+        XCTAssertEqual(height(of: 80, limit: 200), 80, accuracy: 1)
+        XCTAssertEqual(height(of: 250, limit: 200), 250, accuracy: 1, "a little longer")
+        XCTAssertEqual(height(of: 900, limit: 200), 200, accuracy: 1)
+        XCTAssertEqual(height(of: 900, limit: nil), 900, accuracy: 1, "opened")
+    }
+
+    /// Typing in cut notes opens them, and they stay open for the next look.
+    func testTheFieldTellsWhenTheTypingStarts() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        let field = NotesTextView()
+        var starts = 0
+        field.onBegin = { starts += 1 }
+        window.addSubview(field)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        XCTAssertTrue(field.becomeFirstResponder())
+        XCTAssertEqual(starts, 1)
+    }
+}
+
 final class BarShrinkTests: XCTestCase {
     private func small(_ offsets: [CGFloat], end: CGFloat = 1000, top: CGFloat = 0) -> Bool {
         var shrink = BarShrink()
