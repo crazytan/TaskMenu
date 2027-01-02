@@ -1,7 +1,7 @@
 import SwiftUI
 import WidgetKit
 
-/// The widget on iPhone and iPad: the list's name and how many tasks are
+/// The widget on iPhone and iPad: the name of the view or list and how many tasks are
 /// open, then as many of them as fit. Renders one `TaskListWidgetEntry` and
 /// reads nothing else. The Mac's is `TaskMenuWidget/TaskListWidgetView.swift`.
 struct TaskListWidgetView: View {
@@ -9,8 +9,9 @@ struct TaskListWidgetView: View {
 
     /// Where a tap outside every link goes. The small and the Lock Screen
     /// sizes have no links inside.
-    private var listURL: URL? {
-        entry.content.listID.flatMap(TaskWidgetDeepLink.url(forListID:))
+    private var openURL: URL? {
+        entry.content.view.flatMap(TaskWidgetDeepLink.url(for:))
+            ?? entry.content.listID.flatMap(TaskWidgetDeepLink.url(forListID:))
     }
 
     var body: some View {
@@ -19,12 +20,12 @@ struct TaskListWidgetView: View {
                 LockScreenWidgetView(content: entry.content, family: entry.family)
                     .containerBackground(for: .widget) {}
             } else {
-                HomeScreenWidgetView(content: entry.content, family: entry.family, listURL: listURL)
+                HomeScreenWidgetView(content: entry.content, family: entry.family, openURL: openURL)
                     .textSize(entry.textSize)
                     .containerBackground(for: .widget) { Color(.systemBackground) }
             }
         }
-        .widgetURL(listURL)
+        .widgetURL(openURL)
         // Hidden on a locked device when the user turned off showing data there.
         .privacySensitive()
     }
@@ -34,7 +35,7 @@ struct TaskListWidgetView: View {
 private struct HomeScreenWidgetView: View {
     let content: TaskWidgetEntryContent
     let family: WidgetFamily
-    let listURL: URL?
+    let openURL: URL?
 
     /// Room for a finger, where the size has it.
     private var rowSpacing: CGFloat {
@@ -83,8 +84,8 @@ private struct HomeScreenWidgetView: View {
 
     @ViewBuilder
     private func linked(_ label: some View) -> some View {
-        if let listURL {
-            Link(destination: listURL) { label }
+        if let openURL {
+            Link(destination: openURL) { label }
         } else {
             label
         }
@@ -95,7 +96,10 @@ private struct HomeScreenWidgetView: View {
     private var header: some View {
         linked(
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(content.listTitle ?? "TaskMenu").widgetAccentable()
+                Text(content.listTitle ?? "TaskMenu")
+                    // A view's name has the color of its tile in the app.
+                    .foregroundStyle(content.view?.color ?? .primary)
+                    .widgetAccentable()
                 Spacer(minLength: 0)
                 if let count = content.openTaskCount {
                     Text("\(count)").accessibilityLabel(count == 1 ? "1 task" : "\(count) tasks")
@@ -113,8 +117,8 @@ private struct HomeScreenWidgetView: View {
         VStack(alignment: .leading, spacing: rowSpacing) {
             ForEach(rows) { row in
                 HStack(alignment: .top, spacing: 8) {
-                    CompletionToggle(task: row.task, listID: content.listID ?? "")
-                    linked(TaskText(row: row, showsDate: family != .systemSmall))
+                    CompletionToggle(task: row.task, listID: content.listID(of: row))
+                    linked(TaskText(row: row, showsDetails: family != .systemSmall, isInToday: content.view == .today))
                 }
                 .padding(.leading, row.isSubtask ? 24 : 0)
             }
@@ -129,7 +133,7 @@ private struct HomeScreenWidgetView: View {
         case .live, .stale:
             content.projection == nil
                 ? ("Open TaskMenu to load this list", "tray")
-                : ("No open tasks — nice work", "checkmark.circle")
+                : (content.view == nil ? "No open tasks — nice work" : content.emptyMessage, "checkmark.circle")
         case .noCache: ("Open TaskMenu to load this list", "tray")
         }
         return linked(
@@ -177,29 +181,39 @@ private struct HomeScreenWidgetView: View {
     }
 }
 
-/// The title, with the date at the end. The small size has the title alone.
+/// The title, with the date at the end and, in a view, the list below. The
+/// small size has the title alone.
 private struct TaskText: View {
     let row: TaskWidgetProjectedRow
-    let showsDate: Bool
+    let showsDetails: Bool
+    /// Today says so itself: only a day that has passed is worth a word.
+    let isInToday: Bool
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(row.task.title).scaledFont(14).foregroundStyle(.primary)
-            Spacer(minLength: 0)
-            if showsDate, let date {
-                Text(date)
-                    .scaledFont(12)
-                    .foregroundStyle(dateColor)
-                    .layoutPriority(1)
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(row.task.title).scaledFont(14).foregroundStyle(.primary)
+                Spacer(minLength: 0)
+                if showsDetails, let date {
+                    Text(date)
+                        .scaledFont(12)
+                        .foregroundStyle(dateColor)
+                        .layoutPriority(1)
+                }
+            }
+            if showsDetails, let listName = row.listName {
+                Text(listName).scaledFont(12).foregroundStyle(.secondary)
             }
         }
         .lineLimit(1)
         .contentShape(.rect)
         .accessibilityElement()
-        .accessibilityLabel([row.task.title, date].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([row.task.title, date, row.listName].compactMap { $0 }.joined(separator: ", "))
     }
 
-    private var date: String? { row.shortDateText() }
+    private var date: String? {
+        isInToday && row.dueTreatment == .dueToday ? nil : row.shortDateText()
+    }
 
     private var dateColor: Color {
         switch row.dueTreatment {

@@ -4,10 +4,12 @@ import WidgetKit
 /// Pure rendering of one `TaskListWidgetEntry`: it reads only `entry` and
 /// builds `Link`s (from `TaskWidgetDeepLink.url(forListID:)`) and
 /// `Toggle(isOn:intent:)`s (backed by `CompleteTaskIntent`) — no file, Keychain,
-/// or network access anywhere in this file.
+/// or network access anywhere in this file. In a view each circle completes
+/// the task in its own list, and a tap anywhere else opens the view.
 struct TaskListWidgetView: View {
     let entry: TaskListWidgetEntry
 
+    /// Nil in a view, where the whole widget is one link instead.
     private var deepLinkURL: URL? {
         entry.content.listID.flatMap(TaskWidgetDeepLink.url(forListID:))
     }
@@ -28,6 +30,7 @@ struct TaskListWidgetView: View {
         }
         .padding(.vertical, 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .widgetURL(entry.content.view.flatMap(TaskWidgetDeepLink.url(for:)))
         .containerBackground(for: .widget) {
             #if os(macOS)
             Color(nsColor: .windowBackgroundColor)
@@ -102,6 +105,7 @@ struct TaskListWidgetView: View {
     @ViewBuilder
     private var header: some View {
         let title = entry.content.listTitle ?? "TaskMenu"
+        let symbolName = entry.content.view?.symbolName ?? "checklist"
         if let deepLinkURL {
             Link(destination: deepLinkURL) {
                 Label(title, systemImage: "checklist")
@@ -110,9 +114,21 @@ struct TaskListWidgetView: View {
             }
             .accessibilityLabel("Open \(title) in TaskMenu")
         } else {
-            Label(title, systemImage: "checklist")
-                .font(.system(size: 16, weight: .bold))
-                .lineLimit(1)
+            Label {
+                HStack(spacing: 6) {
+                    Text(title)
+                    if entry.content.view != nil, let count = entry.content.openTaskCount {
+                        Text("\(count)")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel(count == 1 ? "1 task" : "\(count) tasks")
+                    }
+                }
+            } icon: {
+                Image(systemName: symbolName)
+            }
+            .font(.system(size: 16, weight: .bold))
+            .lineLimit(1)
         }
     }
 
@@ -130,7 +146,7 @@ struct TaskListWidgetView: View {
         case .live, .stale:
             if let projection = entry.content.projection {
                 if projection.rows.isEmpty {
-                    messageBody(systemImage: "checkmark.circle", text: "No open tasks — nice work")
+                    messageBody(systemImage: "checkmark.circle", text: entry.content.view == nil ? "No open tasks — nice work" : entry.content.emptyMessage)
                 } else {
                     rows(projection.rows.prefix(visibleCount))
                 }
@@ -159,10 +175,9 @@ struct TaskListWidgetView: View {
     }
 
     private func rows(_ rows: ArraySlice<TaskWidgetProjectedRow>) -> some View {
-        let listID = entry.content.listID ?? ""
-        return VStack(alignment: .leading, spacing: TaskWidgetColumns.rowSpacing) {
+        VStack(alignment: .leading, spacing: TaskWidgetColumns.rowSpacing) {
             ForEach(rows) { row in
-                TaskListWidgetRowView(row: row, listID: listID, deepLinkURL: deepLinkURL)
+                TaskListWidgetRowView(row: row, listID: entry.content.listID(of: row), deepLinkURL: deepLinkURL)
             }
         }
     }

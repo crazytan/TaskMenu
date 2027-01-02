@@ -42,6 +42,13 @@ final class TaskWidgetDeepLinkRoutingTests: XCTestCase {
             selectedListIDs.append(listId)
             selectedPanes.append(pane)
         }
+
+        private(set) var selectedViewIDs: [UUID] = []
+
+        func selectView(_ id: UUID, in pane: TaskListPane?) async {
+            selectedViewIDs.append(id)
+            selectedPanes.append(pane)
+        }
     }
 
     final class FakePopoverPresenter: DeepLinkPopoverPresenting {
@@ -59,6 +66,19 @@ final class TaskWidgetDeepLinkRoutingTests: XCTestCase {
     private func deepLinkURL(id: String = "list-1") -> URL {
         // swiftlint:disable:next force_unwrapping
         TaskWidgetDeepLink.url(forListID: id)!
+    }
+
+    func testAViewLinkSelectsTheView() async throws {
+        let appState = FakeDeepLinkAppState(isSignedIn: true, taskLists: [makeTaskList(id: "list-1")])
+        let popover = FakePopoverPresenter()
+
+        await TaskWidgetDeepLinkRouter.route(
+            url: try XCTUnwrap(TaskWidgetDeepLink.url(for: .today)), activate: {}, appState: appState, popover: popover
+        )
+
+        XCTAssertEqual(appState.selectedViewIDs, [FixedView.today.id])
+        XCTAssertTrue(appState.selectedPanes.first.flatMap(\.self) === appState.primaryPane)
+        XCTAssertEqual(popover.showCallCount, 1)
     }
 
     // MARK: - Malformed URL: no side effects

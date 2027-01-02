@@ -40,6 +40,10 @@ struct TaskWidgetProjectedRow: Sendable, Equatable, Identifiable {
     /// `TaskWidgetProjection`'s orphan policy).
     let isSubtask: Bool
     let dueTreatment: TaskWidgetDueTreatment
+    /// In a view: the task's own list, and its name, with the account when
+    /// two accounts have a list of that name.
+    var listID: String? = nil
+    var listName: String? = nil
 
     /// Its day in as few letters as say it: "Yesterday", "Dec 19", and the
     /// year only when it is another one.
@@ -220,6 +224,66 @@ enum TaskWidgetProjection {
             }
         }
 
+        let visibleRows = Array(rows.prefix(max(0, rowBudget)))
+        return TaskWidgetProjectedList(rows: visibleRows, remainderCount: rows.count - visibleRows.count)
+    }
+
+    /// A view's rows, by the app's own rules (`FixedView`): the tasks it
+    /// includes from every list, ordered by `SavedViewSorting`. In All each
+    /// task is followed by its subtasks; in Today and Scheduled a subtask is a
+    /// row like any other.
+    static func project(
+        _ view: FixedView,
+        tasksByListID: [String: [TaskWidgetTaskSnapshot]],
+        lists: [TaskList],
+        accounts: TaskWidgetAccounts,
+        rowBudget: Int,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> TaskWidgetProjectedList {
+        let rules = view.view
+        var tasks: [TaskWidgetTaskSnapshot] = []
+        var listByTaskID: [String: TaskList] = [:]
+        for list in lists {
+            for task in tasksByListID[list.id] ?? [] where task.status == .needsAction && rules.show.includes(
+                isCompleted: false,
+                dueDate: task.due.flatMap { DateFormatting.parseGoogleTaskDueDate($0, calendar: calendar) },
+                now: now, calendar: calendar
+            ) {
+                // On two lists for a moment while a move is on its way.
+                guard listByTaskID.updateValue(list, forKey: task.id) == nil else { continue }
+                tasks.append(task)
+            }
+        }
+        let listIDByTaskID = listByTaskID.mapValues(\.id)
+
+        func isRoot(_ task: TaskWidgetTaskSnapshot) -> Bool {
+            guard !rules.show.isFlat, let parent = task.parent else { return true }
+            return listByTaskID[parent] == nil
+        }
+        func row(_ task: TaskWidgetTaskSnapshot, isSubtask: Bool) -> TaskWidgetProjectedRow {
+            TaskWidgetProjectedRow(
+                task: task,
+                isSubtask: isSubtask,
+                dueTreatment: dueTreatment(for: task.due, now: now, calendar: calendar),
+                listID: listIDByTaskID[task.id],
+                listName: listByTaskID[task.id].map { list in
+                    SavedViewPresentation.rowTag(for: list, among: lists, accountName: accounts.email(of: list.accountID))
+                }
+            )
+        }
+        let roots = orderPreservingTaskItemSort(tasks.filter(isRoot)) {
+            SavedViewSorting.sorted(
+                $0, by: rules.sort, reversed: rules.isSortReversed,
+                listIDByTaskID: listIDByTaskID, lists: lists, calendar: calendar
+            )
+        }
+        let subtasksByParent = Dictionary(grouping: tasks.filter { !isRoot($0) }) { $0.parent ?? "" }
+        let rows = roots.flatMap { root in
+            [row(root, isSubtask: false)]
+                + orderPreservingTaskItemSort(subtasksByParent[root.id] ?? [], tasksSortedByGooglePosition)
+                    .map { row($0, isSubtask: true) }
+        }
         let visibleRows = Array(rows.prefix(max(0, rowBudget)))
         return TaskWidgetProjectedList(rows: visibleRows, remainderCount: rows.count - visibleRows.count)
     }

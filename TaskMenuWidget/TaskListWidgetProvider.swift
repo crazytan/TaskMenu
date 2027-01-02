@@ -32,71 +32,115 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
         .placeholder(family: context.family)
     }
 
+    /// What the widget shows, and the name it was chosen by.
+    private func source(for configuration: TaskListWidgetConfigurationIntent) -> (source: TaskWidgetSource, title: String?)? {
+        let show = configuration.show, list = configuration.list
+        guard let source = TaskWidgetSource.resolve(show: show?.id, olderList: list?.id) else {
+            #if os(iOS)
+            return (.view(.today), nil)
+            #else
+            return nil
+            #endif
+        }
+        // The older setting's own title, when "Show" only has the default.
+        if let list, source == .list(list.id) { return (source, list.title) }
+        return (source, show?.title)
+    }
+
     /// Gallery/preview snapshot: fictional sample content in preview
     /// context, otherwise a cache-only read. Never waits on Google.
     func snapshot(for configuration: TaskListWidgetConfigurationIntent, in context: Context) async -> TaskListWidgetEntry {
         if context.isPreview {
             return .placeholder(family: context.family)
         }
-        guard let list = configuration.list else {
-            return Self.unconfiguredEntry(family: context.family, sortOrder: configuration.sortOrder.sortOrder)
+        let rowBudget = Self.rowBudget(for: context.family)
+        let content = switch source(for: configuration) {
+        case nil:
+            Self.unconfiguredContent(sortOrder: configuration.sortOrder.sortOrder)
+        case (.view(let view), _)?:
+            TaskWidgetTimelineLoader.viewContent(
+                view, snapshot: store.read(), accounts: TaskWidgetAccounts(keychain: keychain), rowBudget: rowBudget
+            )
+        case (.list(let listID), let title)?:
+            TaskWidgetTimelineLoader.cachedContent(
+                listID: listID,
+                listTitle: title,
+                sortOrder: configuration.sortOrder.sortOrder,
+                sortReversed: configuration.sortReversed,
+                rowBudget: rowBudget,
+                snapshot: store.read()
+            )
         }
-        let content = TaskWidgetTimelineLoader.cachedContent(
-            listID: list.id,
-            listTitle: list.title,
-            sortOrder: configuration.sortOrder.sortOrder,
-            sortReversed: configuration.sortReversed,
-            rowBudget: Self.rowBudget(for: context.family),
-            snapshot: store.read()
-        )
         return Self.entry(content, for: configuration, in: context)
     }
 
     /// Live-first, cache-fallback load; always returns exactly one entry and
-    /// asks WidgetKit for the next refresh ~30 minutes out. WidgetKit owns
-    /// actual scheduling — this is a request, not a guarantee.
+    /// asks WidgetKit for the next refresh ~30 minutes out, or at midnight if
+    /// that is sooner: Today and the names of the days change then. WidgetKit
+    /// owns actual scheduling — this is a request, not a guarantee.
     func timeline(for configuration: TaskListWidgetConfigurationIntent, in context: Context) async -> Timeline<TaskListWidgetEntry> {
-        guard let list = configuration.list else {
-            let entry = Self.unconfiguredEntry(family: context.family, sortOrder: configuration.sortOrder.sortOrder)
-            return Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(30 * 60)))
-        }
-        let slot = GoogleAccountStore(keychain: keychain).widgetSlot
-        let content = await TaskWidgetTimelineLoader.loadLive(
-            listID: list.id,
-            listTitle: list.title,
-            sortOrder: configuration.sortOrder.sortOrder,
-            sortReversed: configuration.sortReversed,
-            rowBudget: Self.rowBudget(for: context.family),
-            store: store,
-            keychain: keychain,
-            slot: slot,
-            api: makeAPI(slot),
-            isOffline: await TaskWidgetNetworkCheck.isOffline()
+        let content = await liveContent(for: configuration, rowBudget: Self.rowBudget(for: context.family))
+        let now = Date()
+        let calendar = Calendar.current
+        let halfHour = now.addingTimeInterval(30 * 60)
+        let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? halfHour
+        return Timeline(
+            entries: [Self.entry(content, for: configuration, in: context, date: now)],
+            policy: .after(min(halfHour, midnight))
         )
-        let entry = Self.entry(content, for: configuration, in: context)
-        return Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(30 * 60)))
+    }
+
+    private func liveContent(
+        for configuration: TaskListWidgetConfigurationIntent, rowBudget: Int
+    ) async -> TaskWidgetEntryContent {
+        let sortOrder = configuration.sortOrder.sortOrder
+        switch source(for: configuration) {
+        case nil:
+            return Self.unconfiguredContent(sortOrder: sortOrder)
+        case (.view(let view), _)?:
+            return await TaskWidgetTimelineLoader.loadLiveView(
+                view, store: store, keychain: keychain, makeAPI: makeAPI, rowBudget: rowBudget,
+                isOffline: await TaskWidgetNetworkCheck.isOffline()
+            )
+        case (.list(let listID), let title)?:
+            guard let slot = TaskWidgetAccounts(keychain: keychain).slot(ofList: listID, in: store.read()) else {
+                // Its account was removed.
+                return TaskWidgetEntryContent(
+                    status: .listUnavailable, listID: listID, listTitle: title, sortOrder: sortOrder, projection: nil
+                )
+            }
+            return await TaskWidgetTimelineLoader.loadLive(
+                listID: listID,
+                listTitle: title,
+                sortOrder: sortOrder,
+                sortReversed: configuration.sortReversed,
+                rowBudget: rowBudget,
+                store: store,
+                keychain: keychain,
+                slot: slot,
+                api: makeAPI(slot),
+                isOffline: await TaskWidgetNetworkCheck.isOffline()
+            )
+        }
     }
 
     private static func entry(
-        _ content: TaskWidgetEntryContent, for configuration: TaskListWidgetConfigurationIntent, in context: Context
+        _ content: TaskWidgetEntryContent, for configuration: TaskListWidgetConfigurationIntent,
+        in context: Context, date: Date = Date()
     ) -> TaskListWidgetEntry {
         #if os(iOS)
-        TaskListWidgetEntry(date: Date(), family: context.family, content: content, textSize: configuration.textSize)
+        TaskListWidgetEntry(date: date, family: context.family, content: content, textSize: configuration.textSize)
         #else
-        TaskListWidgetEntry(date: Date(), family: context.family, content: content)
+        TaskListWidgetEntry(date: date, family: context.family, content: content)
         #endif
     }
 
-    /// `configuration.list` is only `nil` before `TaskListEntityQuery.defaultResult()`
-    /// has ever resolved anything (i.e. the shared snapshot has no lists at
-    /// all yet) — AppIntents requires the Swift type to be `Optional` for
-    /// every dynamic-entity widget configuration parameter regardless of the
+    /// Nothing is chosen only before `defaultResult()` has ever resolved
+    /// anything (i.e. the shared snapshot has no lists at all yet) —
+    /// AppIntents requires the Swift type to be `Optional` for every
+    /// dynamic-entity widget configuration parameter regardless of the
     /// product-level "required" selection. Rendered the same as `.noCache`.
-    private static func unconfiguredEntry(family: WidgetFamily, sortOrder: TaskSortOrder) -> TaskListWidgetEntry {
-        TaskListWidgetEntry(
-            date: Date(),
-            family: family,
-            content: TaskWidgetEntryContent(status: .noCache, listID: nil, listTitle: nil, sortOrder: sortOrder, projection: nil)
-        )
+    private static func unconfiguredContent(sortOrder: TaskSortOrder) -> TaskWidgetEntryContent {
+        TaskWidgetEntryContent(status: .noCache, listID: nil, listTitle: nil, sortOrder: sortOrder, projection: nil)
     }
 }

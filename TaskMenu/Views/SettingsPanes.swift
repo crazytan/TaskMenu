@@ -456,7 +456,7 @@ private final class AccountSettingsViewController: SettingsPaneViewController {
         let section = SettingsSectionView(
             title: "Google Accounts",
             content: table,
-            footer: "Drag to change the order of the list picker. The widget shows the default account."
+            footer: "Drag to change the order of the list picker. New tasks in Today, Scheduled and All go to the default account."
         )
         accountList.setViews([section], in: .top)
         section.widthAnchor.constraint(equalTo: accountList.widthAnchor).isActive = true

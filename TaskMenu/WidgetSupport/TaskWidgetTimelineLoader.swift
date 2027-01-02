@@ -109,10 +109,9 @@ enum TaskWidgetTimelineLoader {
             return TaskWidgetEntryContent(status: .live, listID: listID, listTitle: resolvedTitle, sortOrder: sortOrder, projection: projection)
         } catch APIError.unauthorized {
             // Definitive rejection (or no valid refresh token at all): clear
-            // both this account's credentials and every cached task title so
+            // both this account's credentials and its cached task titles so
             // nothing private survives in the widget.
-            try? GoogleAccountStore(keychain: keychain).clearCredentials(in: slot)
-            try? store.clear()
+            _ = TaskWidgetAccounts.handleRejection(of: slot, keychain: keychain, store: store)
             return TaskWidgetEntryContent(status: .signedOut, listID: listID, listTitle: listTitle, sortOrder: sortOrder, projection: nil)
         } catch APIError.serverError(404, _) {
             // The configured list is gone. Never fall back to another list;
