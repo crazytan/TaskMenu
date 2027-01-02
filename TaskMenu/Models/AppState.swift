@@ -196,6 +196,9 @@ final class AppState {
     /// data. While it is set, `bootstrapSignedInState()` and
     /// `refreshForMenuPresentation()` still load from Google.
     private(set) var savedTasksDate: Date?
+    /// When a list on screen last came back from Google; nil until the first
+    /// one does and after signing out.
+    private(set) var tasksUpdatedDate: Date?
 
     /// Restored lists whose tasks have not been fetched from Google since the
     /// launch restored them. Their tasks may be days old, so a change to them
@@ -213,6 +216,12 @@ final class AppState {
     /// `errorMessage`, so a later successful fetch clears that message and
     /// no other.
     private var shownOfflineMessage: String?
+    /// The text last put in `errorMessage` because a request couldn't reach
+    /// Google.
+    @ObservationIgnored private var shownConnectionError: String?
+    /// Whether `errorMessage` only says that Google can't be reached, which
+    /// iOS shows as being offline instead of as an error.
+    var isConnectionError: Bool { errorMessage != nil && errorMessage == shownConnectionError }
     /// The message `updateTask(_:changesDeadline:in:)` last put in
     /// `errorMessage` for a refused deadline, and the pane whose editor it is
     /// about; see `clearDeadlineRefusal(in:)`.
@@ -1251,6 +1260,7 @@ final class AppState {
             }
         }
         rebuildViewsNow()
+        if fetchedAny, failures.isEmpty { tasksUpdatedDate = currentDate() }
         guard isSignedIn, requests.contains(where: { $0.pane.taskLoadRequestID == $0.id }) else { return }
         await handleViewFailures(failures, fetchedAny: fetchedAny)
         guard isSignedIn else { return }
@@ -2106,6 +2116,9 @@ final class AppState {
     private var signInTask: Task<Void, Never>?
     /// Retired when the app moves on, so a stale attempt cannot write back.
     private var signInGeneration = 0
+    /// Until the sign-in is complete, which can take an answer about another
+    /// account's unsent edits.
+    var isSigningIn: Bool { signInTask != nil || heldSignIn != nil }
 
     func signIn() {
         guard signInTask == nil, heldSignIn == nil, !isDemoMode, !isDisconnecting else { return }
@@ -2187,6 +2200,21 @@ final class AppState {
         queueEverythingUnsent()
         authService.signOut()
         clearSignedInState(unsyncedEdits: .saved)
+    }
+
+    /// Google refused the last sign-in during a background refresh, and iOS
+    /// ended the app before a refresh on screen could sign out. Does it now:
+    /// otherwise its reminders would stay.
+    func finishLostSignIn() {
+        // Signing out leaves no accounts, unless several have to sign in again.
+        guard !isSignedIn, !isDemoMode, !isSigningIn,
+              let accounts = try? accountProvider?.accountList().accounts, !accounts.isEmpty else { return }
+        if accounts.count > 1 {
+            clearSignedInState(unsyncedEdits: .saved)
+        } else {
+            forceSignOut()
+        }
+        errorMessage = "Session expired. Please sign in again."
     }
 
     /// The last of several accounts has to sign in again. As
@@ -2302,6 +2330,7 @@ final class AppState {
         partiallyCachedListIDs = []
         taskStateGeneration += 1
         savedTasksDate = nil
+        tasksUpdatedDate = nil
         savedOnlyListIDs = []
         staleListIDs = []
         taskSavedAtByListID = [:]
@@ -2961,6 +2990,7 @@ final class AppState {
                 for pane in nowShowingPanes where !skipsUnchanged || pane.tasks != fetched {
                     pane.tasks = fetched
                 }
+                tasksUpdatedDate = currentDate()
             } else if wasShown {
                 // Was shown when the request started but not any more; the
                 // list switch already loaded it through the foreground path.
@@ -2982,6 +3012,21 @@ final class AppState {
                 }
             }
         }
+    }
+
+    /// While the iOS app is not on screen: sends waiting edits, then fetches
+    /// every known list and updates its reminders. New lists wait for the next
+    /// refresh on screen. The fetches show no error and sign nobody out;
+    /// sending an edit with a revoked sign-in signs out as it does on screen.
+    func refreshInBackground() async {
+        guard isSignedIn, !isDemoMode else { return }
+        if !pendingEdits.isEmpty { await syncPendingEdits() }
+        // One after the other: an older answer must not replace a newer one.
+        await menuBarCountRefreshTask?.value
+        await refreshMenuBarCounts(includingSelectedList: true, skippingRecent: false)
+        // iOS suspends the app once this returns.
+        await notificationWorkTask?.value
+        await waitForTaskCacheSave()
     }
 
     // MARK: - Lists on screen
@@ -4478,13 +4523,15 @@ final class AppState {
                 // since an earlier launch is older than the rest. A view is as
                 // old as its oldest list.
                 let shownListSavedAt = shownListIDs(in: primaryPane).compactMap { taskSavedAtByListID[$0] }.min()
+                let message: String
                 if showsSavedTasks, let savedAt = shownListSavedAt ?? savedTasksDate {
-                    let message = Self.offlineMessage(savedAt: savedAt, now: currentDate())
-                    errorMessage = message
+                    message = Self.offlineMessage(savedAt: savedAt, now: currentDate())
                     shownOfflineMessage = message
                 } else {
-                    errorMessage = "Network error: \(underlying.localizedDescription)"
+                    message = "Network error: \(underlying.localizedDescription)"
                 }
+                shownConnectionError = message
+                errorMessage = message
             case .serverError(let code, let message):
                 errorMessage = "Server error \(code): \(message ?? "Unknown")"
             case .decodingError:
@@ -4554,7 +4601,21 @@ final class AppState {
                   !partiallyCachedListIDs.contains(targetListID),
                   let list = taskLists.first(where: { $0.id == targetListID })
             else { continue }
-            await dueDateNotificationService.syncNotifications(for: tasks(in: targetListID), in: list)
+            // The account is named only where there are several.
+            let accountName = hasSeveralAccounts
+                ? accounts.first { $0.id == list.accountID }?.displayName
+                : nil
+            await dueDateNotificationService.syncNotifications(
+                for: tasks(in: targetListID), in: list, accountName: accountName
+            )
+        }
+    }
+
+    /// A list or task created offline got Google's ID.
+    private func replaceIDInReminders(_ temporaryID: String, with id: String) {
+        let dueDateNotificationService = dueDateNotificationService
+        enqueueNotificationWork {
+            await dueDateNotificationService.replaceID(temporaryID, with: id)
         }
     }
 
@@ -4721,6 +4782,7 @@ final class AppState {
     private func applyLoadedTasks(_ loadedTasks: [TaskItem], for token: TaskLoadToken) {
         guard isCurrentTaskLoad(token) else { return }
         token.pane.tasks = loadedTasks
+        tasksUpdatedDate = currentDate()
     }
 
     // MARK: - Saved task cache
@@ -4785,6 +4847,11 @@ final class AppState {
             guard !Task.isCancelled, let self else { return }
             self.saveTaskCacheNow()
         }
+    }
+
+    /// Awaits the save that is due, if any.
+    func waitForTaskCacheSave() async {
+        await taskCacheSaveTask?.value
     }
 
     private func saveTaskCacheNow() {
@@ -6259,6 +6326,7 @@ final class AppState {
     /// Swaps a list's temporary id for Google's everywhere it is used.
     private func adoptCreatedList(temporaryID: String, list: TaskList) {
         adoptedListIDs[temporaryID] = list.id
+        replaceIDInReminders(temporaryID, with: list.id)
         noteCreatedHere(list.id)
         pendingEdits.replaceListID(temporaryID, with: list.id)
         for index in pendingEditConflicts.indices {
@@ -6287,6 +6355,7 @@ final class AppState {
     /// its subtasks' parent links.
     private func adoptCreatedTask(temporaryID: String, created: TaskItem, in listID: String) {
         adoptedTaskIDs[temporaryID] = created.id
+        replaceIDInReminders(temporaryID, with: created.id)
         noteCreatedHere(created.id)
         pendingEdits.replaceTaskID(temporaryID, with: created.id)
         for index in pendingEditConflicts.indices {

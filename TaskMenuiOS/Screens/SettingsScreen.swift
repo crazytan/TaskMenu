@@ -9,6 +9,7 @@ struct SettingsScreen: View {
     @State private var confirmsSignOut = false
     /// iOS doesn't let the app show any.
     @State private var notificationsAreOff = false
+    @AppStorage(BackgroundRefresh.isOnKey) private var refreshesInBackground = true
 
     var body: some View {
         NavigationStack {
@@ -25,7 +26,10 @@ struct SettingsScreen: View {
                 }
                 tasksSection
                 if !state.taskLists.isEmpty { newTasksSection }
-                if !state.isDemoMode { signOutSection }
+                if !state.isDemoMode {
+                    refreshSection
+                    signOutSection
+                }
                 Section {
                     Link("Support", destination: Constants.supportURL)
                     Link("Privacy", destination: Constants.privacyURL)
@@ -102,6 +106,19 @@ struct SettingsScreen: View {
         .task(id: scenePhase) {
             let settings = await UNUserNotificationCenter.current().notificationSettings()
             notificationsAreOff = settings.authorizationStatus == .denied
+        }
+    }
+
+    private var refreshSection: some View {
+        Section("Sync") {
+            Toggle("Refresh in the background", isOn: $refreshesInBackground)
+                .onChange(of: refreshesInBackground) { BackgroundRefresh.schedule(for: state) }
+            if let date = state.tasksUpdatedDate {
+                LabeledContent(
+                    "Last refresh",
+                    value: date.formatted(date: Calendar.current.isDateInToday(date) ? .omitted : .abbreviated, time: .shortened)
+                )
+            }
         }
     }
 

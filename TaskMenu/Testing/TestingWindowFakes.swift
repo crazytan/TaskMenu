@@ -115,9 +115,10 @@ final class TestingWindowAccountProvider: GoogleAccountProviding {
 }
 
 struct NoOpDueDateNotificationService: DueDateNotificationServicing {
-    func syncNotifications(for tasks: [TaskItem], in list: TaskList) async {}
+    func syncNotifications(for tasks: [TaskItem], in list: TaskList, accountName: String?) async {}
     func removeNotifications(forTaskIDs taskIDs: [String], inListID listID: String) async {}
     func removeNotifications(forListID listID: String) async {}
+    func replaceID(_ temporaryID: String, with id: String) async {}
     func removeAllNotifications() async {}
 }
 

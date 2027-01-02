@@ -119,6 +119,9 @@ struct TaskListScreen: View {
                 arrowEdge: details.opensRight ? .leading : .trailing
             ) { opened in
                 TaskDetails(state: state, pane: pane, openTask: openTask, taskID: opened.id) { selectedTaskID = nil }
+                    // One task can follow another without the details closing
+                    // in between. Each has a draft and subtask pages of its own.
+                    .id(opened.id)
                     .frame(minWidth: 320, idealWidth: Self.detailsWidth, minHeight: 320, idealHeight: 680)
                     .presentationCompactAdaptation(.sheet)
             }
