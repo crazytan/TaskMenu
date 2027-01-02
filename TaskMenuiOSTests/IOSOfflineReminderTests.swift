@@ -46,6 +46,8 @@ final class IOSOfflineReminderTests: OfflineEditTestCase {
     }
 
     func testSaysHowOldTheSavedTasksAreWhenOpenedOffline() async {
+        // Behind the real time, as when the run began a while ago.
+        clock.now -= 90
         clock.now -= 5 * 60
         _ = await loadedState()
         await api.setOffline(true)

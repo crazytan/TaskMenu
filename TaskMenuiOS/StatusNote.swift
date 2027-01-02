@@ -71,7 +71,7 @@ extension AppState {
             waitingCount: waiting.count,
             conflictCount: pendingEditConflicts.count,
             isSigningOut: pendingSignOut != nil,
-            now: Date()
+            now: now
         )
     }
 
