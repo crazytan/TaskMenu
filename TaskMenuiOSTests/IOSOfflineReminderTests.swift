@@ -7,10 +7,11 @@ import XCTest
 @MainActor
 final class IOSOfflineReminderTests: OfflineEditTestCase {
     private let reminders = TestDueDateNotificationService()
+    private let clock = TestClock()
 
     /// One launch; the next one finds the same saved tasks.
     private func launch() -> AppState {
-        let state = makeState(notifications: reminders)
+        let state = makeState(notifications: reminders, currentDate: { [clock] in clock.now })
         AppStateFactory.loadEveryList(in: state)
         return state
     }
@@ -195,6 +196,42 @@ final class IOSOfflineReminderTests: OfflineEditTestCase {
         XCTAssertEqual(state.pendingEditCount, 0)
     }
 
+    func testSendingWaitingEditsInTheBackgroundFetchesEachListOnce() async {
+        let state = await loadedState()
+        // Every list was fetched longer ago than a return to the app skips.
+        clock.now += 6 * 60
+        await api.setOffline(true)
+        await state.addTask(title: "Offline")
+        await api.setOffline(false)
+        let before = await api.fetches.count
+        await state.refreshInBackground()
+        let fetched = await Array(api.fetches.dropFirst(before))
+        XCTAssertEqual(state.pendingEditCount, 0)
+        // Before a new task is sent, its list is asked for what Google has.
+        XCTAssertEqual(fetched.first, "list1")
+        XCTAssertEqual(fetched.dropFirst().sorted(), ["list1", "list2"])
+    }
+
+    /// iOS can launch the app after a restart, before the first unlock.
+    func testALockedKeychainKeepsTheSavedTasks() async {
+        _ = await loadedState()
+        XCTAssertNotNil(cacheStore.snapshot)
+        func launchSignedOut(accountListError: (any Error)?) -> AppState {
+            AppState(
+                authService: GoogleAuthService(keychain: InMemoryKeychainService(), legacyKeychain: nil),
+                userDefaults: userDefaults,
+                dueDateNotificationService: reminders,
+                taskCacheStore: cacheStore,
+                accountProvider: KeychainGoogleAccountProvider(keychain: UnreadableKeychain(error: accountListError))
+            )
+        }
+
+        XCTAssertFalse(launchSignedOut(accountListError: KeychainError.readFailed(errSecInteractionNotAllowed)).isSignedIn)
+        XCTAssertNotNil(cacheStore.snapshot)
+        XCTAssertFalse(launchSignedOut(accountListError: nil).isSignedIn)
+        XCTAssertNil(cacheStore.snapshot, "really signed out")
+    }
+
     /// The refresh token was revoked, and iOS ended the app since.
     func testALostSignInIsFinishedOnTheNextLaunch() async throws {
         let keychain = InMemoryKeychainService()
@@ -244,6 +281,28 @@ final class IOSOfflineReminderTests: OfflineEditTestCase {
         let declared = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String]
         XCTAssertEqual(declared, [BackgroundRefresh.identifier])
     }
+}
+
+private final class TestClock: @unchecked Sendable {
+    var now = Date()
+}
+
+/// Holds nothing; reading throws `error`, if any.
+private struct UnreadableKeychain: KeychainServiceProtocol {
+    let error: (any Error)?
+
+    func save(key: String, data: Data) throws {}
+    func save(key: String, string: String) throws {}
+    func read(key: String) throws -> Data? {
+        if let error { throw error }
+        return nil
+    }
+    func readString(key: String) throws -> String? {
+        if let error { throw error }
+        return nil
+    }
+    func delete(key: String) throws {}
+    func deleteAll() throws {}
 }
 
 @MainActor
