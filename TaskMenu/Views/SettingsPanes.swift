@@ -577,7 +577,7 @@ private final class SyncSettingsViewController: SettingsPaneViewController {
     private var shownSyncStatus: [String]?
 
     /// A switch, the account that holds the list when there are several, how
-    /// the sync is going, and deleting the list.
+    /// the sync is going, and deleting the list. Then a switch that shows it.
     override func makeSections() -> [NSView] {
         let sync = appState.settingsSync
         let toggle = SettingsSwitch(title: "Sync settings between devices", help: "") { [appState] isOn in
@@ -613,7 +613,17 @@ private final class SyncSettingsViewController: SettingsPaneViewController {
             SettingsRowView(title: "Sync settings between devices", control: toggle),
             accountRow,
             SettingsCustomRowView(syncStatus)
-        ])]
+        ]), SettingsSectionView(rows: [settingsListRow()])]
+    }
+
+    /// Puts the settings list in the list picker, on this Mac only.
+    private func settingsListRow() -> SettingsRowView {
+        let sync = appState.settingsSync
+        let row = switchRow(
+            SettingsSyncPresentation.showListTitle, isOn: { sync.showsList }, onChange: { sync.showsList = $0 }
+        )
+        onRefresh { row.detailText = SettingsSyncPresentation.showListNote(of: sync) }
+        return row
     }
 
     private func showSyncStatus() {

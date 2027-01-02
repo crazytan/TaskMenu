@@ -220,7 +220,8 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         // device shares, with one line nobody can read.
         // `--view-clash` adds a view here with the name of the synced one.
         let hasViewClash = canHaveAccounts && arguments.contains("--view-clash")
-        let syncsSettings = canHaveAccounts && (hasViewClash || arguments.contains("--settings-sync"))
+        let syncsSettings = canHaveAccounts && (hasViewClash || arguments.contains("--settings-sync")
+            || arguments.contains("--settings-list"))
         // `--sync-question`: two accounts on a new device, neither with a
         // settings list, so it asks about the settings sync.
         let asksAboutSync = canHaveAccounts && arguments.contains("--sync-question")
@@ -361,6 +362,7 @@ final class TaskMenuAppDelegate: NSObject, NSApplicationDelegate {
         if syncsSettings {
             if hasViewClash { state.saveView(TestingWindowAccountProvider.clashingView) }
             state.settingsSync.turnOn(accountID: "1")
+            state.settingsSync.showsList = arguments.contains("--settings-list")
         }
         if isOffline {
             // Seeded only now: `init` saw a signed-out session, which clears

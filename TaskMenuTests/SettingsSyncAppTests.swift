@@ -132,6 +132,179 @@ final class SettingsSyncAppTests: SeveralAccountsTestCase {
         XCTAssertEqual(count, 1)
     }
 
+    // MARK: Showing the list
+
+    /// The settings list is the second account's, and not last on Google.
+    private func makeAppWithASettingsList(
+        notifications: TestDueDateNotificationService = TestDueDateNotificationService()
+    ) throws -> AppState {
+        secondAPI = ServerTasksAPI(
+            taskLists: [
+                Self.list("list3", "Projects"), Self.list("settings", "TaskMenu settings"), Self.list("list4", "Team"),
+            ],
+            tasksByListID: [
+                "list3": [Self.task("p1", "Draft plan")],
+                "settings": [Self.task("s1", "Settings for all devices"), Self.task("s2", "Notes", position: 1)],
+                "list4": [Self.task("m1", "Plan offsite")],
+            ]
+        )
+        try restoreBothAccounts()
+        return makeAccountsState(notifications: notifications)
+    }
+
+    private let ordinaryIDs = ["list1", "list2", "list3", "list4"]
+    private let allIDs = ["list1", "list2", "list3", "list4", "settings"]
+
+    func testTheSwitchShowsTheListLastInItsAccountAndHidesItAgain() async throws {
+        let app = try makeAppWithASettingsList()
+        await app.loadTaskLists()
+        XCTAssertFalse(app.settingsSync.showsList)
+        XCTAssertEqual(app.taskLists.map(\.id), ordinaryIDs)
+
+        app.settingsSync.showsList = true
+        XCTAssertEqual(app.taskLists.map(\.id), allIDs)
+        XCTAssertEqual(app.taskLists.last?.accountID, "222")
+        XCTAssertEqual(app.ordinaryLists.map(\.id), ordinaryIDs)
+        await app.loadTaskLists()
+        XCTAssertEqual(app.taskLists.map(\.id), allIDs)
+        await app.selectList("settings")
+        await app.waitForTaskCacheSave()
+
+        // From the saved copy, before Google answers.
+        let relaunched = makeAccountsState()
+        XCTAssertTrue(relaunched.settingsSync.showsList)
+        XCTAssertEqual(relaunched.taskLists.map(\.id), allIDs)
+        XCTAssertEqual(relaunched.ordinaryLists.map(\.id), ordinaryIDs)
+
+        app.settingsSync.showsList = false
+        XCTAssertEqual(app.taskLists.map(\.id), ordinaryIDs)
+        XCTAssertEqual(app.primaryPane.selectedListId, "list1")
+        XCTAssertFalse(makeAccountsState().settingsSync.showsList)
+    }
+
+    func testAShownListStaysOutOfEverythingElse() async throws {
+        let notifications = TestDueDateNotificationService()
+        let widget = RecordingTaskWidgetSnapshotPublisher()
+        widgetPublisher = widget
+        let app = try makeAppWithASettingsList(notifications: notifications)
+        app.remindsAboutEveryList = true
+        app.settingsSync.showsList = true
+        app.menuBarCounterMode = .openTasks
+        await app.loadTaskLists()
+        await app.selectList("settings")
+        XCTAssertEqual(app.tasks.map(\.id), ["s1", "s2"])
+
+        XCTAssertNil(app.openTaskCount(ofListID: "settings"))
+        await waitUntil { app.pendingTaskCount(for: .openTasks) == 7 }
+        XCTAssertEqual(app.pendingTaskCount(for: .openTasks), 7)
+        XCTAssertFalse(app.canManageTaskList("settings"))
+        XCTAssertFalse(app.canDeleteTaskList("settings"))
+
+        await app.selectList("list3")
+        let task = try XCTUnwrap(app.tasks.first)
+        XCTAssertEqual(app.moveDestinationLists(for: task, in: app.primaryPane).map(\.id), ["list4"])
+        XCTAssertEqual(app.moveDestinationLists(for: [task], in: app.primaryPane).map(\.id), ["list4"])
+        await app.moveTask(task, toList: "settings")
+        XCTAssertEqual(app.tasks.map(\.id), ["p1"])
+
+        await app.selectView(FixedView.all.id)
+        XCTAssertFalse(app.tasks.isEmpty)
+        XCTAssertFalse(app.tasks.contains { $0.id == "s1" })
+
+        await app.selectList("settings")
+        await app.refreshTasks()
+        let reminded = await notifications.syncCalls.map(\.list.id)
+        XCTAssertFalse(reminded.isEmpty)
+        XCTAssertFalse(reminded.contains("settings"))
+        XCTAssertFalse(widget.calls.isEmpty)
+        for call in widget.calls {
+            switch call {
+            case .catalog(_, let listIDs, let defaultListID):
+                XCTAssertFalse(listIDs.contains("settings"))
+                XCTAssertNotEqual(defaultListID, "settings")
+            case .list(let id, _, _, _): XCTAssertNotEqual(id, "settings")
+            case .defaultListID(let id): XCTAssertNotEqual(id, "settings")
+            case .clear: break
+            }
+        }
+    }
+
+    func testTheSecondPaneNeverOpensOnTheSettingsList() async throws {
+        let app = try makeAppWithASettingsList()
+        app.settingsSync.showsList = true
+        await app.loadTaskLists()
+        await app.selectList("list4")
+        app.sideBySideListsEnabled = true
+        await app.loadTaskLists()
+        XCTAssertEqual(app.secondaryPane.selectedListId, "list1")
+    }
+
+    /// The editor stays open on the task, and saves through its pane.
+    func testAnEditorLeftOpenOnAHiddenListSavesToIt() async throws {
+        let app = try makeAppWithASettingsList()
+        app.settingsSync.showsList = true
+        await app.loadTaskLists()
+        await app.selectList("settings")
+        let task = try XCTUnwrap(app.tasks.first { $0.id == "s2" })
+        app.settingsSync.showsList = false
+        XCTAssertEqual(app.primaryPane.selectedListId, "list1")
+
+        var edited = task
+        edited.notes = "Typed while hidden"
+        let outcome = await app.updateTask(edited, openedAs: task, openedInListID: "settings")
+        XCTAssertEqual(outcome, .saved)
+        XCTAssertNil(app.errorMessage)
+        let saved = await secondAPI.serverTasks(in: "settings")
+        XCTAssertEqual(saved.first { $0.id == "s2" }?.notes, "Typed while hidden")
+        let otherWrites = await api.writes
+        XCTAssertEqual(otherWrites, [])
+    }
+
+    func testAnEditInTheListTakesEffectHereByItself() async throws {
+        let app = makeApp()
+        // An untouched setting is not in the list.
+        app.notesPreviewEnabled = false
+        await turnOn(app)
+        app.settingsSync.showsList = true
+        await app.loadTaskLists()
+        let listID = try XCTUnwrap(app.taskLists.last?.id)
+        await app.selectList(listID)
+        let line = "Show notes in the task list: "
+        let page = try XCTUnwrap(app.tasks.first { $0.notes?.contains(line + "off") == true })
+        var edited = page
+        edited.notes = page.notes?.replacingOccurrences(of: line + "off", with: line + "on")
+        await app.updateTask(edited, openedAs: page, openedInListID: listID)
+        await waitUntil { app.notesPreviewEnabled }
+        XCTAssertTrue(app.notesPreviewEnabled)
+
+        // And the other way: a setting changed here shows in the open list.
+        app.notesPreviewEnabled = false
+        await waitUntil { app.tasks.contains { $0.notes?.contains(line + "off") == true } }
+        XCTAssertTrue(app.tasks.contains { $0.notes?.contains(line + "off") == true })
+    }
+
+    func testTheSwitchInSettingsFollowsTheList() async throws {
+        let app = makeApp()
+        let content = try openSyncPane(app)
+        let toggle = try XCTUnwrap(all(SettingsSwitch.self, in: content).first {
+            $0.accessibilityLabel() == "Show settings list"
+        })
+        XCTAssertEqual(toggle.state, .off)
+        XCTAssertTrue(texts(in: content).contains { $0.hasPrefix("No account has") })
+
+        toggle.performClick(nil)
+        XCTAssertTrue(app.settingsSync.showsList)
+        await app.loadTaskLists()
+        // The list the sync makes appears at once, and goes when it's deleted.
+        await turnOn(app)
+        XCTAssertEqual(app.taskLists.map(\.title), ["My Tasks", "TaskMenu settings"])
+        await waitUntil { !self.texts(in: content).contains { $0.hasPrefix("No account has") } }
+        XCTAssertTrue(texts(in: content).contains { $0.hasPrefix("Adds") })
+        let isDeleted = await app.settingsSync.deleteList(accountID: "111")
+        XCTAssertTrue(isDeleted)
+        XCTAssertEqual(app.taskLists.map(\.title), ["My Tasks"])
+    }
+
     // MARK: The settings
 
     func testAChangeInTheAppIsSavedByItselfAndReachesAnother() async throws {
