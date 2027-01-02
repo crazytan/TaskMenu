@@ -60,17 +60,27 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// Internal so tests can type into it before a save or move.
     let titleField = TaskTitleField()
     /// Internal so tests can read and type into the notes.
-    let notesTextView = NSTextView()
+    let notesTextView = MarkdownNotesTextView()
     /// Whether this editor formats notes as Markdown (#42), read once at
     /// load so a Settings change never swaps controls under the cursor.
     let formatsMarkdown: Bool
-    /// View shows the formatted notes, Edit the raw text. Without Markdown
-    /// formatting the editor is always in Edit.
+    /// View shows the formatted notes, Edit the plain text. A click on the
+    /// formatted notes starts editing and leaving them ends it; empty notes,
+    /// and every note without Markdown, are always in Edit.
     private(set) var notesMode: TaskDetailNotesMode = .edit
     /// The raw notes while the View mode shows their formatted copy.
     private var notesSource: String
-    /// Internal so tests can switch modes and inspect the header.
-    private(set) var notesModeControl: NSSegmentedControl?
+    /// Whether the cursor is in the notes. The format buttons show only then.
+    private(set) var isTypingNotes = false
+    /// The row of format buttons under the notes; nil without Markdown.
+    private(set) var formatButtons: NSStackView?
+    /// Tests replace it to hold the button down.
+    var isMouseButtonDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
+    /// Watches for clicks outside the notes while typing in them.
+    private var clickMonitor: TaskDetailClickMonitor?
+    /// Everything below the header.
+    private weak var contentView: NSView?
+    private var clickedOutsideNotes = false
     private var defaultLinkTextAttributes: [NSAttributedString.Key: Any] = [:]
     private let notesPlaceholderLabel = TaskMenuAppKit.label(
         "Notes",
@@ -86,6 +96,14 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     /// refreshes and the fields don't, so what the user changed is judged
     /// against this.
     private let openedTask: TaskItem
+    /// The notes this editor opened with or sent by ticking a box. Any
+    /// other notes on the task were written elsewhere; see `savedBaseline`.
+    private var ownNotes: Set<String?>
+    /// The last of them known to be saved.
+    private var savedNotes: String?
+    /// What the last ticked box sent, while ticks are still being saved.
+    private var sentNotes: String?
+    private var ticksBeingSaved = 0
     /// The list the task was opened from: a save as the pane changes to
     /// another list still goes there.
     private let openedListID: String?
@@ -140,6 +158,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         self.deadlineField = TaskDetailDateField(date: task.deadlineDate, calendarLabel: "Choose a deadline")
         self.originalDeadline = task.deadlineDate
         self.openedTask = task
+        self.ownNotes = [task.notes]
+        self.savedNotes = task.notes
         self.openedListID = appState.listID(ofTaskID: task.id, in: self.pane)
         self.backTitle = backTitle
         self.formatsMarkdown = appState.markdownNotesEnabled
@@ -164,7 +184,9 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
         rootStack.addArrangedSubview(header())
         rootStack.addArrangedSubview(TaskMenuAppKit.separator())
-        rootStack.addArrangedSubview(content())
+        let content = content()
+        rootStack.addArrangedSubview(content)
+        contentView = content
         // The stack's `.width` alignment gives way to the rows' own widths.
         for row in rootStack.arrangedSubviews {
             row.widthAnchor.constraint(equalTo: rootStack.widthAnchor).isActive = true
@@ -186,6 +208,12 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             notesTextView.setFrameSize(NSSize(width: scrollView.contentSize.width, height: notesTextView.frame.height))
             if notesMode == .view { fitNotesHeightToRenderedText() }
         }
+        // The text fills its box, so a click below the last line counts too.
+        if let height = notesTextView.enclosingScrollView?.contentSize.height,
+           abs(notesTextView.minSize.height - height) > 0.5 {
+            notesTextView.minSize = NSSize(width: 0, height: height)
+            notesTextView.sizeToFit()
+        }
         if abs(subtaskDocumentView.frame.width - subtaskDocumentWidth) > 0.5 {
             updateSubtaskScrollMetrics()
         }
@@ -202,10 +230,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         renderSubtasks()
         observeAppState()
         observeTextScale()
-        // Notes open formatted when there are any; new or empty notes open
-        // ready to type.
-        let hasNotes = !notesSource.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        setNotesMode(formatsMarkdown && hasNotes ? .view : .edit, focus: false)
+        // Empty notes are ready to type.
+        setNotesMode(hasNotes ? .view : .edit, focus: false)
     }
 
     override func cancelOperation(_ sender: Any?) {
@@ -227,8 +253,28 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         TaskLinkText.applyLinks(to: notesTextView, appResolver: linkOpener.appResolver)
     }
 
+    /// Return in a Markdown list starts the next item (or ends the list on
+    /// an empty one). Escape only ends the typing, as it closes the calendar
+    /// first; the next one closes the editor.
+    func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard textView === notesTextView, formatsMarkdown, notesMode == .edit else { return false }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)), !isCalendarOpen, isTypingNotes {
+            view.window?.makeFirstResponder(view)
+            return true
+        }
+        guard commandSelector == #selector(NSResponder.insertNewline(_:)),
+              let edit = MarkdownEditing.continueList(in: textView.string, selection: textView.selectedRange())
+        else { return false }
+        applyNotesEdit(edit)
+        return true
+    }
+
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         guard textView === notesTextView else { return false }
+        if let boxLocation = MarkdownNotesRenderer.checkboxLocation(from: link) {
+            toggleChecklistItem(atBoxLocation: boxLocation)
+            return true
+        }
         let url = (link as? URL) ?? (link as? String).flatMap { URL(string: $0) }
         guard let url else { return false }
         // Handled either way: a cancelled app link must not fall through to
@@ -252,7 +298,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             insets: NSEdgeInsets(top: 9, left: 10, bottom: 8, right: 10)
         )
 
-        let backButton = TaskMenuActionButton(title: backTitle ?? appState.paneTitle(pane), symbolName: "chevron.left", pointSize: 12, weight: .medium, accessibilityDescription: "Back") { [weak self] in
+        let backName = backTitle ?? appState.paneTitle(pane)
+        let backButton = TaskMenuActionButton(title: backName, symbolName: "chevron.left", pointSize: 12, weight: .medium, accessibilityDescription: "Back") { [weak self] in
             self?.onDismiss()
         }
         backButton.imagePosition = .imageLeading
@@ -265,8 +312,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
 
-        // An icon, because the 320 pt header also holds Back, the View / Edit
-        // switch and Done. It sits right beside Done, so it asks first.
+        // An icon, because the 320 pt header also holds Back, the title and
+        // Done. It sits right beside Done, so it asks first.
         let deleteButton = TaskMenuActionButton(
             symbolName: "trash",
             pointSize: 13,
@@ -289,50 +336,165 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         stack.addArrangedSubview(doneButton)
         self.doneButton = doneButton
 
-        guard formatsMarkdown else {
-            let title = TaskMenuAppKit.label(
-                "Edit Task",
-                font: .boldSystemFont(ofSize: 13),
-                color: .labelColor
-            )
-            container.addSubview(title)
-            NSLayoutConstraint.activate([
-                title.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-                title.centerYAnchor.constraint(equalTo: stack.centerYAnchor)
-            ])
-            return container
-        }
-
-        // The View / Edit switch takes the title's place (#42). Back gives up
-        // a little width so the centered switch always clears it in the
-        // 320 pt popover.
-        backButton.widthAnchor.constraint(lessThanOrEqualToConstant: 90).isActive = true
-        let modeControl = NSSegmentedControl(
-            labels: ["View", "Edit"],
-            trackingMode: .selectOne,
-            target: self,
-            action: #selector(notesModeChanged(_:))
+        let title = TaskMenuAppKit.label(
+            "Edit Task",
+            font: .boldSystemFont(ofSize: 13),
+            color: .labelColor
         )
-        modeControl.controlSize = .small
-        modeControl.segmentStyle = .rounded
-        modeControl.translatesAutoresizingMaskIntoConstraints = false
-        modeControl.setAccessibilityLabel("Notes mode")
-        modeControl.setToolTip("Show the notes formatted", forSegment: 0)
-        modeControl.setToolTip("Edit the notes as plain text", forSegment: 1)
-        container.addSubview(modeControl)
+        container.addSubview(title)
         NSLayoutConstraint.activate([
-            modeControl.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            modeControl.centerYAnchor.constraint(equalTo: stack.centerYAnchor)
+            title.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            title.centerYAnchor.constraint(equalTo: stack.centerYAnchor)
         ])
-        notesModeControl = modeControl
         return container
     }
 
-    @objc private func notesModeChanged(_ sender: NSSegmentedControl) {
-        setNotesMode(sender.selectedSegment == 0 ? .view : .edit, focus: true)
+    /// Every format, in one row that fits the 320 pt popover.
+    private func makeFormatButtons() -> NSStackView {
+        let stack = NSStackView()
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 2
+        let buttons: [(String, String, TaskDetailNotesFormat)] = [
+            ("bold", "Bold (⌘B)", .bold),
+            ("italic", "Italic (⌘I)", .italic),
+            ("strikethrough", "Strikethrough (⇧⌘X)", .strikethrough),
+            ("textformat.size", "Heading", .line(.heading)),
+            ("list.bullet", "Bullet List", .line(.bullet)),
+            ("list.number", "Numbered List", .line(.numbered)),
+            ("checklist", "Checklist", .line(.checklist)),
+            ("text.quote", "Quote", .line(.quote)),
+            ("link", "Link (⌘K)", .link),
+            ("chevron.left.forwardslash.chevron.right", "Code", .code)
+        ]
+        for (symbol, label, format) in buttons {
+            let button = TaskMenuActionButton(
+                symbolName: symbol,
+                pointSize: 12,
+                weight: .medium,
+                accessibilityDescription: label
+            ) { [weak self] in
+                self?.applyNotesFormat(format)
+            }
+            button.contentTintColor = .labelColor
+            button.toolTip = label
+            // Else a click could take the cursor out of the notes.
+            button.refusesFirstResponder = true
+            NSLayoutConstraint.activate([
+                button.widthAnchor.constraint(equalToConstant: 24),
+                button.heightAnchor.constraint(equalToConstant: 22)
+            ])
+            stack.addArrangedSubview(button)
+        }
+        return stack
     }
 
-    /// Switches the notes between the formatted View and the raw Edit text.
+    private var hasNotes: Bool {
+        !currentNotesText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// A click on the formatted notes, Tab or Return in them, or VoiceOver:
+    /// shows the plain text with the cursor where `renderedIndex` was clicked,
+    /// or at the end. Internal so tests can start without a mouse.
+    func startEditingNotes(atRenderedIndex renderedIndex: Int? = nil) {
+        guard formatsMarkdown, notesMode == .view, !isClosing else { return }
+        let location = renderedIndex.flatMap { index in
+            notesTextView.textStorage.map {
+                MarkdownNotesRenderer.sourceLocation(ofRenderedIndex: index, in: $0, source: notesSource)
+            }
+        }
+        setNotesMode(.edit, focus: true)
+        if let location {
+            let caret = NSRange(location: location, length: 0)
+            notesTextView.setSelectedRange(caret)
+            notesTextView.scrollRangeToVisible(caret)
+        }
+    }
+
+    private func notesFocusChanged(_ isFocused: Bool) {
+        guard formatsMarkdown else { return }
+        if isFocused {
+            if notesMode == .edit {
+                showFormatButtons(true)
+            } else if let event = NSApp.currentEvent, event.type == .keyDown, event.keyCode == 48 {
+                // Tab starts typing, as in the other fields. Not while the
+                // window is still moving the focus.
+                Task { [weak self] in
+                    guard let self, view.window?.firstResponder === notesTextView else { return }
+                    startEditingNotes()
+                }
+            }
+        } else if isTypingNotes {
+            endNotesEditingAfterClick()
+        }
+    }
+
+    /// Shows the notes formatted once the click that took the cursor out of
+    /// them is over: the notes change height, and what is below them must not
+    /// move from under the mouse.
+    private func endNotesEditingAfterClick(wasMouseDown: Bool = false) {
+        // The default mode, which a control following the mouse keeps waiting.
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let isMouseDown = self.isMouseButtonDown()
+                guard isMouseDown || wasMouseDown else {
+                    self.endNotesEditing()
+                    return
+                }
+                // Once more after the button is up, for the click's own action.
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(50))
+                    self?.endNotesEditingAfterClick(wasMouseDown: isMouseDown)
+                }
+            }
+        }
+    }
+
+    /// A click below the header that isn't in the notes or on their format
+    /// buttons ends the typing. Buttons, such as a subtask's circle, don't
+    /// take the cursor themselves. Internal so tests can click without a mouse.
+    func mouseWentDown(at windowPoint: NSPoint) {
+        func isInside(_ view: NSView?) -> Bool {
+            view.map { $0.bounds.contains($0.convert(windowPoint, from: nil)) } ?? false
+        }
+        clickedOutsideNotes = isTypingNotes && isInside(contentView)
+            && !isInside(notesTextView.enclosingScrollView) && !isInside(formatButtons)
+        if clickedOutsideNotes { endNotesEditingAfterClick(wasMouseDown: true) }
+    }
+
+    private func endNotesEditing() {
+        // Without a window the popover is closed, and with a question on
+        // screen the cursor comes back: both leave the notes as they are.
+        guard isTypingNotes, !isClosing, let window = view.window, appState.alerts.current == nil else { return }
+        if clickedOutsideNotes, window.firstResponder === notesTextView {
+            // Comes back here once the focus has moved.
+            clickedOutsideNotes = false
+            window.makeFirstResponder(view)
+        }
+        guard window.firstResponder !== notesTextView else { return }
+        if hasNotes {
+            setNotesMode(.view, focus: false)
+        } else {
+            showFormatButtons(false)
+        }
+    }
+
+    private func showFormatButtons(_ isTyping: Bool) {
+        isTypingNotes = isTyping
+        formatButtons?.isHidden = !isTyping
+        clickedOutsideNotes = false
+        if !isTyping {
+            clickMonitor = nil
+        } else if clickMonitor == nil {
+            clickMonitor = TaskDetailClickMonitor { [weak self] event in
+                guard let self, event.window === view.window else { return }
+                mouseWentDown(at: event.locationInWindow)
+            }
+        }
+    }
+
+    /// Switches the notes between the formatted copy and the plain text.
     /// Internal so tests can drive it.
     func setNotesMode(_ mode: TaskDetailNotesMode, focus: Bool) {
         let mode: TaskDetailNotesMode = formatsMarkdown ? mode : .edit
@@ -340,19 +502,19 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             notesSource = notesTextView.string
         }
         notesMode = mode
-        notesModeControl?.selectedSegment = mode == .view ? 0 : 1
 
         // Undo history belongs to the raw text; the formatted copy is not an edit.
         notesTextView.undoManager?.removeAllActions(withTarget: notesTextView)
         if let storage = notesTextView.textStorage {
             notesTextView.undoManager?.removeAllActions(withTarget: storage)
         }
+        notesTextView.onStartEditing = mode == .view
+            ? { [weak self] in self?.startEditingNotes(atRenderedIndex: $0) }
+            : nil
         switch mode {
         case .view:
             renderNotesView()
-            if focus, view.window?.firstResponder === notesTextView {
-                view.window?.makeFirstResponder(nil)
-            }
+            showFormatButtons(false)
         case .edit:
             let attributes = plainNotesAttributes
             notesTextView.isEditable = true
@@ -365,6 +527,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
                 view.window?.makeFirstResponder(notesTextView)
                 notesTextView.setSelectedRange(NSRange(location: (notesSource as NSString).length, length: 0))
             }
+            showFormatButtons(formatsMarkdown && view.window?.firstResponder === notesTextView)
         }
     }
 
@@ -376,7 +539,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         notesTextView.isEditable = false
         notesTextView.isSelectable = true
         // Rendered links carry their own color and underline; the view adds
-        // only the pointing hand.
+        // only the pointing hand, so checkboxes don't turn blue.
         notesTextView.linkTextAttributes = [.cursor: NSCursor.pointingHand]
         notesTextView.textStorage?.setAttributedString(MarkdownNotesRenderer.render(
             notesSource,
@@ -414,6 +577,99 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         notesMode == .edit ? notesTextView.string : notesSource
     }
 
+    /// Ticks or unticks a checklist item clicked in View and saves the notes
+    /// right away, like a completion; other unsaved fields wait for Done.
+    /// Internal so tests can click a box without a mouse.
+    func toggleChecklistItem(atBoxLocation boxLocation: Int) {
+        guard notesMode == .view, !isClosing,
+              let updated = MarkdownEditing.toggleCheckbox(in: notesSource, boxLocation: boxLocation)
+        else { return }
+        notesSource = updated
+        renderNotesView()
+        let baseline = savedBaseline()
+        var edited = baseline
+        let notes = updated.trimmingCharacters(in: .whitespacesAndNewlines)
+        edited.notes = notes.isEmpty ? nil : notes
+        ownNotes.insert(edited.notes)
+        sentNotes = edited.notes
+        ticksBeingSaved += 1
+        Task { [weak self, appState, pane, openedListID, edited] in
+            let outcome = await appState.updateTask(
+                edited, openedAs: baseline, in: pane, openedInListID: openedListID
+            )
+            guard let self else { return }
+            ticksBeingSaved -= 1
+            if outcome == .saved { savedNotes = edited.notes }
+        }
+    }
+
+    /// What a save compares against: the task as it was opened, but with the
+    /// notes a ticked box has saved since. Otherwise typing in the notes after
+    /// a tick would look like a conflict with another device.
+    private func savedBaseline() -> TaskItem {
+        var baseline = openedTask
+        // The list still shows the notes from before a tick that Google hasn't
+        // answered. Compared with those, unticking the box would be no change.
+        if ticksBeingSaved > 0 {
+            baseline.notes = sentNotes
+            return baseline
+        }
+        baseline.notes = savedNotes
+        // A tick may have failed or wait to be sent: then what the list shows
+        // is what the next save starts from.
+        let listed = appState.siblingTasks(ofTaskID: task.id, in: pane)
+        if let current = listed.first(where: { $0.id == task.id }), ownNotes.contains(current.notes) {
+            baseline.notes = current.notes
+        }
+        return baseline
+    }
+
+    /// Applies a formatting button, menu item or shortcut to the notes.
+    /// Internal so tests can drive it. Switches to Edit first if needed.
+    func applyNotesFormat(_ format: TaskDetailNotesFormat) {
+        guard formatsMarkdown else { return }
+        if notesMode != .edit {
+            setNotesMode(.edit, focus: true)
+        }
+        if view.window != nil, view.window?.firstResponder !== notesTextView {
+            view.window?.makeFirstResponder(notesTextView)
+        }
+        let text = notesTextView.string
+        let selection = notesTextView.selectedRange()
+        applyNotesEdit(MarkdownEditing.edit(for: format, in: text, selection: selection))
+    }
+
+    /// Replaces text through the text view so the change is undoable and
+    /// reaches the delegate like typing does.
+    private func applyNotesEdit(_ edit: MarkdownTextEdit) {
+        guard notesTextView.shouldChangeText(in: edit.range, replacementString: edit.replacement) else { return }
+        notesTextView.textStorage?.replaceCharacters(
+            in: edit.range,
+            with: NSAttributedString(string: edit.replacement, attributes: plainNotesAttributes)
+        )
+        notesTextView.didChangeText()
+        notesTextView.setSelectedRange(edit.selection)
+        notesTextView.scrollRangeToVisible(edit.selection)
+    }
+
+    /// ⌘B, ⌘I, ⌘K and ⇧⌘X while typing in the notes.
+    private func handleNotesShortcut(_ event: NSEvent) -> Bool {
+        guard formatsMarkdown, notesMode == .edit else { return false }
+        // Caps Lock is a modifier too, and must not get in the way.
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        let format: TaskDetailNotesFormat
+        switch (flags, key) {
+        case ([.command], "b"): format = .bold
+        case ([.command], "i"): format = .italic
+        case ([.command], "k"): format = .link
+        case ([.command, .shift], "x"): format = .strikethrough
+        default: return false
+        }
+        applyNotesFormat(format)
+        return true
+    }
+
     private func content() -> NSView {
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
@@ -436,8 +692,19 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         )
 
         configureTitleField()
-        var fields: [NSView] = [titleField, notesFieldContainer(), metaGroup()]
-        fields.forEach(stack.addArrangedSubview)
+        let notesField = notesFieldContainer()
+        var fields: [NSView] = [titleField, notesField, metaGroup()]
+        for field in fields {
+            stack.addArrangedSubview(field)
+            // Right after the notes, for VoiceOver's order as well.
+            if field === notesField, formatsMarkdown {
+                let formatButtons = makeFormatButtons()
+                formatButtons.isHidden = true
+                stack.addArrangedSubview(formatButtons)
+                self.formatButtons = formatButtons
+                titleField.nextKeyView = notesTextView
+            }
+        }
 
         if task.parent == nil {
             let subtasksLabel = TaskMenuAppKit.label(
@@ -492,6 +759,10 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         scrollView.drawsBackground = false
 
         defaultLinkTextAttributes = notesTextView.linkTextAttributes ?? [:]
+        notesTextView.onKeyEquivalent = { [weak self] event in
+            self?.handleNotesShortcut(event) ?? false
+        }
+        notesTextView.onFocusChange = { [weak self] in self?.notesFocusChanged($0) }
         notesTextView.string = task.notes ?? ""
         notesTextView.font = .systemFont(ofSize: 13 * textScale)
         notesPlaceholderLabel.font = .systemFont(ofSize: 13 * textScale)
@@ -637,13 +908,14 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     func moveTask(toList destinationListID: String) {
         closeCalendar()
         let edited = editedTaskFromFields()
-        let hasUnsavedEdits = !PendingEditQueue.hasSameFields(edited, openedTask)
+        let baseline = savedBaseline()
+        let hasUnsavedEdits = !PendingEditQueue.hasSameFields(edited, baseline)
         isClosing = true
-        Task { [appState, pane, onDismiss, changesDeadline, openedTask] in
+        Task { [appState, pane, onDismiss, changesDeadline, baseline] in
             if hasUnsavedEdits {
                 let outcome = await appState.updateTask(
                     edited,
-                    openedAs: openedTask,
+                    openedAs: baseline,
                     changesDeadline: changesDeadline,
                     in: pane
                 )
@@ -1058,11 +1330,12 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     @objc func saveTask() {
         guard !isClosing else { return }
         let updatedTask = editedTaskFromFields()
+        let baseline = savedBaseline()
         isClosing = true
-        Task { [appState, pane, onDismiss, changesDeadline, openedTask, openedListID] in
+        Task { [appState, pane, onDismiss, changesDeadline, baseline, openedListID] in
             let outcome = await appState.updateTask(
                 updatedTask,
-                openedAs: openedTask,
+                openedAs: baseline,
                 changesDeadline: changesDeadline,
                 in: pane,
                 openedInListID: openedListID
@@ -1081,19 +1354,20 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     func saveIfEdited() {
         guard !isClosing else { return }
         let edited = editedTaskFromFields()
-        guard changesDeadline || !PendingEditQueue.hasSameFields(edited, openedTask) else { return }
+        let baseline = savedBaseline()
+        guard changesDeadline || !PendingEditQueue.hasSameFields(edited, baseline) else { return }
         isClosing = true
-        Task { [appState, pane, changesDeadline, openedTask, openedListID] in
+        Task { [appState, pane, changesDeadline, baseline, openedListID] in
             let outcome = await appState.updateTask(
-                edited, openedAs: openedTask, changesDeadline: changesDeadline, in: pane, openedInListID: openedListID
+                edited, openedAs: baseline, changesDeadline: changesDeadline, in: pane, openedInListID: openedListID
             )
             guard outcome == .deadlineRefused else { return }
             // Nothing is left to come back to: save the rest of the edit
             // without the deadline. The error strip says why it is missing.
             var rest = edited
-            rest.deadline = openedTask.deadline
+            rest.deadline = baseline.deadline
             await appState.updateTask(
-                rest, openedAs: openedTask, in: pane, openedInListID: openedListID, keepsDeadlineRefusal: true
+                rest, openedAs: baseline, in: pane, openedInListID: openedListID, keepsDeadlineRefusal: true
             )
         }
     }
@@ -1492,4 +1766,136 @@ final class TaskDetailRootView: NSStackView {
 enum TaskDetailNotesMode: Equatable, Sendable {
     case view
     case edit
+}
+
+/// Hears of the app's clicks before the views do, for as long as it exists.
+@MainActor
+private final class TaskDetailClickMonitor {
+    private nonisolated(unsafe) var token: Any?
+
+    init(onMouseDown: @escaping @MainActor (NSEvent) -> Void) {
+        token = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+            MainActor.assumeIsolated { onMouseDown(event) }
+            return event
+        }
+    }
+
+    deinit {
+        if let token { NSEvent.removeMonitor(token) }
+    }
+}
+
+/// The notes text view: formatting shortcuts reach it before the menu bar,
+/// and a plain click on the formatted notes starts editing them.
+@MainActor
+final class MarkdownNotesTextView: NSTextView {
+    var onKeyEquivalent: ((NSEvent) -> Bool)?
+    var onFocusChange: ((Bool) -> Void)?
+    /// Set while the notes show formatted. Gets the character clicked, or nil
+    /// when editing starts without the mouse.
+    var onStartEditing: ((Int?) -> Void)? {
+        didSet {
+            setAccessibilityHelp(onStartEditing == nil ? nil : "Press Return to edit the notes")
+            setAccessibilityCustomActions(onStartEditing == nil ? nil : [
+                NSAccessibilityCustomAction(name: "Edit Notes") { [weak self] in
+                    self?.startEditing() ?? false
+                }
+            ])
+        }
+    }
+    private var clickFollowedALink = false
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if window?.firstResponder === self, isEditable, onKeyEquivalent?(event) == true {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    /// Tab skips text that can't be edited; the formatted notes take it.
+    override var canBecomeKeyView: Bool {
+        super.canBecomeKeyView || (onStartEditing != nil && !isHiddenOrHasHiddenAncestor)
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let didBecome = super.becomeFirstResponder()
+        if didBecome { onFocusChange?(true) }
+        return didBecome
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let didResign = super.resignFirstResponder()
+        if didResign { onFocusChange?(false) }
+        return didResign
+    }
+
+    /// Dragging still selects text to copy, and links and checkboxes only do
+    /// their own job.
+    override func mouseDown(with event: NSEvent) {
+        let isPlain = event.modifierFlags.isDisjoint(with: [.command, .shift, .option, .control])
+        var event = event
+        if onStartEditing != nil, isPlain, event.clickCount > 1, isOnCheckbox(event) {
+            event = Self.singleClick(event)
+        }
+        guard onStartEditing != nil, isPlain, event.clickCount == 1 else {
+            super.mouseDown(with: event)
+            return
+        }
+        let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+        clickFollowedALink = false
+        // Returns once the button is up.
+        super.mouseDown(with: event)
+        let end = NSApp.currentEvent.flatMap { $0.type == .leftMouseUp ? $0.locationInWindow : nil }
+            ?? event.locationInWindow
+        let distance = hypot(end.x - event.locationInWindow.x, end.y - event.locationInWindow.y)
+        finishClick(at: index, distance: distance)
+    }
+
+    private func isOnCheckbox(_ event: NSEvent) -> Bool {
+        guard let window, let storage = textStorage else { return false }
+        let index = characterIndex(for: window.convertPoint(toScreen: event.locationInWindow))
+        guard index < storage.length, let link = storage.attribute(.link, at: index, effectiveRange: nil) else {
+            return false
+        }
+        return MarkdownNotesRenderer.checkboxLocation(from: link) != nil
+    }
+
+    /// A box ticked and unticked quickly gets a double-click, which would
+    /// select the box. As two single clicks, both count.
+    private static func singleClick(_ event: NSEvent) -> NSEvent {
+        NSEvent.mouseEvent(
+            with: event.type, location: event.locationInWindow, modifierFlags: event.modifierFlags,
+            timestamp: event.timestamp, windowNumber: event.windowNumber, context: nil,
+            eventNumber: event.eventNumber, clickCount: 1, pressure: event.pressure
+        ) ?? event
+    }
+
+    /// Internal so tests can click without a mouse.
+    func finishClick(at index: Int, distance: CGFloat) {
+        guard !clickFollowedALink, distance < 4, selectedRange().length == 0 else { return }
+        onStartEditing?(index)
+    }
+
+    override func clicked(onLink link: Any, at charIndex: Int) {
+        clickFollowedALink = true
+        super.clicked(onLink: link, at: charIndex)
+    }
+
+    /// Return and Space start editing the formatted notes.
+    override func keyDown(with event: NSEvent) {
+        let isPlain = event.modifierFlags.isDisjoint(with: [.command, .shift, .option, .control])
+        if isPlain, [36, 49, 76].contains(event.keyCode), startEditing() { return }
+        super.keyDown(with: event)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        if startEditing() { return true }
+        return super.accessibilityPerformPress()
+    }
+
+    private func startEditing() -> Bool {
+        guard let onStartEditing else { return false }
+        onStartEditing(nil)
+        return true
+    }
 }

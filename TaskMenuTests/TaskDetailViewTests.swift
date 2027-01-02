@@ -624,8 +624,7 @@ final class TaskDetailViewTests: XCTestCase {
         XCTAssertEqual(title.frame.height, threeLines, accuracy: 0.5, "the title shows three lines", file: file, line: line)
     }
 
-    /// Back, the View / Edit switch (when there is one), the trash button and
-    /// Done, left to right, inside the editor and never overlapping.
+    /// Back, the title, the trash button and Done, left to right, inside the editor and never overlapping.
     @MainActor
     private func assertHeaderFits(
         _ editor: TaskDetailAppKitViewController,
@@ -638,15 +637,15 @@ final class TaskDetailViewTests: XCTestCase {
         let delete = try XCTUnwrap(editor.deleteButton, file: file, line: line)
         let done = try XCTUnwrap(editor.doneButton, file: file, line: line)
         let middle: NSView = try XCTUnwrap(
-            editor.notesModeControl ?? findLabel("Edit Task", in: editor.view), file: file, line: line
+            findLabel("Edit Task", in: editor.view), file: file, line: line
         )
         let frames = [back, middle, delete, done].map { $0.convert($0.bounds, to: editor.view) }
         for (left, right) in zip(frames, frames.dropFirst()) {
             XCTAssertLessThanOrEqual(left.maxX, right.minX, "header controls overlap: \(frames)", file: file, line: line)
         }
         XCTAssertGreaterThanOrEqual(frames[0].minX, 0, file: file, line: line)
-        XCTAssertLessThanOrEqual(frames[3].maxX, editor.view.bounds.maxX, file: file, line: line)
-        XCTAssertEqual(frames[2].midY, frames[3].midY, accuracy: 1.5, "the trash lines up with Done", file: file, line: line)
+        XCTAssertLessThanOrEqual(frames[frames.count - 1].maxX, editor.view.bounds.maxX, file: file, line: line)
+        XCTAssertEqual(frames[frames.count - 2].midY, frames[frames.count - 1].midY, accuracy: 1.5, "the trash lines up with Done", file: file, line: line)
         XCTAssertGreaterThanOrEqual(done.frame.width, done.intrinsicContentSize.width - 0.5, "Done is squashed", file: file, line: line)
         XCTAssertEqual(delete.frame.width, 24, accuracy: 0.5, "the trash is squashed", file: file, line: line)
     }
@@ -744,7 +743,7 @@ final class TaskDetailViewTests: XCTestCase {
 
     // MARK: - Delete in the header
 
-    /// A long list name, with and without the View / Edit switch, in one and
+    /// A long list name, with and without Markdown, in one and
     /// two panes, for a task and for a subtask named after a long parent.
     @MainActor
     func testTheHeaderFitsTheTrashButtonWithLongNames() throws {
@@ -757,8 +756,11 @@ final class TaskDetailViewTests: XCTestCase {
                 for pane in panes {
                     pane.presentTaskDetail(for: makeTask(id: "p1", title: longName))
                     let editor = try XCTUnwrap(pane.detailController)
-                    XCTAssertEqual(editor.notesModeControl != nil, markdown)
-                    try assertHeaderFits(editor, in: window)
+                    XCTAssertEqual(editor.formatButtons != nil, markdown)
+                    for mode in [TaskDetailNotesMode.view, .edit] {
+                        editor.setNotesMode(mode, focus: false)
+                        try assertHeaderFits(editor, in: window)
+                    }
                     editor.openSubtask(makeTask(id: "c1", title: "Subtask 1", parent: "p1"))
                     try assertHeaderFits(try XCTUnwrap(pane.subtaskDetailController), in: window)
                 }

@@ -245,6 +245,77 @@ final class FixedViewsInterfaceTests: SeveralAccountsTestCase {
         XCTAssertEqual(state.tasks(in: "list1").first { $0.title == "Skimmed" }?.parent, "t1")
     }
 
+    /// A box ticked in a view is saved in the task's own list, and leaving the
+    /// editor for a clicked reminder doesn't take the tick for another
+    /// device's change.
+    func testTickingABoxInAViewThenLeavingTheEditorSavesBoth() async throws {
+        await api.changeElsewhere("t2", in: "list1") { $0.notes = "- [ ] Ship" }
+        let (state, page) = try await makePage(showing: .today)
+        state.markdownNotesEnabled = true
+        page.prefersReducedMotion = { true }
+        page.presentTaskDetail(for: try XCTUnwrap(state.tasks.first { $0.id == "t2" }))
+        let editor = try XCTUnwrap(page.detailController)
+
+        editor.toggleChecklistItem(atBoxLocation: 2)
+        await waitUntil { [api] in await api!.writes.count == 1 }
+        await waitUntil { state.tasks(in: "list1").first { $0.id == "t2" }?.notes == "- [x] Ship" }
+        editor.titleField.stringValue = "Typed"
+        editor.saveIfEdited()
+        await waitUntil { [api] in await api!.writes.count == 2 }
+        await waitUntil { state.tasks(in: "list1").first { $0.id == "t2" }?.title == "Typed" }
+
+        let saved = state.tasks(in: "list1").first { $0.id == "t2" }
+        XCTAssertEqual(saved?.title, "Typed")
+        XCTAssertEqual(saved?.notes, "- [x] Ship")
+        XCTAssertEqual(state.pendingEditCount, 0)
+        XCTAssertTrue(state.pendingEditConflicts.isEmpty)
+    }
+
+    /// The second click comes while Google hasn't answered the first.
+    func testUntickingABoxRightAwayEndsUnticked() async throws {
+        await api.changeElsewhere("t2", in: "list1") { $0.notes = "- [ ] Ship" }
+        let (state, page) = try await makePage()
+        state.markdownNotesEnabled = true
+        page.prefersReducedMotion = { true }
+        page.presentTaskDetail(for: try XCTUnwrap(state.tasks.first { $0.id == "t2" }))
+        let editor = try XCTUnwrap(page.detailController)
+        await api.pause(beforeWrite: 1)
+
+        editor.toggleChecklistItem(atBoxLocation: 2)
+        await waitUntil { [api] in await api!.isPaused }
+        editor.toggleChecklistItem(atBoxLocation: 2)
+        XCTAssertEqual(editor.currentNotesText, "- [ ] Ship")
+        try await Task.sleep(for: .milliseconds(50))
+        await api.resume()
+        await waitUntil { [api] in await api!.writes.count == 2 && state.pendingEditCount == 0 }
+
+        let writes = await api.writes
+        XCTAssertEqual(writes.count, 2, "the untick is sent too")
+        XCTAssertEqual(state.tasks(in: "list1").first { $0.id == "t2" }?.notes, "- [ ] Ship")
+        XCTAssertTrue(state.pendingEditConflicts.isEmpty)
+        await state.refreshTasks()
+        XCTAssertEqual(state.tasks(in: "list1").first { $0.id == "t2" }?.notes, "- [ ] Ship", "on Google as well")
+    }
+
+    /// The tick is already saved, so nothing is left to send.
+    func testLeavingTheEditorAfterOnlyATickSendsNothingMore() async throws {
+        await api.changeElsewhere("t2", in: "list1") { $0.notes = "- [ ] Ship" }
+        let (state, page) = try await makePage(showing: .today)
+        state.markdownNotesEnabled = true
+        page.prefersReducedMotion = { true }
+        page.presentTaskDetail(for: try XCTUnwrap(state.tasks.first { $0.id == "t2" }))
+        let editor = try XCTUnwrap(page.detailController)
+
+        editor.toggleChecklistItem(atBoxLocation: 2)
+        await waitUntil { [api] in await api!.writes.count == 1 }
+        await waitUntil { state.tasks(in: "list1").first { $0.id == "t2" }?.notes == "- [x] Ship" }
+        editor.saveIfEdited()
+        try await Task.sleep(for: .milliseconds(50))
+
+        let writes = await api.writes
+        XCTAssertEqual(writes.count, 1)
+    }
+
     /// Opening the picker fetches once for the lists' counts and the views'.
     func testOnePickerFetchFillsListsAndViews() async throws {
         let (_, page) = try await makePage()

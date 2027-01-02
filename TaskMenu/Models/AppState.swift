@@ -3546,12 +3546,18 @@ final class AppState {
         }
         // Taken now: by the time the request fails, the task on screen may
         // hold a newer change.
-        let before = tasks(in: listId).first { $0.id == task.id } ?? task
+        var before = tasks(in: listId).first { $0.id == task.id } ?? task
         if !changesDeadline {
             // `task` may be an editor's older copy.
             task.deadline = (opened ?? before).deadline
         }
         if let opened = opened.map(withCurrentTaskIDs) {
+            // A box unticked right after it was ticked: the list shows the tick
+            // only once Google has answered it, and next to the older notes the
+            // untick would be no change.
+            if isSendingNotes(opened.notes, ofTaskID: task.id) {
+                before.notes = opened.notes
+            }
             let edited = task
             task = before.applyingChanges(from: opened, to: edited)
             // Differs where both changed the same field. With edits of the
@@ -3564,7 +3570,7 @@ final class AppState {
             }
         }
         if shouldQueueEdit(to: listId, changing: [task.id]) {
-            await updateTaskOffline(task, in: listId)
+            await updateTaskOffline(task, before: before, in: listId)
             return .saved
         }
         let request = nextRequestOrder()
@@ -3648,9 +3654,18 @@ final class AppState {
         await syncDueDateNotificationsIfNeeded()
     }
 
-    /// Shows an edit at once and queues it against the copy Google last sent.
-    private func updateTaskOffline(_ task: TaskItem, in listId: String) async {
-        let before = tasks(in: listId).first { $0.id == task.id } ?? task
+    /// Whether a request without an answer yet writes `notes` to the task.
+    private func isSendingNotes(_ notes: String?, ofTaskID taskID: String) -> Bool {
+        unansweredRequests.values.contains { request in
+            request.edits.contains { edit in
+                guard case let .update(_, before, after) = edit else { return false }
+                return after.id == taskID && after.notes == notes && before.notes != notes
+            }
+        }
+    }
+
+    /// Shows an edit at once and queues it against `before`.
+    private func updateTaskOffline(_ task: TaskItem, before: TaskItem, in listId: String) async {
         commitTaskChange(to: listId) { tasks in
             if let index = tasks.firstIndex(where: { $0.id == task.id }) {
                 // Only the fields: `task` may be an editor's older copy.
