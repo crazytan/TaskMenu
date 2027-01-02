@@ -9,6 +9,8 @@ final class TaskDraft {
     var newSubtask = ""
     /// The notes as typed instead of formatted.
     var editsNotes: Bool
+    /// Long notes are cut until Show More or a tap in them.
+    var showsAllNotes = false
     fileprivate(set) var isClosed = false
     /// The open subtasks that were ticked with the task.
     @ObservationIgnored private var tickedWithTask: [String] = []

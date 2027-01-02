@@ -95,6 +95,10 @@ struct TaskDetailScreen: View {
     let close: () -> Void
     @State private var confirmsDeletion = false
     @State private var focusesNotes = false
+    /// The height of all of the notes, also while they are cut.
+    @State private var notesHeight: CGFloat = 0
+    /// About eight lines, the last one in the fade.
+    @ScaledMetric(relativeTo: .body) private var shortNotesHeight: CGFloat = 236
     @State private var width: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var typeSize
     /// As wide as the circles of the subtasks above.
@@ -132,7 +136,14 @@ struct TaskDetailScreen: View {
                     }
                     .accessibilityLabel("Open \(address.text)")
                 }
-                notes($editor.notes)
+                notesRow($editor.notes)
+                if cutsNotes {
+                    Button { withAnimation { draft.showsAllNotes = true } } label: {
+                        Label("Show More", systemImage: "chevron.down")
+                    }
+                    .accessibilityHint("Shows all of the notes")
+                    .listRowSeparator(.hidden, edges: .top)
+                }
             }
             Section {
                 DueDateMenu(date: $editor.dueDate) {
@@ -191,6 +202,32 @@ struct TaskDetailScreen: View {
         }
     }
 
+    private var cutsNotes: Bool {
+        !draft.showsAllNotes && NotesCut.cuts(notesHeight, to: shortNotesHeight)
+    }
+
+    /// Long notes end in a fade. The views around the field stay the same when
+    /// they open, so a tap in them keeps the keyboard.
+    private func notesRow(_ text: Binding<String>) -> some View {
+        NotesCut(limit: draft.showsAllNotes ? nil : shortNotesHeight) {
+            notes(text)
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { notesHeight = $0 }
+        }
+        .mask {
+            if cutsNotes {
+                LinearGradient(
+                    stops: [.init(color: .black, location: 0.86), .init(color: .clear, location: 1)],
+                    startPoint: .top, endPoint: .bottom
+                )
+            } else {
+                // Leaves room for the handles of a selection.
+                Rectangle().padding(-20)
+            }
+        }
+        .listRowSeparator(cutsNotes ? .hidden : .automatic, edges: .bottom)
+        .id("notes")
+    }
+
     /// Formatted until they are tapped.
     @ViewBuilder
     private func notes(_ text: Binding<String>) -> some View {
@@ -201,19 +238,19 @@ struct TaskDetailScreen: View {
             .contentShape(.rect)
             .onTapGesture { editNotes() }
             .accessibilityAction(named: "Edit Notes") { editNotes() }
-            .id("notes")
         } else {
             NotesField(
                 text: text,
                 formatsMarkdown: state.markdownNotesEnabled,
                 takesFocus: $focusesNotes,
+                began: { draft.showsAllNotes = true },
                 ended: { draft.editsNotes = !editor.hasNotes }
             )
-            .id("notes")
         }
     }
 
     private func editNotes() {
+        draft.showsAllNotes = true
         draft.editsNotes = true
         focusesNotes = true
     }
@@ -322,5 +359,26 @@ struct TaskDetailScreen: View {
         draft.newSubtask = ""
         // Stays ready for the next one.
         isAddingSubtask = true
+    }
+}
+
+/// Gives long notes only their first `limit` points; what is below is drawn,
+/// and has to be masked.
+struct NotesCut: Layout {
+    /// Nil shows them whole.
+    let limit: CGFloat?
+
+    /// Notes only a little longer are not worth a button.
+    static func cuts(_ height: CGFloat, to limit: CGFloat) -> Bool { height > limit * 1.25 }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let notes = subviews.first else { return .zero }
+        var size = notes.sizeThatFits(.init(width: proposal.width, height: nil))
+        if let limit, Self.cuts(size.height, to: limit) { size.height = limit }
+        return size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: .init(width: bounds.width, height: nil))
     }
 }

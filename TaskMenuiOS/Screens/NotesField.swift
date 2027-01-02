@@ -8,6 +8,8 @@ struct NotesField: UIViewRepresentable {
     let formatsMarkdown: Bool
     /// Set to start typing at the end of the notes; back to false once done.
     @Binding var takesFocus: Bool
+    /// The typing starts.
+    var began: () -> Void = {}
     /// The keyboard went elsewhere.
     var ended: () -> Void = {}
 
@@ -19,6 +21,7 @@ struct NotesField: UIViewRepresentable {
 
     func updateUIView(_ view: NotesTextView, context: Context) {
         view.onChange = { text = $0 }
+        view.onBegin = began
         view.onEnd = ended
         view.formatsMarkdown = formatsMarkdown
         if view.text != text { view.show(text) }
@@ -36,6 +39,7 @@ struct NotesField: UIViewRepresentable {
 
 final class NotesTextView: UITextView, UITextViewDelegate {
     var onChange: (String) -> Void = { _ in }
+    var onBegin: () -> Void = {}
     var onEnd: () -> Void = {}
     /// Set while the view should take the focus as soon as it is on screen.
     var onFocus: (() -> Void)?
@@ -151,7 +155,10 @@ final class NotesTextView: UITextView, UITextViewDelegate {
         if let url = link(at: tap.location(in: self)) { onOpenLink(url) }
     }
 
-    func textViewDidBeginEditing(_ textView: UITextView) { markLinks() }
+    func textViewDidBeginEditing(_ textView: UITextView) {
+        markLinks()
+        onBegin()
+    }
 
     func textViewDidEndEditing(_ textView: UITextView) {
         markLinks()
