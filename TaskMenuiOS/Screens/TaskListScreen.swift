@@ -14,6 +14,8 @@ struct TaskListScreen: View {
     @Binding var revealedTaskID: String?
     /// A tapped reminder waits for the typing to end: that ends it.
     var hasOpenRequest = false
+    /// On iPad `MainView` shows the details in place of the list.
+    var pushesDetails = false
     @AppStorage("showsCompletedTasks") private var listsShowCompleted = true
     /// Whether the completed tasks show at the end.
     @AppStorage("expandsCompletedTasks") private var keepsCompletedExpanded = false
@@ -26,7 +28,6 @@ struct TaskListScreen: View {
     @State private var barShrink = BarShrink()
     @Environment(KeyCommands.self) private var keys: KeyCommands?
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.windowWidth) private var windowWidth
     /// The rows as just dropped, for one update. The list shows that order by
     /// itself and only leaves it when its data changes, so a refused drop
     /// would stay on screen.
@@ -35,10 +36,6 @@ struct TaskListScreen: View {
     /// The row being typed in.
     @State private var edit: InlineEdit?
     @State private var frames = RowFrames()
-    /// Of the open task, which can be open before its row is in place.
-    @State private var openRowFrame: CGRect?
-    /// Of this screen in the window: the details point at a row from there.
-    @State private var frame = CGRect.zero
     /// Whether the title in the list is scrolled away, so the bar shows it.
     @State private var isTitleHidden = false
     /// Of a `TaskCheckbox`.
@@ -117,7 +114,7 @@ struct TaskListScreen: View {
             .refreshable { await state.refreshShownList(in: pane) }
             .searchable(text: $pane.searchText, isPresented: $isSearchOpen, prompt: fixedView == nil ? "Search this list" : "Search this view")
             .navigationTitle(
-                picks.isSelecting ? selectionTitle(shown) : (isTitleHidden ? title : "")
+                picks.isSelecting ? selectionTitle(shown) : (isTitleHidden || pushesDetails && selectedTaskID != nil ? title : "")
             )
             .navigationBarBackButtonHidden(picks.isSelecting)
             .navigationBarTitleDisplayMode(.inline)
@@ -141,26 +138,16 @@ struct TaskListScreen: View {
             }
             .safeAreaInset(edge: .top) { if isBarSmall, !BarStyle.isPhone { smallTitle } }
             .safeAreaInset(edge: .bottom) { bottomBar(shown) }
-            .holdsLayout(while: !tasksToDelete.isEmpty || edit != nil || selectedTaskID != nil)
+            .holdsLayout(while: !tasksToDelete.isEmpty || edit != nil || openedTask.wrappedValue != nil)
     }
 
     private func withSheets(_ content: some View) -> some View {
-        let details = detailsPlace
-        return content
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
-            .popover(
-                item: openedTask,
-                attachmentAnchor: .rect(.rect(details.anchor)),
-                // The side of the details that has the arrow, on iOS: leading
-                // opens them to the right of the anchor.
-                arrowEdge: details.opensRight ? .leading : .trailing
-            ) { opened in
+        content
+            .sheet(item: openedTask) { opened in
                 TaskDetails(state: state, pane: pane, openTask: openTask, taskID: opened.id) { selectedTaskID = nil }
                     // One task can follow another without the details closing
                     // in between. Each has a draft and subtask pages of its own.
                     .id(opened.id)
-                    .frame(minWidth: 320, idealWidth: Self.detailsWidth, minHeight: 320, idealHeight: 680)
-                    .presentationCompactAdaptation(.sheet)
             }
             .deleteConfirmation(
                 of: tasksToDelete,
@@ -234,7 +221,7 @@ struct TaskListScreen: View {
                 if edit?.isNew == true { withAnimation { proxy.scrollTo(TaskListRow.newTaskID, anchor: .center) } }
             }
             .onChange(of: selectedTaskID, initial: true) {
-                // Opened from elsewhere: the details point at its row.
+                // Opened from elsewhere: its row is there once they close.
                 if let id = selectedTaskID.map(state.firstID(ofTask:)), frames.byRow[id] == nil { proxy.scrollTo(id) }
             }
         }
@@ -374,28 +361,11 @@ struct TaskListScreen: View {
 
     private var openedTask: Binding<OpenedTask?> {
         Binding {
-            openTaskID.map(OpenedTask.init)
+            pushesDetails ? nil : openTaskID.map(OpenedTask.init)
         } set: {
             if $0 == nil { selectedTaskID = nil }
         }
     }
-
-    /// Beside the start of the open task's row, so that its title stays in
-    /// sight; to the left of the row where there is no room for that, as in the
-    /// right one of two lists.
-    private var detailsPlace: (anchor: CGRect, opensRight: Bool) {
-        // `frames` is not observed: this has the details follow their row.
-        _ = openRowFrame
-        guard var row = openTaskID.flatMap({ frames.byRow[$0] }) else {
-            return (CGRect(x: 0, y: 0, width: 200, height: 60), true)
-        }
-        let room = windowWidth - row.minX - Self.detailsWidth - 40
-        let opensRight = room >= 160
-        if opensRight { row.size.width = min(row.width, room) }
-        return (row.offsetBy(dx: -frame.minX, dy: -frame.minY), opensRight)
-    }
-
-    private static let detailsWidth: CGFloat = 400
 
     private func openDetails(of task: TaskItem) {
         endEditing()
@@ -762,7 +732,6 @@ struct TaskListScreen: View {
         .alignmentGuide(.listRowSeparatorLeading) { _ in textStart }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { [frames] in
             frames.byRow[id] = $0
-            if id == openTaskID { openRowFrame = $0 }
         }
         .onDisappear { [frames] in frames.byRow[id] = nil }
         .listRowInsets(TaskRowMetrics.insets)
@@ -907,8 +876,7 @@ struct TaskListScreen: View {
     }
 }
 
-/// Where the rows are, for the taps beside the edited one and for the arrow
-/// of the details. Not observed: it changes with every scroll.
+/// Where the rows are, for the taps beside the edited one. Not observed: it changes with every scroll.
 @MainActor
 private final class RowFrames {
     /// In the window: in the list's own space, a tap and a row differ by the

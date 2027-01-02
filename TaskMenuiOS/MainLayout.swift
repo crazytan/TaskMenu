@@ -58,15 +58,3 @@ private struct HoldsLayout: ViewModifier {
             .onDisappear { hold?.set(false, for: id) }
     }
 }
-
-private struct WindowWidthKey: EnvironmentKey {
-    static let defaultValue: CGFloat = 0
-}
-
-extension EnvironmentValues {
-    /// Of the whole window, for what opens beside a row.
-    var windowWidth: CGFloat {
-        get { self[WindowWidthKey.self] }
-        set { self[WindowWidthKey.self] = newValue }
-    }
-}
