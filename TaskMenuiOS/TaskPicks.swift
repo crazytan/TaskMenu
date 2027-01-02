@@ -11,8 +11,6 @@ final class TaskPicks {
     private(set) var ids: Set<String> = []
     /// The row the arrow keys are on, without `isSelecting`.
     private(set) var cursor: String?
-    /// The arrow keys just came to this list, whose screen knows the rows.
-    var wantsCursor = false
     /// Where the cursor was, for when its task leaves the list.
     @ObservationIgnored private var cursorIndex = 0
 
@@ -53,12 +51,6 @@ final class TaskPicks {
         ids = []
         cursorIndex = min(max(index, 0), rows.count - 1)
         cursor = rows[cursorIndex]
-    }
-
-    func placeCursor(in rows: [String]) {
-        guard wantsCursor else { return }
-        wantsCursor = false
-        if !isSelecting, cursor == nil { moveCursor(by: 1, in: rows, openTask: nil) }
     }
 
     /// The tasks a key or a button acts on, in the order of the rows.

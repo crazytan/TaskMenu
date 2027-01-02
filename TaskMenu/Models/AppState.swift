@@ -401,9 +401,9 @@ final class AppState {
     let secondaryPane = TaskListPane(id: .secondary)
 
     /// Panes the popover renders: the primary alone, or both while the
-    /// side-by-side layout is on and has room.
+    /// side-by-side layout is on.
     var visiblePanes: [TaskListPane] {
-        sideBySideListsEnabled && hasRoomForSecondaryPane ? [primaryPane, secondaryPane] : [primaryPane]
+        sideBySideListsEnabled ? [primaryPane, secondaryPane] : [primaryPane]
     }
 
     /// The pin in the popover's header: a pinned popover stays open under its
@@ -497,30 +497,18 @@ final class AppState {
     var sideBySideListsEnabled: Bool {
         didSet {
             userDefaults.set(sideBySideListsEnabled, forKey: Constants.UserDefaults.sideBySideListsEnabledKey)
-            if sideBySideListsEnabled, !oldValue, hasRoomForSecondaryPane { secondaryPaneAppeared() }
-        }
-    }
-
-    /// False while an iPad window is too narrow for two lists: the second one
-    /// is then not refreshed. Always true on the Mac.
-    var hasRoomForSecondaryPane = true {
-        didSet {
-            if hasRoomForSecondaryPane, !oldValue, sideBySideListsEnabled { secondaryPaneAppeared() }
-        }
-    }
-
-    private func secondaryPaneAppeared() {
-        guard isSignedIn else { return }
-        ensureSecondaryPaneSelection()
-        if let listId = secondaryPane.selectedListId {
-            // The pane may have gone stale while hidden (it is not a
-            // commit target then); the cache is current.
-            showCachedTasks(of: listId, in: secondaryPane)
-        }
-        rebuildView(in: secondaryPane)
-        let secondaryPane = secondaryPane
-        Task { [weak self] in
-            await self?.refreshTasks(in: secondaryPane)
+            guard sideBySideListsEnabled, !oldValue, isSignedIn else { return }
+            ensureSecondaryPaneSelection()
+            if let listId = secondaryPane.selectedListId {
+                // The pane may have gone stale while hidden (it is not a
+                // commit target then); the cache is current.
+                showCachedTasks(of: listId, in: secondaryPane)
+            }
+            rebuildView(in: secondaryPane)
+            let secondaryPane = secondaryPane
+            Task { [weak self] in
+                await self?.refreshTasks(in: secondaryPane)
+            }
         }
     }
 

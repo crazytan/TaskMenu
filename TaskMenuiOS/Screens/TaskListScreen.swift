@@ -14,12 +14,6 @@ struct TaskListScreen: View {
     @Binding var revealedTaskID: String?
     /// A tapped reminder waits for the typing to end: that ends it.
     var hasOpenRequest = false
-    /// Of two lists, the one used last gets the keys.
-    var takesKeys = true
-    /// Set where a second list has room.
-    var showsTwoLists: Binding<Bool>?
-    /// Set with two lists on screen: the title then picks what this one shows.
-    var choose: ((Selection) -> Void)?
     @AppStorage("showsCompletedTasks") private var listsShowCompleted = true
     /// Whether the completed tasks show at the end.
     @AppStorage("expandsCompletedTasks") private var keepsCompletedExpanded = false
@@ -122,20 +116,17 @@ struct TaskListScreen: View {
             .onChange(of: state.selection(in: pane)) { barShrink = BarShrink() }
             .refreshable { await state.refreshShownList(in: pane) }
             .searchable(text: $pane.searchText, isPresented: $isSearchOpen, prompt: fixedView == nil ? "Search this list" : "Search this view")
-            // With two lists the title is also the menu of lists.
             .navigationTitle(
-                picks.isSelecting ? selectionTitle(shown) : (choose != nil || isTitleHidden ? title : "")
+                picks.isSelecting ? selectionTitle(shown) : (isTitleHidden ? title : "")
             )
             .navigationBarBackButtonHidden(picks.isSelecting)
             .navigationBarTitleDisplayMode(.inline)
-            .modifier(TitleMenu(state: state, pane: pane, choose: choose))
     }
 
     private func followingKeys(_ content: some View, shown: [TaskItem]) -> some View {
         content
             .onChange(of: selectedTaskID) { if selectedTaskID != nil { picks.clear() } }
             .onChange(of: keys?.pressCount) { performKeys(on: shown) }
-            .onChange(of: picks.wantsCursor) { picks.placeCursor(in: shown.map(\.id)) }
     }
 
     private func withBars(_ content: some View, shown: [TaskItem]) -> some View {
@@ -270,11 +261,10 @@ struct TaskListScreen: View {
             ToolbarItem(placement: .primaryAction) {
                 if fixedView == nil {
                     ListMenu(
-                        state: state, pane: pane, showsCompleted: $listsShowCompleted, showsTwoLists: showsTwoLists,
-                        select: select
+                        state: state, pane: pane, showsCompleted: $listsShowCompleted, select: select
                     )
                 } else {
-                    ViewMenu(showsTwoLists: showsTwoLists, select: select)
+                    ViewMenu(select: select)
                 }
             }
             if !BarStyle.isPhone, canAddTasks {
@@ -547,7 +537,7 @@ struct TaskListScreen: View {
     // MARK: - Keyboard
 
     private func performKeys(on rows: [TaskItem]) {
-        guard takesKeys, let keys else { return }
+        guard let keys else { return }
         for command in keys.take(where: { !$0.isForMainScreen }) { perform(command, on: rows) }
     }
 
@@ -587,19 +577,17 @@ struct TaskListScreen: View {
     /// The title and, under it, whose list this is, in the list itself.
     private var header: some View {
         VStack(alignment: .leading, spacing: 2) {
-            if choose == nil {
-                Text(title)
-                    .font(.largeTitle.bold())
-                    .foregroundStyle(fixedView?.color ?? .primary)
-                    .accessibilityAddTraits(.isHeader)
-                    .onGeometryChange(for: Bool.self) { $0.frame(in: .named(Self.space)).maxY < 0 } action: {
-                        isTitleHidden = $0
-                    }
-                    // The list lets go of the row once it is out of sight, and
-                    // of all rows when another screen covers it.
-                    .onAppear { isTitleHidden = false }
-                    .onDisappear { isTitleHidden = true }
-            }
+            Text(title)
+                .font(.largeTitle.bold())
+                .foregroundStyle(fixedView?.color ?? .primary)
+                .accessibilityAddTraits(.isHeader)
+                .onGeometryChange(for: Bool.self) { $0.frame(in: .named(Self.space)).maxY < 0 } action: {
+                    isTitleHidden = $0
+                }
+                // The list lets go of the row once it is out of sight, and
+                // of all rows when another screen covers it.
+                .onAppear { isTitleHidden = false }
+                .onDisappear { isTitleHidden = true }
             if state.hasSeveralAccounts, let account {
                 Text(account.displayName).font(.subheadline).foregroundStyle(.secondary)
             }
@@ -926,41 +914,6 @@ private final class RowFrames {
     /// In the window: in the list's own space, a tap and a row differ by the
     /// height of the bar above.
     var byRow: [String: CGRect] = [:]
-}
-
-/// The views and lists under the title of one of two lists.
-private struct TitleMenu: ViewModifier {
-    let state: AppState
-    let pane: TaskListPane
-    let choose: ((Selection) -> Void)?
-
-    func body(content: Content) -> some View {
-        if let choose {
-            content.toolbarTitleMenu {
-                Picker("Views", selection: selection(choose)) {
-                    ForEach(FixedView.allCases, id: \.self) {
-                        Label($0.name, systemImage: $0.symbolName).tag(Selection.view($0.id) as Selection?)
-                    }
-                }
-                .pickerStyle(.inline)
-                ForEach(ListSections.make(taskLists: state.taskLists, accounts: state.accounts)) { section in
-                    // This menu shows no headings, so the account goes with the name.
-                    Picker(section.title ?? "Lists", selection: selection(choose)) {
-                        ForEach(section.lists) { list in
-                            Text(state.titleWithAccount(of: list)).tag(Selection.list(list.id) as Selection?)
-                        }
-                    }
-                    .pickerStyle(.inline)
-                }
-            }
-        } else {
-            content
-        }
-    }
-
-    private func selection(_ choose: @escaping (Selection) -> Void) -> Binding<Selection?> {
-        Binding { state.selection(in: pane) } set: { if let selection = $0 { choose(selection) } }
-    }
 }
 
 private extension FixedViewHeading? {
