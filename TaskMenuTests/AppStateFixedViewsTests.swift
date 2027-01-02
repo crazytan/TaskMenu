@@ -332,6 +332,8 @@ final class AppStateFixedViewsTests: SeveralAccountsTestCase {
         state.sideBySideListsEnabled = true
         await state.selectList("list3", in: state.secondaryPane)
         await state.selectView(FixedView.today.id)
+        // Showing the second list starts a load of its own.
+        await waitUntil { !state.secondaryPane.isLoading }
 
         await state.toggleTask(try task("other today", in: state))
 
@@ -498,7 +500,7 @@ final class AppStateFixedViewsTests: SeveralAccountsTestCase {
     func testAViewsOldCopiesGiveNoReminders() async {
         for coversEveryList in [true, false] {
             await secondAPI.setOffline(false)
-            _ = await showing(.today)
+            await showing(.today).waitForTaskCacheSave()
             // The next launch, without the second account.
             await secondAPI.setOffline(true)
             let service = TestDueDateNotificationService()
@@ -511,6 +513,7 @@ final class AppStateFixedViewsTests: SeveralAccountsTestCase {
             state.dueDateNotificationsEnabled = false
             state.dueDateNotificationsEnabled = true
             await state.addTask(title: "New")
+            await state.waitForNotificationWork()
 
             let lists = await Set(service.syncCalls.map(\.list.id))
             XCTAssertTrue(lists.isSuperset(of: ["list1", "list2"]))

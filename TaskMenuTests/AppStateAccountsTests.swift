@@ -328,6 +328,35 @@ final class AppStateAccountsTests: SeveralAccountsTestCase {
         XCTAssertNil(state.accountErrorMessage)
     }
 
+    /// The first reminder sync lasts until the system's notification question
+    /// is answered; Add Account must be ready for the next account before that.
+    func testAddingAnAccountDoesNotWaitForTheNotificationQuestion() async {
+        let service = TestDueDateNotificationService()
+        await service.askQuestion()
+        let state = makeAccountsState(notifications: service)
+        provider.signInResult = .success(Self.signInAnswer("333", "third@example.com"))
+        let loading = Task { await state.loadTaskLists() }
+        await waitUntil { await service.isWaitingForAnswer }
+
+        let adding = Task { await state.addAccount() }
+        await waitUntil { !state.isAddingAccount && state.accounts.count == 3 }
+
+        let isStillAsking = await service.isWaitingForAnswer
+        XCTAssertTrue(isStillAsking)
+        XCTAssertFalse(state.isAddingAccount)
+        XCTAssertFalse(state.isLoading)
+        XCTAssertEqual(state.accounts.map(\.id), ["111", "222", "333"])
+        XCTAssertTrue(state.taskLists.contains { $0.id == "list5" })
+
+        // The reminders follow once it is answered.
+        await service.answerQuestion()
+        await loading.value
+        await adding.value
+        await state.waitForNotificationWork()
+        let syncCalls = await service.syncCalls
+        XCTAssertFalse(syncCalls.isEmpty)
+    }
+
     func testClosingGooglesPageChangesNothing() async {
         let state = await makeLoadedState()
 

@@ -17,7 +17,22 @@ actor TestDueDateNotificationService: DueDateNotificationServicing {
     /// Ordered record of every call ("sync", "removeTasks", "removeList", "removeAll").
     private(set) var eventLog: [String] = []
 
+    /// Until `answerQuestion()`, a sync waits like the real one does while the
+    /// system's notification question is on screen.
+    private var isAsking = false
+    private var waitingSyncs: [CheckedContinuation<Void, Never>] = []
+    var isWaitingForAnswer: Bool { !waitingSyncs.isEmpty }
+
+    func askQuestion() { isAsking = true }
+
+    func answerQuestion() {
+        isAsking = false
+        waitingSyncs.forEach { $0.resume() }
+        waitingSyncs = []
+    }
+
     func syncNotifications(for tasks: [TaskItem], in list: TaskList, accountName: String?) async {
+        if isAsking { await withCheckedContinuation { waitingSyncs.append($0) } }
         syncCalls.append(SyncCall(tasks: tasks, list: list, accountName: accountName))
         eventLog.append("sync")
     }

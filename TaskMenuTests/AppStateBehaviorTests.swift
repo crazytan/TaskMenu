@@ -746,6 +746,7 @@ final class AppStateBehaviorTests: XCTestCase {
 
         XCTAssertEqual(state.tasks.count, 1)
         XCTAssertEqual(state.tasks[0].id, "t1")
+        await state.waitForNotificationWork()
         let removedTaskIDs = await dueDateNotificationService.removedTaskIDs
         let removedListIDs = await dueDateNotificationService.removedListIDs
         XCTAssertEqual(removedTaskIDs, [["t2"]])
@@ -940,6 +941,7 @@ final class AppStateBehaviorTests: XCTestCase {
 
         await state.refreshTasks()
 
+        await state.waitForNotificationWork()
         let syncCall = await dueDateNotificationService.latestSyncCall()
         XCTAssertEqual(syncCall?.list.id, "list1")
         XCTAssertEqual(syncCall?.tasks.map(\.id), ["t1"])
@@ -1855,6 +1857,7 @@ final class AppStateBehaviorTests: XCTestCase {
         await state.selectList("list2")
         await state.selectList("list1")
         let notificationService: TestDueDateNotificationService = dueDateNotificationService
+        await state.waitForNotificationWork()
         let eventsBefore = await notificationService.eventLog.count
 
         await state.moveTask(state.tasks[1], toList: "list2")
@@ -1883,6 +1886,7 @@ final class AppStateBehaviorTests: XCTestCase {
         state.taskLists = crossListLists
         await state.selectList("list1")
         let notificationService: TestDueDateNotificationService = dueDateNotificationService
+        await state.waitForNotificationWork()
         let eventsBefore = await notificationService.eventLog.count
 
         await state.moveTask(state.tasks[1], toList: "list2")
@@ -1914,6 +1918,7 @@ final class AppStateBehaviorTests: XCTestCase {
         let notificationService: TestDueDateNotificationService = dueDateNotificationService
 
         await state.moveTask(state.tasks[1], toList: "list2")
+        await state.waitForNotificationWork()
         let eventsBetween = await notificationService.eventLog.count
         await state.moveTask(state.tasks[0], toList: "list2")
 
@@ -1929,6 +1934,7 @@ final class AppStateBehaviorTests: XCTestCase {
         // Loading the list replaces the partial cache with the server's, and
         // that load's own sync covers every task in it.
         await state.selectList("list2")
+        await state.waitForNotificationWork()
         let list2Sync = await notificationService.syncCalls.last { $0.list.id == "list2" }
         XCTAssertEqual(
             Set(list2Sync?.tasks.map(\.id) ?? []),
@@ -2003,6 +2009,7 @@ final class AppStateBehaviorTests: XCTestCase {
         // The nested grandchild must not linger as an invisible orphan, and
         // its due-date notification must be removed with the rest.
         XCTAssertEqual(state.tasks.map(\.id), ["unrelated"])
+        await state.waitForNotificationWork()
         let removedTaskIDs = await dueDateNotificationService.removedTaskIDs
         XCTAssertEqual(removedTaskIDs, [["parent", "child", "grandchild"]])
     }

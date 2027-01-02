@@ -21,6 +21,7 @@ final class IOSOfflineReminderTests: OfflineEditTestCase {
         await state.loadTaskLists()
         // The lists off screen come in the background.
         await waitUntil { await self.remindedLists().contains("list2") && !state.isMenuBarCountSweepInFlight }
+        await state.waitForNotificationWork()
         await state.waitForTaskCacheSave()
         return state
     }
