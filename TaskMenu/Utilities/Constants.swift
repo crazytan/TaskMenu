@@ -82,6 +82,8 @@ enum Constants {
         /// False until a device new to TaskMenu has the settings sync on or
         /// declined it.
         static let settingsSyncDecidedKey = "settingsSyncDecided"
+        /// Whether this device shows the settings list; never synced.
+        static let showsSettingsListKey = "showsSettingsList"
         /// The list for tasks added in a view.
         static let newTaskListIDKey = "newTaskListID"
         /// The one-time thank-you card (`SupportCard`).

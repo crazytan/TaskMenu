@@ -87,9 +87,9 @@ enum SettingsSyncPresentation {
         let accounts = view.includesEveryAccount ? state.accounts.count : view.members.count
         let known = Set(state.accounts.map(\.id))
         let missing = view.includesEveryAccount ? 0 : view.members.filter { $0.accountID.map { !known.contains($0) } ?? false }.count
-        let lists = view.includesEveryAccount ? state.taskLists.count : view.members.reduce(0) { total, member in
+        let lists = view.includesEveryAccount ? state.ordinaryLists.count : view.members.reduce(0) { total, member in
             total + (member.includesAllLists
-                ? state.taskLists.filter { $0.accountID == member.accountID }.count
+                ? state.ordinaryLists.filter { $0.accountID == member.accountID }.count
                 : member.listIDs.count)
         }
         var parts = [count(lists, "list") + (accounts > 1 ? " in \(count(accounts, "account"))" : "")]
@@ -160,5 +160,18 @@ enum SettingsSyncPresentation {
 
     static func canDeleteList(of accountID: String, in sync: SettingsSync) -> Bool {
         sync.foundLists[accountID]?.isEmpty == false
+    }
+
+    // MARK: Showing the list
+
+    static let showListTitle = "Show settings list"
+
+    /// Under the switch.
+    static func showListNote(of sync: SettingsSync) -> String {
+        let title = "\u{201C}\(SettingsSync.listTitle)\u{201D}"
+        guard sync.foundLists.values.contains(where: { !$0.isEmpty }) else {
+            return "No account has a \(title) list yet. It appears once Settings Sync is on."
+        }
+        return "Adds \(title) to the list picker, on this device only. Editing its tasks changes the settings on all your devices."
     }
 }

@@ -154,6 +154,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         canDeleteList: Bool = false,
         isDefaultList: Bool = false,
         pendingListIDs: Set<String> = [],
+        settingsListIDs: Set<String> = [],
         accounts: [SignedInAccount] = []
     ) {
         self.sortOrder = sortOrder
@@ -173,6 +174,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
             selectedViewID: selectedViewID,
             views: views,
             pendingListIDs: pendingListIDs,
+            settingsListIDs: settingsListIDs,
             accounts: accounts
         )
         listPopup.attributedTitle = headerTitle(listTitle: listTitle)
@@ -452,6 +454,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         selectedViewID: UUID?,
         views: [SavedView],
         pendingListIDs: Set<String>,
+        settingsListIDs: Set<String>,
         accounts: [SignedInAccount]
     ) {
         representedListIDs = [:]
@@ -493,6 +496,9 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
                 )
                 Self.showImage(of: item)
                 item.toolTip = PendingEditPresentation.pendingMarkerLabel
+            } else if settingsListIDs.contains(list.id) {
+                item.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
+                Self.showImage(of: item)
             }
             menu.addItem(item)
         }

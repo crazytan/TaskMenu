@@ -1159,6 +1159,7 @@ final class TaskListAppKitViewController: NSViewController {
             canDeleteList: selectedListID.map(appState.canDeleteTaskList) ?? false,
             isDefaultList: selectedListID.map(appState.isDefaultTaskList) ?? false,
             pendingListIDs: Set(appState.taskLists.map(\.id).filter { appState.isPending(listID: $0) }),
+            settingsListIDs: Set(appState.taskLists.map(\.id).filter(appState.settingsSync.isSettingsList)),
             accounts: appState.accounts
         )
         quickAddView.render(listTitle: appState.addTargetList(in: pane)?.title ?? listTitle)

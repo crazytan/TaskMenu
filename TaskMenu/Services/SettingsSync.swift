@@ -19,6 +19,15 @@ protocol SettingsSyncHost: AnyObject {
     /// removed.
     func applyAppSettings(_ settings: AppSettings)
     func deleteView(_ id: UUID)
+    /// The settings lists, or whether they show, changed.
+    func settingsListsChanged()
+    /// A sync changed tasks of this settings list.
+    func settingsListSaved(_ listID: String)
+}
+
+extension SettingsSyncHost {
+    func settingsListsChanged() {}
+    func settingsListSaved(_ listID: String) {}
 }
 
 /// What this device remembers between syncs.
@@ -47,7 +56,8 @@ struct SettingsSyncRecord: Codable, Equatable {
 /// user's own Google Tasks. The user turns it on or off, per device; only a
 /// device new to TaskMenu joins a list that is already there by itself, or
 /// asks once when there is none. The list itself is hidden wherever TaskMenu
-/// shows lists, on or off.
+/// shows lists, on or off, unless the user has this device show it
+/// (`showsList`).
 @MainActor
 @Observable
 final class SettingsSync {
@@ -73,7 +83,18 @@ final class SettingsSync {
         didSet { userDefaults.set(note, forKey: Constants.UserDefaults.settingsSyncNoteKey) }
     }
     /// The settings lists of each account, as last fetched.
-    private(set) var foundLists: [String: [TaskList]] = [:]
+    private(set) var foundLists: [String: [TaskList]] = [:] {
+        // Empty after a sign-out, which clears the lists itself.
+        didSet { if showsList, !foundLists.isEmpty { host?.settingsListsChanged() } }
+    }
+    /// Whether the list pickers show the settings lists, on this device only.
+    var showsList: Bool {
+        didSet {
+            guard showsList != oldValue else { return }
+            userDefaults.set(showsList, forKey: Constants.UserDefaults.showsSettingsListKey)
+            host?.settingsListsChanged()
+        }
+    }
     /// The accounts of a new device, none with a settings list: the apps ask
     /// whether to start one in the first. Empty when there is nothing to ask.
     private(set) var offeredAccountIDs: [String] = []
@@ -112,6 +133,8 @@ final class SettingsSync {
         didSet { userDefaults.set(hasDecided, forKey: Constants.UserDefaults.settingsSyncDecidedKey) }
     }
     @ObservationIgnored private var isDeciding = false
+    /// Whether the run in progress changed tasks of the list.
+    @ObservationIgnored private var hasWritten = false
 
     init(
         userDefaults: UserDefaults,
@@ -123,6 +146,7 @@ final class SettingsSync {
         self.saveDelay = saveDelay
         self.secondLookDelay = secondLookDelay
         self.now = now
+        showsList = userDefaults.bool(forKey: Constants.UserDefaults.showsSettingsListKey)
         hasDecided = userDefaults.object(forKey: Constants.UserDefaults.settingsSyncDecidedKey) as? Bool ?? true
         record = userDefaults.data(forKey: Constants.UserDefaults.settingsSyncKey)
             .flatMap { try? JSONDecoder().decode(SettingsSyncRecord.self, from: $0) }
@@ -137,8 +161,8 @@ final class SettingsSync {
     // MARK: Hiding the list
 
     /// `lists`, one account's as Google returned them, without the settings
-    /// list, which is remembered. The first is the account's default list:
-    /// never this one, whatever its name.
+    /// list, which is remembered; with it at the end while `showsList`. The
+    /// first is the account's default list: never this one, whatever its name.
     func hidingSettingsLists(_ lists: [TaskList], accountID: String?) -> [TaskList] {
         let isSettings = { (index: Int, list: TaskList) in
             index > 0 && (Self.isReserved(title: list.title) || list.id == self.record?.listID)
@@ -146,7 +170,17 @@ final class SettingsSync {
         let found = lists.enumerated().filter { isSettings($0.offset, $0.element) }.map(\.element)
         if let accountID, foundLists[accountID] != found { foundLists[accountID] = found }
         guard !found.isEmpty else { return lists }
-        return lists.enumerated().filter { !isSettings($0.offset, $0.element) }.map(\.element)
+        let ordinary = lists.enumerated().filter { !isSettings($0.offset, $0.element) }.map(\.element)
+        // Without its account it couldn't be told from the other lists.
+        return showsList && accountID != nil ? ordinary + found : ordinary
+    }
+
+    /// Whether `listID` is a settings list, shown or not.
+    func isSettingsList(_ listID: String) -> Bool { accountID(ofSettingsList: listID) != nil }
+
+    func accountID(ofSettingsList listID: String) -> String? {
+        if let record, record.listID == listID { return record.accountID }
+        return foundLists.first { $0.value.contains { $0.id == listID } }?.key
     }
 
     /// Lists people make can't have the name: they would disappear.
@@ -352,7 +386,16 @@ final class SettingsSync {
     }
 
     private func settingsChanged() {
-        guard hasChangesToSave else { return }
+        if hasChangesToSave { syncLater() }
+    }
+
+    /// The user changed a task of `listID` in TaskMenu: what it says takes
+    /// effect here without waiting for the next refresh.
+    func listEdited(_ listID: String) {
+        if let record, record.listID == listID { syncLater() }
+    }
+
+    private func syncLater() {
         delayedRun?.cancel()
         delayedRun = Task { [weak self, saveDelay] in
             try? await Task.sleep(for: saveDelay)
@@ -438,7 +481,11 @@ final class SettingsSync {
             return
         }
         isSyncing = true
-        defer { if generation == started { isSyncing = false } }
+        hasWritten = false
+        defer {
+            if generation == started { isSyncing = false }
+            if hasWritten, let listID = record?.listID { host.settingsListSaved(listID) }
+        }
         do {
             var (listID, tasks) = try await findList(api: api, accountID: accountID, generation: started)
             if lacksKnownViews(tasks) {
@@ -708,9 +755,11 @@ final class SettingsSync {
             task.title = text.title
             task.notes = text.notes
             task.status = .needsAction
+            hasWritten = true
             _ = try await api.updateTask(listId: listID, taskId: task.id, task: task)
             try check(started)
         } else {
+            hasWritten = true
             let task = try await api.createTask(
                 listId: listID, title: text.title, notes: text.notes, due: nil, parentId: nil
             )
@@ -723,6 +772,7 @@ final class SettingsSync {
     private func delete(
         _ task: TaskItem, listID: String, api: any TasksAPIProtocol, generation started: Int
     ) async throws {
+        hasWritten = true
         do { try await api.deleteTask(listId: listID, taskId: task.id) } catch let error where Self.isGone(error) {}
         try check(started)
         record?.createdTaskIDs.remove(task.id)
