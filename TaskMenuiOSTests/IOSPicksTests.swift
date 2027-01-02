@@ -44,6 +44,22 @@ final class IOSPicksTests: XCTestCase {
         XCTAssertEqual(picks.ids, ["google", "b"])
     }
 
+    func testTheMoveMenuSaysWhichSubtasksStay() {
+        func subtask(_ id: String, of parent: String) -> TaskItem {
+            var subtask = task(id)
+            subtask.parent = parent
+            return subtask
+        }
+        XCTAssertNil(SelectionBar.moveNote(for: [task("a"), subtask("a1", of: "a")]), "goes with its parent")
+        XCTAssertEqual(
+            SelectionBar.moveNote(for: [task("a"), subtask("b1", of: "b")]), "1 subtask stays with its parent"
+        )
+        XCTAssertEqual(
+            SelectionBar.moveNote(for: [task("a"), subtask("b1", of: "b"), subtask("c1", of: "c")]),
+            "2 subtasks stay with their parents"
+        )
+    }
+
     // MARK: - Arrow keys
 
     func testArrowsStartAtAnEndAndStopAtTheEnds() {

@@ -96,6 +96,9 @@ struct MainView: View {
                 columnVisibility = hasRoom ? .all : .detailOnly
             }
             .onChange(of: fittingLayout, initial: true) { adoptLayout() }
+            .onChange(of: hasRoomForTwoLists) { state.hasRoomForSecondaryPane = hasRoomForTwoLists }
+            // Also for a window that is narrow from the start.
+            .onChange(of: windowSize) { state.hasRoomForSecondaryPane = hasRoomForTwoLists }
             .onChange(of: hold.isHeld) {
                 adoptLayout()
                 openTarget()
