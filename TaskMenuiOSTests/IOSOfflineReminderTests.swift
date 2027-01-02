@@ -45,6 +45,17 @@ final class IOSOfflineReminderTests: OfflineEditTestCase {
         XCTAssertEqual(state.statusNote?.kind, .offline)
     }
 
+    func testSaysHowOldTheSavedTasksAreWhenOpenedOffline() async {
+        clock.now -= 5 * 60
+        _ = await loadedState()
+        await api.setOffline(true)
+        clock.now += 5 * 60
+
+        let state = launch()
+        await state.loadTaskLists()
+        XCTAssertEqual(state.statusNote?.text, "Offline. Updated 5 min ago.")
+    }
+
     func testAnotherErrorStillShows() async {
         let state = await loadedState()
         state.errorMessage = "No"
