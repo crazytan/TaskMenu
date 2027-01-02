@@ -23,11 +23,6 @@ struct MainView: View {
     @State private var requestedTaskID: String?
     @State private var openTask = OpenTask()
     @State private var picks = TaskPicks()
-    /// The list on the right, where two are shown.
-    @State private var secondTaskID: String?
-    @State private var secondPicks = TaskPicks()
-    @State private var isSecondInUse = false
-    @State private var requestedSecondListID: String?
     @State private var hold = LayoutHold()
     @Environment(KeyCommands.self) private var keys: KeyCommands?
     /// The layout on screen; nil until the first one is chosen.
@@ -46,7 +41,6 @@ struct MainView: View {
         _showsSettings = State(initialValue: options.opensSettings)
         _requested = State(initialValue: options.view.map { .view($0.id) } ?? options.listID.map(Selection.list))
         _requestedTaskID = State(initialValue: options.taskID)
-        _requestedSecondListID = State(initialValue: options.secondListID)
     }
 
     private var shown: Selection? { state.selection(in: state.primaryPane) }
@@ -75,10 +69,8 @@ struct MainView: View {
     private func withKeys(_ content: some View) -> some View {
         content
             .modifier(KeyInput(
-                keys: keys, isActive: takesKeys, showsList: showsList, showsTwoLists: showsTwoLists, perform: perform
+                keys: keys, isActive: takesKeys, showsList: showsList, perform: perform
             ))
-            .modifier(FollowsOpenTask(state: state, pane: state.secondaryPane, taskID: $secondTaskID, picks: secondPicks))
-            .onChange(of: showsTwoLists) { isSecondInUse = false }
             .onChange(of: state.adoptedTaskIDs) { picks.follow(state.adoptedTaskIDs) }
             .onChange(of: shown) { picks.clear() }
     }
@@ -96,9 +88,6 @@ struct MainView: View {
                 columnVisibility = hasRoom ? .all : .detailOnly
             }
             .onChange(of: fittingLayout, initial: true) { adoptLayout() }
-            .onChange(of: hasRoomForTwoLists) { state.hasRoomForSecondaryPane = hasRoomForTwoLists }
-            // Also for a window that is narrow from the start.
-            .onChange(of: windowSize) { state.hasRoomForSecondaryPane = hasRoomForTwoLists }
             .onChange(of: hold.isHeld) {
                 adoptLayout()
                 openTarget()
@@ -116,7 +105,9 @@ struct MainView: View {
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { openTask.save(in: state, addsSubtask: phase == .background) }
             }
-            .onChange(of: openTaskIDs) { _, ids in openTask.close(allBut: ids, in: state) }
+            .onChange(of: selectedTaskID.map(state.firstID(ofTask:))) { _, id in
+                openTask.close(allBut: Set([id].compactMap { $0 }), in: state)
+            }
             .onDisappear { openTask.close(allBut: [], in: state) }
             // Signing out there counts what is not saved yet.
             .onChange(of: showsSettings) { _, isShown in if isShown { openTask.save(in: state) } }
@@ -163,7 +154,6 @@ struct MainView: View {
                 guard openRequests.target != nil else { return }
                 // The details close first; `hold` then opens the target.
                 selectedTaskID = nil
-                secondTaskID = nil
                 openTarget()
             }
     }
@@ -194,85 +184,21 @@ struct MainView: View {
     private static let sidebarWidth: CGFloat = 320
 
     private var hasRoomForSidebar: Bool {
-        MainLayout.hasRoomForSidebar(
-            in: windowSize, sidebarWidth: Self.sidebarWidth, listCount: showsTwoLists ? 2 : 1
-        )
+        MainLayout.hasRoomForSidebar(in: windowSize, sidebarWidth: Self.sidebarWidth)
     }
 
+    /// iPad.
     private var panes: some View {
-        // The second list has its own bar only outside the split view: inside,
-        // the bars of both become one.
-        TaskPanes(
-            showsSecond: showsTwoLists,
-            sidebarWidth: hasRoomForSidebar && columnVisibility != .detailOnly ? Self.sidebarWidth : 0
-        ) {
-            NavigationSplitView(columnVisibility: $columnVisibility) {
-                home.navigationSplitViewColumnWidth(Self.sidebarWidth)
-            } detail: {
-                if showsTwoLists {
-                    // By itself the split view wants more room for a list than
-                    // it has here, and puts the sidebar over it.
-                    listSide(isSecond: false)
-                        .navigationSplitViewColumnWidth(min: PaneSplit.minListWidth, ideal: PaneSplit.minListWidth)
-                } else {
-                    tasks()
-                }
-            }
-        } second: {
-            listSide(isSecond: true)
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            home.navigationSplitViewColumnWidth(Self.sidebarWidth)
+        } detail: {
+            tasks()
         }
-    }
-
-    // MARK: - Two lists
-
-    private var hasRoomForTwoLists: Bool { layout == .panes && MainLayout.hasRoomForTwoLists(in: windowSize) }
-
-    /// In a window that got too narrow only the first shows, until there is
-    /// room again.
-    private var showsTwoLists: Bool {
-        hasRoomForTwoLists && state.sideBySideListsEnabled && !state.taskLists.isEmpty
-    }
-
-    private var twoListsSwitch: Binding<Bool>? {
-        guard hasRoomForTwoLists else { return nil }
-        return Binding { state.sideBySideListsEnabled } set: { state.sideBySideListsEnabled = $0 }
-    }
-
-    /// One of the two.
-    private func listSide(isSecond: Bool) -> some View {
-        NavigationStack { tasks(isSecond: isSecond) }
-            .background(TouchWatcher { if isSecondInUse != isSecond { useList(isSecond: isSecond) } })
-    }
-
-    private func choose(_ selection: Selection, isSecond: Bool) {
-        guard isSecond else { return self.selection = selection }
-        guard selection != state.selection(in: state.secondaryPane) else { return }
-        secondTaskID = nil
-        Task { await state.show(selection, in: state.secondaryPane) }
-    }
-
-    /// The first IDs of the tasks on screen.
-    private var openTaskIDs: Set<String> {
-        Set([selectedTaskID, showsTwoLists ? secondTaskID : nil].compactMap { $0.map(state.firstID(ofTask:)) })
-    }
-
-    /// The keys go there from now on.
-    private func useList(isSecond: Bool) {
-        let left = isSecond ? picks : secondPicks
-        if !left.isSelecting { left.clear() }
-        isSecondInUse = isSecond
     }
 
     private func perform(_ command: KeyCommand) {
         switch command {
         case .settings: showsSettings = true
-        case .leftList, .rightList:
-            let isSecond = command == .rightList
-            guard showsTwoLists, isSecond != isSecondInUse else { return }
-            useList(isSecond: isSecond)
-            // Shows which list has the keys now.
-            let entered = isSecond ? secondPicks : picks
-            if (isSecond ? secondTaskID : selectedTaskID) == nil { entered.wantsCursor = true }
         default: break
         }
     }
@@ -316,18 +242,12 @@ struct MainView: View {
     }
 
     @ViewBuilder
-    private func tasks(isSecond: Bool = false) -> some View {
-        let pane = isSecond ? state.secondaryPane : state.primaryPane
-        if state.selection(in: pane) != nil {
+    private func tasks() -> some View {
+        if shown != nil {
             TaskListScreen(
-                state: state, pane: pane, openTask: openTask, picks: isSecond ? secondPicks : picks,
-                selectedTaskID: isSecond ? $secondTaskID : $selectedTaskID,
-                wantsNewTask: isSecond ? .constant(false) : $wantsNewTask,
-                revealedTaskID: isSecond ? .constant(nil) : $revealedTaskID,
-                hasOpenRequest: openRequests.target != nil,
-                takesKeys: !showsTwoLists || isSecond == isSecondInUse,
-                showsTwoLists: twoListsSwitch,
-                choose: showsTwoLists ? { choose($0, isSecond: isSecond) } : nil
+                state: state, pane: state.primaryPane, openTask: openTask, picks: picks,
+                selectedTaskID: $selectedTaskID, wantsNewTask: $wantsNewTask, revealedTaskID: $revealedTaskID,
+                hasOpenRequest: openRequests.target != nil
             )
         } else if !state.isOffline, state.isLoading || state.isShowingInitialTaskLoad {
             ProgressView()
@@ -386,10 +306,6 @@ struct MainView: View {
 
     private func openRequested() {
         func isLoaded(_ id: String) -> Bool { state.taskLists.contains { $0.id == id } }
-        if let id = requestedSecondListID, isLoaded(id) {
-            requestedSecondListID = nil
-            choose(.list(id), isSecond: true)
-        }
         guard let requested, !state.taskLists.isEmpty else { return }
         if case .list(let id) = requested, !isLoaded(id) { return }
         self.requested = nil
@@ -438,7 +354,6 @@ private struct KeyInput: ViewModifier {
     let keys: KeyCommands?
     let isActive: Bool
     let showsList: Bool
-    let showsTwoLists: Bool
     let perform: (KeyCommand) -> Void
 
     func body(content: Content) -> some View {
@@ -446,30 +361,7 @@ private struct KeyInput: ViewModifier {
             .background { if let keys { KeyCatcher(keys: keys) } }
             .onChange(of: isActive, initial: true) { keys?.isActive = isActive }
             .onChange(of: showsList, initial: true) { keys?.showsList = showsList }
-            .onChange(of: showsTwoLists, initial: true) { keys?.showsTwoLists = showsTwoLists }
             .onDisappear { keys?.isActive = false }
             .onChange(of: keys?.pressCount) { keys?.take(where: \.isForMainScreen).forEach(perform) }
-    }
-}
-
-/// The open task of the second list got its real ID from Google, or is gone.
-private struct FollowsOpenTask: ViewModifier {
-    let state: AppState
-    let pane: TaskListPane
-    @Binding var taskID: String?
-    let picks: TaskPicks
-
-    func body(content: Content) -> some View {
-        content
-            .onChange(of: pane.tasks) { follow() }
-            .onChange(of: taskID.flatMap { state.openTask($0, in: pane)?.task.id }) { follow() }
-            .onChange(of: state.adoptedTaskIDs) { picks.follow(state.adoptedTaskIDs) }
-            .onChange(of: state.selection(in: pane)) { picks.clear() }
-    }
-
-    private func follow() {
-        guard let id = taskID else { return }
-        let currentID = state.openTask(id, in: pane)?.task.id
-        if currentID != id { taskID = currentID }
     }
 }

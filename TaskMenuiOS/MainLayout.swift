@@ -6,7 +6,7 @@ enum MainLayout {
     case stack
     /// iPhone on its side: the lists and the tasks.
     case pair
-    /// iPad: the lists in the sidebar, and one or two lists of tasks.
+    /// iPad: the lists in the sidebar, and the tasks.
     case panes
 
     init(horizontal: UserInterfaceSizeClass?, vertical: UserInterfaceSizeClass?) {
@@ -17,40 +17,12 @@ enum MainLayout {
         }
     }
 
-    /// Whether two lists fit side by side.
-    static func hasRoomForTwoLists(in window: CGSize) -> Bool { window.width >= 700 }
+    private static let minListWidth: CGFloat = 320
 
     /// Whether the sidebar fits beside the tasks. Upright it stays behind its
     /// button.
-    static func hasRoomForSidebar(in window: CGSize, sidebarWidth: CGFloat, listCount: Int = 1) -> Bool {
-        window.width > window.height
-            && window.width >= sidebarWidth + CGFloat(max(listCount, 1)) * PaneSplit.minListWidth
-    }
-}
-
-/// The sizes of two panes with a divider between them that can be dragged.
-struct PaneSplit {
-    static let minListWidth: CGFloat = 320
-
-    let length: CGFloat
-    let minFirst: CGFloat
-    let minSecond: CGFloat
-
-    /// The first pane's share, so that both keep their minimum. Without room
-    /// for both minimums they shrink alike.
-    func clamped(_ share: CGFloat) -> CGFloat {
-        guard length > 0 else { return share }
-        let minimums = minFirst + minSecond
-        guard length > minimums else { return minFirst / minimums }
-        return min(max(share, minFirst / length), 1 - minSecond / length)
-    }
-
-    func firstLength(_ share: CGFloat) -> CGFloat { (length * clamped(share)).rounded() }
-
-    /// The share after dragging the divider by `distance`.
-    func share(from start: CGFloat, draggedBy distance: CGFloat) -> CGFloat {
-        guard length > 0 else { return start }
-        return clamped(clamped(start) + distance / length)
+    static func hasRoomForSidebar(in window: CGSize, sidebarWidth: CGFloat) -> Bool {
+        window.width > window.height && window.width >= sidebarWidth + minListWidth
     }
 }
 

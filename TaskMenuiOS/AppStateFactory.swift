@@ -67,7 +67,6 @@ enum AppStateFactory {
                 : nil
         )
         loadEveryList(in: state)
-        state.sideBySideListsEnabled = options.showsTwoLists
         if options.isSignedOut { return state }
         if options.isDemo {
             state.enterDemoMode()
