@@ -1346,6 +1346,8 @@ final class AppState {
     /// in again. Never empty: without any it holds `firstSlotSession`.
     @ObservationIgnored private var accountSessions: [GoogleAccountSession] = []
     @ObservationIgnored private var defaultAccountID: String?
+    /// Each account's look, by account ID; also of those not listed now.
+    @ObservationIgnored private var accountAppearances: [String: AccountAppearance] = [:]
     /// `accountSessions` as the views show them.
     private var listedAccounts: [SignedInAccount] = []
     /// The account of each list created here that Google has no id for yet.
@@ -1541,6 +1543,7 @@ final class AppState {
             // A view opens with its own filter.
             pane.searchText = savedView(in: pane)?.searchText ?? ""
         }
+        self.accountAppearances = AccountAppearanceStore.load(from: userDefaults)
         accountRouter?.accountIDOfList = { [weak self] in self?.accountID(ofList: $0) }
         openAccountSessions()
         self.isSignedIn = authService.isSignedIn || hasWorkingAccount
@@ -1708,17 +1711,69 @@ final class AppState {
     }
 
     private func listAccounts() {
+        let accountIDs = accountSessions.compactMap { $0.account?.id }
+        // A single account has nothing to be told apart from.
+        let showsLooks = accountIDs.count > 1
+        if showsLooks { assignMissingAppearances(to: accountIDs) }
         let accounts = accountSessions.compactMap { session in
             session.account.map {
-                SignedInAccount(
+                let look = showsLooks ? accountAppearances[$0.id] : nil
+                return SignedInAccount(
                     id: $0.id,
                     email: session.email,
                     isDefault: $0.id == defaultAccountID,
-                    needsSignIn: session.needsSignIn
+                    needsSignIn: session.needsSignIn,
+                    shortName: look?.shortName,
+                    colorHex: look?.colorHex,
+                    iconName: look.map { AccountIcon.resolved($0.iconName) }
                 )
             }
         }
         if accounts != listedAccounts { listedAccounts = accounts }
+    }
+
+    /// Cut to `AccountShortName.maxLength`; empty shows the email again.
+    func setAccountShortName(_ name: String, for accountID: String) {
+        updateAppearance(of: accountID) { $0.shortName = AccountShortName.normalized(name) }
+    }
+
+    /// `#RRGGBB`.
+    func setAccountColor(_ hex: String, for accountID: String) {
+        updateAppearance(of: accountID) { $0.colorHex = hex.uppercased() }
+    }
+
+    /// One of `AccountIcon.presets`.
+    func setAccountIcon(_ name: String, for accountID: String) {
+        let resolved = AccountIcon.resolved(name)
+        updateAppearance(of: accountID) { $0.iconName = resolved == AccountIcon.defaultName ? nil : resolved }
+    }
+
+    private func updateAppearance(of accountID: String, _ change: (inout AccountAppearance) -> Void) {
+        guard hasSeveralAccounts, accounts.contains(where: { $0.id == accountID }),
+              var appearance = accountAppearances[accountID] else { return }
+        change(&appearance)
+        guard appearance != accountAppearances[accountID] else { return }
+        accountAppearances[accountID] = appearance
+        AccountAppearanceStore.save(accountAppearances, to: userDefaults)
+        listAccounts()
+    }
+
+    /// Gives each new account the first unused color, and saves it, so colors
+    /// stay the same as accounts come and go.
+    private func assignMissingAppearances(to accountIDs: [String]) {
+        let missing = accountIDs.filter { accountAppearances[$0] == nil }
+        guard !missing.isEmpty else { return }
+        for accountID in missing {
+            let used = accountAppearances.values.map(\.colorHex)
+            accountAppearances[accountID] = AccountAppearance(colorHex: AccountPalette.nextColor(used: used))
+        }
+        AccountAppearanceStore.save(accountAppearances, to: userDefaults)
+    }
+
+    /// The account signed out; nil for all of them.
+    private func forgetAppearance(of accountID: String?) {
+        if let accountID { accountAppearances[accountID] = nil } else { accountAppearances = [:] }
+        AccountAppearanceStore.save(accountAppearances, to: userDefaults)
     }
 
     /// The account of `listID`; nil while it is not known, which only the
@@ -2073,6 +2128,7 @@ final class AppState {
         session.auth?.clearOwnCredentials()
         session.needsSignIn = true
         hideTaskLists(ofAccount: accountID)
+        forgetAppearance(of: accountID)
         openAccountSessions()
         googleAccountProfile = shownAccountProfile
         settingsSync.accountRemoved(accountID)
@@ -2363,6 +2419,7 @@ final class AppState {
         pendingSignOut = nil
         lastRequestFailedOffline = false
         if unsyncedEdits == .deleted {
+            forgetAppearance(of: nil)
             pendingEditStore.clear()
             widgetPendingCompletions.remove(ids: ownWidgetCompletionIDs)
             // Another account's stay: only its owner can decide about them.

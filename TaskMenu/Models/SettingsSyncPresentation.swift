@@ -27,7 +27,7 @@ enum SettingsSyncPresentation {
     static func offer(in state: AppState) -> Offer? {
         let accountIDs = state.settingsSync.offeredAccountIDs
         guard let account = state.accounts.first(where: { $0.id == accountIDs.first }) else { return nil }
-        let place = accountIDs.count > 1 ? "\(account.displayName)\u{2019}s Google Tasks" : "your Google Tasks"
+        let place = accountIDs.count > 1 ? "\(account.emailName)\u{2019}s Google Tasks" : "your Google Tasks"
         return Offer(message: """
             TaskMenu can share your settings through a list named \
             \u{201C}\(SettingsSync.listTitle)\u{201D} in \(place). TaskMenu hides that list; Google\u{2019}s own \

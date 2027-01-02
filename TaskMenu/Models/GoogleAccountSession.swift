@@ -34,10 +34,23 @@ struct SignedInAccount: Equatable, Identifiable, Sendable {
     /// The one the widget shows.
     var isDefault: Bool
     var needsSignIn: Bool
+    /// The user's choices in Settings (`AccountAppearance`); nil while there
+    /// is a single account.
+    var shortName: String?
+    var colorHex: String?
+    var iconName: String?
 
-    var displayName: String { email ?? "Google Account" }
+    /// The short name, else the email.
+    var displayName: String { shortName ?? emailName }
+    /// For Settings, where the account itself is meant.
+    var emailName: String { email ?? "Google Account" }
     /// For menus, which are as wide as their longest title.
-    var shortName: String { displayName.shortenedInTheMiddle(to: 28) }
+    var menuTitle: String { displayName.shortenedInTheMiddle(to: 28) }
+
+    /// The same account whatever it looks like.
+    var withoutLook: SignedInAccount {
+        SignedInAccount(id: id, email: email, isDefault: isDefault, needsSignIn: needsSignIn)
+    }
 }
 
 extension String {
