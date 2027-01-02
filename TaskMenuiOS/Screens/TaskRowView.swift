@@ -85,6 +85,10 @@ struct NewTaskMark: View {
 struct TaskRowText: View {
     let task: TaskItem
     let showsNotes: Bool
+    var formatsNotes = false
+    /// Whether a tap on an address in the title opens it. Not inside a button,
+    /// which takes every tap.
+    var linksTitle = false
     /// Off under the heading of its day.
     var showsDate = true
     let isPending: Bool
@@ -94,12 +98,13 @@ struct TaskRowText: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(task.title)
+            (linksTitle ? Text(TaskLinks.linked(task.title)) : Text(task.title))
                 .strikethrough(task.isCompleted)
                 .foregroundStyle(task.isCompleted ? .secondary : .primary)
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 4)
             TaskRowDetails(
-                task: task, showsNotes: showsNotes, showsDate: showsDate, isPending: isPending, listTag: listTag
+                task: task, showsNotes: showsNotes, formatsNotes: formatsNotes, showsDate: showsDate,
+                isPending: isPending, listTag: listTag
             )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -112,14 +117,21 @@ struct TaskRowText: View {
 struct TaskRowDetails: View {
     let task: TaskItem
     let showsNotes: Bool
+    var formatsNotes = false
     var showsDate = true
     let isPending: Bool
     var listTag: String?
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.today) private var today
 
+    private var notesPreview: AttributedString? {
+        formatsNotes
+            ? task.notes.flatMap(MarkdownText.preview)
+            : taskNotesPreview(for: task).map { AttributedString($0) }
+    }
+
     var body: some View {
-        if showsNotes, let notes = taskNotesPreview(for: task) {
+        if showsNotes, let notes = notesPreview {
             Text(notes)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)

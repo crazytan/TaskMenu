@@ -52,6 +52,7 @@ targetTemplates:
       - path: TaskMenu/WidgetSupport
         excludes: ["README.md"]
       - path: TaskMenu/TaskWidgetDeepLinkRouting.swift
+      - path: TaskMenu/Views/TaskTextLinks.swift
   # What the Mac's widget and the iOS one have in common with the apps.
   WidgetCode:
     sources:
@@ -164,6 +165,7 @@ targets:
       - path: TaskMenuiOS
         excludes: ["README.md", "Info.plist", "*.entitlements"]
       - path: TaskMenu/Testing
+      - path: TaskMenu/Views/MarkdownPreview.swift
       - path: TaskMenu/Views/PendingEditPresentation.swift
       - path: TaskMenu/Views/TaskDates.swift
       - path: TaskMenu/Views/TaskListManagementPresentation.swift

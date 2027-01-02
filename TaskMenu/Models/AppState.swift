@@ -3508,6 +3508,7 @@ final class AppState {
 
     /// Adds a task typed in a list the way `saveEdit` saves an edit. Google
     /// puts a new task first; `isLast` moves it after its open siblings.
+    /// `added` gets the task, which has a temporary id unless in the demo.
     func saveNewTask(
         title: String,
         notes: String? = nil,
@@ -3515,7 +3516,8 @@ final class AppState {
         deadline: Date? = nil,
         parentID: String? = nil,
         listID: String,
-        isLast: Bool = false
+        isLast: Bool = false,
+        added: (@MainActor (TaskItem) -> Void)? = nil
     ) {
         let listID = adoptedListIDs[listID] ?? listID
         guard isSignedIn, !isDisconnecting, taskLists.contains(where: { $0.id == listID }) else { return }
@@ -3524,7 +3526,8 @@ final class AppState {
         guard !isDemoMode else {
             Task {
                 await addDemoTask(
-                    title: title, notes: notes, due: due, deadline: deadline, parentID: parentID, listID: listID
+                    title: title, notes: notes, due: due, deadline: deadline,
+                    parentID: parentID, listID: listID, added: added
                 )
             }
             return
@@ -3547,11 +3550,13 @@ final class AppState {
             edited.deadlineDate = deadline
             saveEdit(before: created, after: edited, listID: listID)
         }
+        if let created = tasks(in: listID).first(where: { $0.id == task.id }) { added?(created) }
     }
 
     /// Demo mode has no queue, so there a new task shows a moment later.
     private func addDemoTask(
-        title: String, notes: String?, due: String?, deadline: Date?, parentID: String?, listID: String
+        title: String, notes: String?, due: String?, deadline: Date?, parentID: String?, listID: String,
+        added: (@MainActor (TaskItem) -> Void)?
     ) async {
         guard var task = try? await api.createTask(
             listId: listID, title: title, notes: notes, due: due, parentId: parentID
@@ -3565,6 +3570,7 @@ final class AppState {
             tasks.removeAll { $0.id == task.id }
             tasks = tasksWithCreatedTask(task, in: tasks)
         }
+        added?(task)
     }
 
     func deleteTask(_ task: TaskItem, in pane: TaskListPane? = nil) async {

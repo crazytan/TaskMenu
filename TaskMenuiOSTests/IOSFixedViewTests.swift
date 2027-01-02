@@ -141,6 +141,23 @@ final class IOSFixedViewTests: XCTestCase {
         try await wait(for: before)
     }
 
+    // MARK: - Details
+
+    /// Done, it leaves Today, but its details stay.
+    func testATaskOpensFromAViewAndIsSavedInItsOwnList() async throws {
+        await start("--accounts", "2", showing: .today)
+        let opened = try XCTUnwrap(state.openTask("work-projects-0", in: pane))
+        XCTAssertEqual(opened.listID, "work-projects")
+        let openTask = OpenTask()
+        openTask.draft(opened.task.id, task: opened.task, listID: opened.listID).editor.title = "Typed"
+        openTask.close(allBut: [], in: state)
+        XCTAssertEqual(state.tasks(in: "work-projects").first { $0.id == opened.task.id }?.title, "Typed")
+
+        await state.toggleTask(opened.task, in: pane)
+        XCTAssertFalse(rows.active.contains { $0.task.id == opened.task.id })
+        XCTAssertEqual(state.openTask(opened.task.id, in: pane)?.task.isCompleted, true)
+    }
+
     // MARK: - Adding
 
     /// Without a date it would vanish from the view it was typed in.

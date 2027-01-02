@@ -4,6 +4,9 @@ import SwiftUI
 struct TaskListScreen: View {
     let state: AppState
     @Bindable var pane: TaskListPane
+    let openTask: OpenTask
+    /// The task whose details are open.
+    @Binding var selectedTaskID: String?
     /// Set to start typing a new task as soon as the list is there.
     @Binding var wantsNewTask: Bool
     /// Set to scroll to a task as soon as the list is there.
@@ -24,6 +27,10 @@ struct TaskListScreen: View {
     /// The row being typed in.
     @State private var edit: InlineEdit?
     @State private var frames = RowFrames()
+    /// Of the open task, which can be open before its row is in place.
+    @State private var openRowFrame: CGRect?
+    /// Of this screen in the window: the details point at a row from there.
+    @State private var frame = CGRect.zero
     /// Whether the title in the list is scrolled away, so the bar shows it.
     @State private var isTitleHidden = false
     /// Of a `TaskCheckbox`.
@@ -101,7 +108,20 @@ struct TaskListScreen: View {
     }
 
     private func withSheets(_ content: some View) -> some View {
-        content
+        let details = detailsPlace
+        return content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+            .popover(
+                item: openedTask,
+                attachmentAnchor: .rect(.rect(details.anchor)),
+                // The side of the details that has the arrow, on iOS: leading
+                // opens them to the right of the anchor.
+                arrowEdge: details.opensRight ? .leading : .trailing
+            ) { opened in
+                TaskDetails(state: state, pane: pane, openTask: openTask, taskID: opened.id) { selectedTaskID = nil }
+                    .frame(minWidth: 320, idealWidth: Self.detailsWidth, minHeight: 320, idealHeight: 680)
+                    .presentationCompactAdaptation(.sheet)
+            }
             .deleteConfirmation(
                 of: [taskToDelete].compactMap { $0 },
                 haveSubtasks: taskToDelete.map { task in
@@ -109,6 +129,7 @@ struct TaskListScreen: View {
                 } ?? false,
                 isPresented: Binding { taskToDelete != nil } set: { if !$0 { taskToDelete = nil } }
             ) { [taskToDelete] in
+                openTask.save(in: state)
                 if let taskToDelete { await state.deleteTask(taskToDelete, in: pane) }
             }
     }
@@ -166,6 +187,10 @@ struct TaskListScreen: View {
             .onChange(of: edit.map { "\($0.isNew) \($0.parentID ?? "") \($0.listID) \($0.addedCount)" }) {
                 if edit?.isNew == true { withAnimation { proxy.scrollTo(TaskListRow.newTaskID, anchor: .center) } }
             }
+            .onChange(of: selectedTaskID, initial: true) {
+                // Opened from elsewhere: the details point at its row.
+                if let id = selectedTaskID.map(state.firstID(ofTask:)), frames.byRow[id] == nil { proxy.scrollTo(id) }
+            }
         }
     }
 
@@ -198,6 +223,53 @@ struct TaskListScreen: View {
             .padding(.vertical, 12)
             .background(.bar)
         }
+    }
+
+    // MARK: - Details
+
+    /// By the first ID a task had, so that the details stay open when Google
+    /// gives it its real one.
+    private struct OpenedTask: Identifiable {
+        let id: String
+    }
+
+    private var openTaskID: String? { selectedTaskID.map(state.firstID(ofTask:)) }
+
+    private var openedTask: Binding<OpenedTask?> {
+        Binding {
+            openTaskID.map(OpenedTask.init)
+        } set: {
+            if $0 == nil { selectedTaskID = nil }
+        }
+    }
+
+    /// Beside the start of the open task's row, so that its title stays in
+    /// sight; to the left of the row where there is no room for that.
+    private var detailsPlace: (anchor: CGRect, opensRight: Bool) {
+        // `frames` is not observed: this has the details follow their row.
+        _ = openRowFrame
+        guard var row = openTaskID.flatMap({ frames.byRow[$0] }) else {
+            return (CGRect(x: 0, y: 0, width: 200, height: 60), true)
+        }
+        // This screen ends where the window does.
+        let room = frame.maxX - row.minX - Self.detailsWidth - 40
+        let opensRight = room >= 160
+        if opensRight { row.size.width = min(row.width, room) }
+        return (row.offsetBy(dx: -frame.minX, dy: -frame.minY), opensRight)
+    }
+
+    private static let detailsWidth: CGFloat = 400
+
+    private func openDetails(of task: TaskItem) {
+        endEditing()
+        selectedTaskID = task.id
+    }
+
+    private func infoButton(_ action: @escaping () -> Void) -> some View {
+        Button("Details", systemImage: "info.circle", action: action)
+            .labelStyle(.iconOnly)
+            .font(.title3)
+            .buttonStyle(.borderless)
     }
 
     // MARK: - Typing
@@ -379,6 +451,8 @@ struct TaskListScreen: View {
                 TaskRowText(
                     task: task,
                     showsNotes: state.notesPreviewEnabled,
+                    formatsNotes: state.markdownNotesEnabled,
+                    linksTitle: true,
                     showsDate: showsDate(under: heading),
                     isPending: isWaiting(task),
                     listTag: heading.isList ? nil : entry.listTag
@@ -388,9 +462,12 @@ struct TaskListScreen: View {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHint("Edits the title")
                 .accessibilityAction(.default) { startEditing(task) }
+                .accessibilityAction(named: "Details") { openDetails(of: task) }
             }
         } end: {
-            if edited == nil, isParent {
+            if edited != nil {
+                infoButton { openDetails(of: task) }
+            } else if isParent {
                 FoldButton(isFolded: pane.collapsedTaskIDs.contains(task.id), title: task.title) {
                     withAnimation { pane.toggleCollapsed(task.id) }
                 }
@@ -411,6 +488,7 @@ struct TaskListScreen: View {
         // is answered.
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button("Delete", systemImage: "trash") { taskToDelete = task }.tint(.red)
+            Button("Details", systemImage: "info.circle") { openDetails(of: task) }.tint(Color(.systemGray))
         }
         .contextMenu { if edited == nil { menu(for: entry) } }
     }
@@ -421,7 +499,12 @@ struct TaskListScreen: View {
         } text: {
             editedText(edit, task: edit.editor.original, listTag: nil)
         } end: {
-            EmptyView()
+            if edit.hasTitle {
+                infoButton {
+                    edit.save(in: state, isLast: state.addsAtEnd(in: pane)) { selectedTaskID = $0.id }
+                    self.edit = nil
+                }
+            }
         }
         .moveDisabled(true)
     }
@@ -446,6 +529,7 @@ struct TaskListScreen: View {
         .alignmentGuide(.listRowSeparatorLeading) { _ in textStart }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { [frames] in
             frames.byRow[id] = $0
+            if id == openTaskID { openRowFrame = $0 }
         }
         .onDisappear { [frames] in frames.byRow[id] = nil }
         .listRowInsets(TaskRowMetrics.insets)
@@ -474,6 +558,7 @@ struct TaskListScreen: View {
             TaskRowDetails(
                 task: edit.shown(task),
                 showsNotes: state.notesPreviewEnabled && !edit.showsNotes,
+                formatsNotes: state.markdownNotesEnabled,
                 isPending: !edit.isNew && isWaiting(task),
                 listTag: listTag
             )
@@ -495,6 +580,7 @@ struct TaskListScreen: View {
     @ViewBuilder
     private func menu(for entry: TaskListTaskEntry) -> some View {
         let task = entry.task
+        Button("Details", systemImage: "info.circle") { openDetails(of: task) }
         // Google has one level of subtasks, and none under a done task.
         // Today and Scheduled don't show them under their task.
         if entry.section == .active, entry.indentLevel == 0, task.parent == nil, !task.isCompleted,
@@ -521,6 +607,7 @@ struct TaskListScreen: View {
     // MARK: - Moving
 
     private func move(_ task: TaskItem, to list: TaskList) {
+        openTask.save(in: state)
         Task { await state.moveTask(task, toList: list.id, from: pane) }
     }
 
@@ -587,8 +674,8 @@ struct TaskListScreen: View {
     }
 }
 
-/// Where the rows are in the list, for the taps beside the edited one. Not
-/// observed: it changes with every scroll.
+/// Where the rows are, for the taps beside the edited one and for the arrow
+/// of the details. Not observed: it changes with every scroll.
 @MainActor
 private final class RowFrames {
     /// In the window: in the list's own space, a tap and a row differ by the

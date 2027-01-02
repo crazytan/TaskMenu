@@ -1,13 +1,17 @@
 import SwiftUI
 
 /// The lists and the tasks of one of them: side by side on iPad, one after the
-/// other on iPhone.
+/// other on iPhone. A task's details open over them.
 struct MainView: View {
     let state: AppState
     let openRequests: OpenRequests
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.scenePhase) private var scenePhase
     /// The highlighted list or view. Nil on iPhone while the lists screen shows.
     @State private var selection: Selection?
+    /// The task whose details are open.
+    @State private var selectedTaskID: String?
+    @State private var openTask = OpenTask()
     @State private var showsSettings: Bool
     /// New Task on the lists screen: the list starts with a row to type in.
     @State private var wantsNewTask = false
@@ -15,6 +19,8 @@ struct MainView: View {
     @State private var revealedTaskID: String?
     /// `--list` or `--view` of the testing mode, until the lists are there.
     @State private var requested: Selection?
+    /// `--task`, until its list is there.
+    @State private var requestedTaskID: String?
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
     @State private var columnVisibility = NavigationSplitViewVisibility.automatic
     @State private var hasRoomForSidebar = false
@@ -28,6 +34,7 @@ struct MainView: View {
         self.openRequests = openRequests
         _showsSettings = State(initialValue: options.opensSettings)
         _requested = State(initialValue: options.view.map { .view($0.id) } ?? options.listID.map(Selection.list))
+        _requestedTaskID = State(initialValue: options.taskID)
     }
 
     private var pane: TaskListPane { state.primaryPane }
@@ -56,13 +63,24 @@ struct MainView: View {
             .ignoresSafeArea()
         }
         .sheet(isPresented: $showsSettings) { SettingsScreen(state: state) }
+        // What is typed in the open task is saved when the app leaves the
+        // foreground, when the task closes, and before Settings, where signing
+        // out counts what is not saved yet.
+        .onChange(of: scenePhase) { _, phase in if phase != .active { openTask.save(in: state) } }
+        .onChange(of: showsSettings) { _, isShown in if isShown { openTask.save(in: state) } }
+        .onChange(of: openTaskIDs) { _, ids in openTask.close(allBut: ids, in: state) }
+        .onDisappear { openTask.close(allBut: [], in: state) }
         .onChange(of: selection) { previous, selection in
             lastShown = selection?.stored
-            guard let selection else { return }
+            guard let selection else {
+                if isStack { selectedTaskID = nil }
+                return
+            }
             compactColumn = .detail
             // It covers most of the list.
             if !isStack, !hasRoomForSidebar { columnVisibility = .detailOnly }
             if selection != state.selection(in: pane) {
+                selectedTaskID = nil
                 Task { await state.show(selection, in: pane) }
             } else if previous == nil {
                 // Coming back to the same list: a search typed there is over.
@@ -85,12 +103,21 @@ struct MainView: View {
             openTarget()
         }
         .onChange(of: openRequests.target) { openTarget() }
+        .onChange(of: pane.tasks) {
+            followSelectedTask()
+            openRequestedTask()
+        }
+        // A view can hide the open task, so its tasks alone are not enough.
+        .onChange(of: selectedTaskID.flatMap { state.openTask($0, in: pane)?.task.id }) { followSelectedTask() }
     }
 
     @ViewBuilder
     private var tasks: some View {
         if state.selection(in: pane) != nil {
-            TaskListScreen(state: state, pane: pane, wantsNewTask: $wantsNewTask, revealedTaskID: $revealedTaskID)
+            TaskListScreen(
+                state: state, pane: pane, openTask: openTask, selectedTaskID: $selectedTaskID,
+                wantsNewTask: $wantsNewTask, revealedTaskID: $revealedTaskID
+            )
         } else if !state.isOffline, state.isLoading || state.isShowingInitialTaskLoad {
             ProgressView()
         } else if state.taskLists.isEmpty, state.isOffline || state.errorMessage != nil {
@@ -121,10 +148,11 @@ struct MainView: View {
         wantsNewTask = true
     }
 
-    /// A search result, in its list.
+    /// A search result: its details, over its list.
     private func open(_ found: FoundTask) {
         revealedTaskID = found.task.id
         go(to: .list(found.list.id))
+        selectedTaskID = found.task.id
     }
 
     /// At once from the saved tasks. `AppState` goes first, so that following
@@ -143,6 +171,26 @@ struct MainView: View {
         if case .list(let id) = requested, !state.taskLists.contains(where: { $0.id == id }) { return }
         self.requested = nil
         selection = requested
+        // Else once its tasks show.
+        if requested == state.selection(in: pane) { openRequestedTask() }
+    }
+
+    // MARK: - The open task
+
+    /// Its first ID, as `OpenTask` knows it.
+    private var openTaskIDs: Set<String> { Set([selectedTaskID].compactMap { $0.map(state.firstID(ofTask:)) }) }
+
+    /// The open task got its real ID from Google, or is gone.
+    private func followSelectedTask() {
+        guard let id = selectedTaskID, state.selection(in: pane) != nil else { return }
+        let currentID = state.openTask(id, in: pane)?.task.id
+        if currentID != id { selectedTaskID = currentID }
+    }
+
+    private func openRequestedTask() {
+        guard let id = requestedTaskID, requested == nil, state.openTask(id, in: pane) != nil else { return }
+        requestedTaskID = nil
+        selectedTaskID = id
     }
 
     /// Waits for the lists, when the request launched the app. A list that is
@@ -154,6 +202,8 @@ struct MainView: View {
         case .view(let id): guard state.view(withID: id) != nil else { return }
         }
         showsSettings = false
+        // It may cover the list, also when that one is on screen already.
+        selectedTaskID = nil
         selection = target.selection
     }
 }

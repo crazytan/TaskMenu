@@ -92,6 +92,7 @@ struct SettingsScreen: View {
                 }
             }
             Toggle("Show notes in lists", isOn: $state.notesPreviewEnabled)
+            Toggle("Format notes as Markdown", isOn: $state.markdownNotesEnabled)
         } header: {
             Text("Tasks")
         } footer: {

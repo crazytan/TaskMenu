@@ -193,6 +193,75 @@ final class MarkdownNotesTests: XCTestCase {
         XCTAssertNil(MarkdownNotesRenderer.preview("---\n\n", font: .systemFont(ofSize: 11.5), color: .secondaryLabelColor))
     }
 
+    // MARK: - Editing transforms
+
+    private func apply(_ edit: MarkdownTextEdit, to text: String) -> (String, String) {
+        let result = edit.applied(to: text)
+        return (result, (result as NSString).substring(with: edit.selection))
+    }
+
+    func testBoldWrapsAndUnwrapsTheSelection() {
+        let wrapped = MarkdownEditing.toggleWrap("**", in: "make bold now", selection: NSRange(location: 5, length: 4))
+        let (text, selected) = apply(wrapped, to: "make bold now")
+        XCTAssertEqual(text, "make **bold** now")
+        XCTAssertEqual(selected, "bold")
+
+        let unwrapped = MarkdownEditing.toggleWrap("**", in: text, selection: wrapped.selection)
+        XCTAssertEqual(apply(unwrapped, to: text).0, "make bold now")
+    }
+
+    func testWrapWithNothingSelectedPutsTheCursorInside() {
+        let edit = MarkdownEditing.toggleWrap("_", in: "ab", selection: NSRange(location: 1, length: 0))
+        XCTAssertEqual(edit.applied(to: "ab"), "a__b")
+        XCTAssertEqual(edit.selection, NSRange(location: 2, length: 0))
+    }
+
+    func testLinkSelectsTheAddressPlaceholder() {
+        let edit = MarkdownEditing.insertLink(in: "see doc", selection: NSRange(location: 4, length: 3))
+        let (text, selected) = apply(edit, to: "see doc")
+        XCTAssertEqual(text, "see [doc](https://)")
+        XCTAssertEqual(selected, "https://")
+    }
+
+    func testChecklistButtonTogglesEveryTouchedLine() {
+        let text = "Milk\nEggs\nBread"
+        let edit = MarkdownEditing.toggleLinePrefix(.checklist, in: text, selection: NSRange(location: 0, length: 7))
+        let on = edit.applied(to: text)
+        XCTAssertEqual(on, "- [ ] Milk\n- [ ] Eggs\nBread")
+
+        let off = MarkdownEditing.toggleLinePrefix(.checklist, in: on, selection: NSRange(location: 0, length: 12))
+        XCTAssertEqual(off.applied(to: on), "Milk\nEggs\nBread")
+    }
+
+    func testLinePrefixReplacesAnotherListMarker() {
+        let text = "- item"
+        let edit = MarkdownEditing.toggleLinePrefix(.numbered, in: text, selection: NSRange(location: 3, length: 0))
+        XCTAssertEqual(edit.applied(to: text), "1. item")
+        XCTAssertEqual(edit.selection, NSRange(location: 4, length: 0), "the cursor stays on the same letter")
+    }
+
+    func testReturnContinuesListsAndEndsThemOnAnEmptyItem() throws {
+        let text = "- [x] one"
+        let next = try XCTUnwrap(MarkdownEditing.continueList(in: text, selection: NSRange(location: 9, length: 0)))
+        let continued = next.applied(to: text)
+        XCTAssertEqual(continued, "- [x] one\n- [ ] ")
+
+        let end = try XCTUnwrap(MarkdownEditing.continueList(in: continued, selection: next.selection))
+        XCTAssertEqual(end.applied(to: continued), "- [x] one\n")
+
+        let numbered = "9. nine"
+        let ten = try XCTUnwrap(MarkdownEditing.continueList(in: numbered, selection: NSRange(location: 7, length: 0)))
+        XCTAssertEqual(ten.applied(to: numbered), "9. nine\n10. ")
+
+        XCTAssertNil(MarkdownEditing.continueList(in: "plain", selection: NSRange(location: 5, length: 0)))
+    }
+
+    func testToggleCheckboxOnlyTouchesARealBox() {
+        let text = "- [ ] a\nnot [ ] a box"
+        XCTAssertEqual(MarkdownEditing.toggleCheckbox(in: text, boxLocation: 2), "- [x] a\nnot [ ] a box")
+        XCTAssertNil(MarkdownEditing.toggleCheckbox(in: text, boxLocation: (text as NSString).range(of: "not [").location + 4))
+    }
+
     // MARK: - Links and markers that must stay intact
 
     private func rendered(_ source: String) -> NSAttributedString {
