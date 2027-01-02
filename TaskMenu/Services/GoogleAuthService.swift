@@ -1,12 +1,12 @@
 #if os(macOS)
 import AppKit
-#else
+#elseif os(iOS)
 import UIKit
 #endif
 import AuthenticationServices
 import CryptoKit
 import Foundation
-import os.log
+import os
 
 private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "TaskMenu", category: "Auth")
 
@@ -726,6 +726,9 @@ private final class AuthenticationPresentationContextProvider: NSObject, ASWebAu
         fallbackWindow = window
         return window
     }
+    #elseif os(Linux)
+    /// The sign-in page opens in the browser, which needs no window.
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { ASPresentationAnchor() }
     #else
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         // The set is unordered: with two iPad windows, take the active one.

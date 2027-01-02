@@ -15,6 +15,10 @@ enum SettingsDefaults {
     )
 
     static let viewsText: String = {
+        #if os(Linux)
+        // Built into the program by the Linux app's Package.swift.
+        return String(decoding: PackageResources.DefaultViews_txt, as: UTF8.self)
+        #else
         guard let url = Bundle.main.url(forResource: "DefaultViews", withExtension: "txt"),
               let text = try? String(contentsOf: url, encoding: .utf8)
         else {
@@ -22,6 +26,7 @@ enum SettingsDefaults {
             return ""
         }
         return text
+        #endif
     }()
 
     static let views: [SavedView] = SettingsText.parsePage(

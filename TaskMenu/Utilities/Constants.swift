@@ -6,7 +6,7 @@ enum Constants {
     /// referencing `Constants.googleClientId` are unaffected.
     static let googleClientId = SharedConstants.googleClientId
     static let googleRedirectScheme: String = {
-        if let scheme = Bundle.main.object(forInfoDictionaryKey: "GOOGLE_REDIRECT_SCHEME") as? String,
+        if let scheme = SharedConstants.buildSetting("GOOGLE_REDIRECT_SCHEME"),
            !scheme.isEmpty,
            !scheme.hasPrefix("$(") {
             return scheme

@@ -10,7 +10,7 @@ Utilities are shared low-level helpers. Keep this folder dependency-light and av
 
 ## Constants
 
-- `GOOGLE_CLIENT_ID` and `GOOGLE_REDIRECT_SCHEME` come from `Info.plist`, which gets values from `Config.xcconfig`.
+- `GOOGLE_CLIENT_ID` and `GOOGLE_REDIRECT_SCHEME` come from `Info.plist`, which gets values from `Config.xcconfig`. Read them with `SharedConstants.buildSetting(_:)`, because the Linux app has no `Info.plist`.
 - `googleRedirectScheme` can derive the custom scheme from an iOS OAuth client ID ending in `.apps.googleusercontent.com`.
 - `googleAuthScopes` includes OpenID Connect email scope plus Google Tasks access so settings can show the signed-in Google account email.
 - Keep Keychain service/key names stable unless you are intentionally migrating stored credentials or signed-in account display metadata.
