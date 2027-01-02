@@ -61,18 +61,27 @@ final class TaskEditor {
     }
 
     /// Saves the changes, if any. They are safe when this returns, see
-    /// `AppState.saveEdit`.
-    func save(in state: AppState) {
+    /// `AppState.saveEdit`. Returns the changed task.
+    @discardableResult
+    func save(in state: AppState) -> TaskItem? {
         let (live, listID) = state.locateTask(original.id, lastListID: listID)
-        guard let updated = changed(live ?? original) else { return }
+        guard let updated = changed(live ?? original) else { return nil }
         state.saveEdit(before: live ?? original, after: updated, listID: listID)
         original = updated
         originalDueDate = dueDate
         originalDeadline = deadline
+        return updated
     }
 }
 
 extension AppState {
+    /// To wait for before ticking a task `TaskEditor.save` just saved. In the
+    /// demo that edit only shows once it is sent, and a tick made before then
+    /// would send the old title again.
+    func finishSaving(_ saved: TaskItem?) async {
+        if isDemoMode, let saved { _ = await updateTask(saved) }
+    }
+
     /// A task by its ID, also when that is the temporary one it had before
     /// Google created it.
     func currentTask(_ id: String, inList listID: String) -> TaskItem? {

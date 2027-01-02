@@ -549,9 +549,8 @@ final class SubtaskEditorNavigationTests: XCTestCase {
         return true
     }
 
-    /// Return twice while a slow save is in flight (two presses, or a held
-    /// key's repeat): one save, and what was typed in between is not sent.
-    func testReturnTwiceDuringASlowSaveSavesOnce() async throws {
+    /// What is typed while the save runs is saved after it, never dropped.
+    func testTypingDuringASlowSaveIsSavedToo() async throws {
         let api = SlowEditsTasksAPI()
         let state = await makeState(api: api)
         let list = makeWindowedList(state, reduceMotion: true)
@@ -570,12 +569,56 @@ final class SubtaskEditorNavigationTests: XCTestCase {
         await wait("the save to close the editor") { list.detailController == nil }
         try? await Task.sleep(nanoseconds: 50_000_000)
         let saved = await api.updatedTasks
-        XCTAssertEqual(saved.map(\.title), ["First"], "one save, of the title as it was on the first Return")
+        XCTAssertEqual(saved.map(\.title), ["First", "Second"], "in the order they were typed")
+        XCTAssertEqual(state.tasks.first { $0.id == "today-review" }?.title, "Second")
+    }
+
+    /// Return twice while a slow save is in flight (two presses, or a held
+    /// key's repeat): one save.
+    func testReturnTwiceDuringASlowSaveSavesOnce() async throws {
+        let api = SlowEditsTasksAPI()
+        let state = await makeState(api: api)
+        let list = makeWindowedList(state, reduceMotion: true)
+        let window = try XCTUnwrap(self.window)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        let editor = try XCTUnwrap(list.detailController)
+        window.makeFirstResponder(editor.titleField)
+        await api.setEditDelay(.milliseconds(300))
+
+        editor.titleField.stringValue = "First"
+        XCTAssertTrue(pressReturn(in: window), "the title field is being edited")
+        XCTAssertTrue(pressReturn(in: window), "focus stays in the title during the save")
+        await wait("the save to close the editor") { list.detailController == nil }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        let saved = await api.updatedTasks
+        XCTAssertEqual(saved.map(\.title), ["First"])
+    }
+
+    func testEscapeDuringASlowSaveAsksAboutWhatWasTypedSince() async throws {
+        let api = SlowEditsTasksAPI()
+        let state = await makeState(api: api)
+        let list = makeList(state)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        let editor = try XCTUnwrap(list.detailController)
+        await api.setEditDelay(.milliseconds(200))
+        editor.titleField.stringValue = "First"
+        editor.saveTask()
+        editor.titleField.stringValue = "Second"
+
+        editor.cancelOperation(nil)
+        XCTAssertEqual(state.alerts.current, TaskDetailEditing.discardAlert())
+        await wait("the save to land") { state.tasks.contains { $0.title == "First" } }
+        await wait("the editor to wait for the answer") { !editor.isClosing }
+        XCTAssertTrue(list.detailController === editor)
+
+        state.alerts.answer(try XCTUnwrap(state.alerts.current?.buttons.last))
+        XCTAssertNil(list.detailController)
         XCTAssertEqual(state.tasks.first { $0.id == "today-review" }?.title, "First")
     }
 
-    /// Return, then Done before the save lands: still one save.
-    func testReturnThenDoneDuringASlowSaveSavesOnce() async throws {
+    /// Return, then × before the save lands: it closes at once, and what was
+    /// typed in between is saved after it.
+    func testReturnThenCloseDuringASlowSaveSavesBoth() async throws {
         let api = SlowEditsTasksAPI()
         let state = await makeState(api: api)
         let list = makeWindowedList(state, reduceMotion: true)
@@ -588,13 +631,36 @@ final class SubtaskEditorNavigationTests: XCTestCase {
         editor.titleField.stringValue = "First"
         XCTAssertTrue(pressReturn(in: window))
         editor.titleField.stringValue = "Second"
-        let done = try XCTUnwrap(findButton(titled: "Done", in: editor.view))
-        done.performClick(nil)
+        try XCTUnwrap(editor.backButton).performClick(nil)
+        XCTAssertNil(list.detailController, "× does not wait for the save")
 
-        await wait("the save to close the editor") { list.detailController == nil }
-        try? await Task.sleep(nanoseconds: 50_000_000)
+        await wait("both saves") { state.tasks.first { $0.id == "today-review" }?.title == "Second" }
+        // Long enough for another save to start.
+        try? await Task.sleep(nanoseconds: 400_000_000)
         let saved = await api.updatedTasks
-        XCTAssertEqual(saved.map(\.title), ["First"])
+        XCTAssertEqual(saved.map(\.title), ["First", "Second"])
+    }
+
+    /// × while the task is being deleted sends nothing more for it.
+    func testCloseDuringADeleteSavesNothing() async throws {
+        let api = SlowEditsTasksAPI()
+        let state = await makeState(api: api)
+        let list = makeList(state)
+        list.presentTaskDetail(for: try task(state, "today-review"))
+        let editor = try XCTUnwrap(list.detailController)
+        await api.setEditDelay(.milliseconds(200))
+        editor.titleField.stringValue = "Changed"
+        editor.openAddSubtaskField()
+        editor.addSubtaskField?.stringValue = "Half typed"
+
+        editor.deleteTask()
+        editor.saveAndClose()
+        XCTAssertNil(list.detailController)
+        await wait("the delete") { !state.tasks.contains { $0.id == "today-review" } }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        let saved = await api.updatedTasks
+        XCTAssertEqual(saved.map(\.title), [])
+        XCTAssertFalse(state.tasks.contains { $0.title == "Half typed" })
     }
 
     /// Return in a subtask's editor saves it and goes back to the parent.
@@ -682,14 +748,6 @@ final class SubtaskEditorNavigationTests: XCTestCase {
         subtaskEditor.saveTask()
         await wait("Done to go back to the parent") { list.subtaskDetailController == nil }
         XCTAssertTrue(hasFocus(parentEditor.titleField))
-    }
-
-    private func findButton(titled title: String, in view: NSView) -> NSButton? {
-        if let button = view as? NSButton, button.title == title { return button }
-        for subview in view.subviews {
-            if let found = findButton(titled: title, in: subview) { return found }
-        }
-        return nil
     }
 }
 

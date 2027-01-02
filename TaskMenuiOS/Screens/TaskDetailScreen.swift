@@ -27,7 +27,7 @@ struct TaskDetails: View {
     }
 
     private func page(_ id: String) -> some View {
-        TaskDetailPage(state: state, pane: pane, openTask: openTask, id: id) { task in
+        TaskDetailPage(state: state, pane: pane, openTask: openTask, id: id, isFirst: id == taskID) { task in
             let next = state.firstID(ofTask: task.id)
             // Back to the parent it was opened from, not another copy of it.
             if next == taskID {
@@ -52,6 +52,7 @@ struct TaskDetailPage: View {
     let openTask: OpenTask
     let id: String
     var isPushed = false
+    var isFirst = true
     let open: (TaskItem) -> Void
     let leave: () -> Void
     let close: () -> Void
@@ -62,7 +63,7 @@ struct TaskDetailPage: View {
             if let draft {
                 TaskDetailScreen(
                     state: state, pane: pane, task: task, listID: listID, draft: draft,
-                    isPushed: isPushed, open: open, leave: leave, close: close
+                    isPushed: isPushed, isFirst: isFirst, open: open, leave: leave, close: close
                 )
             } else {
                 Color.clear.onAppear { draft = openTask.draft(id, task: task, listID: listID) }
@@ -74,8 +75,8 @@ struct TaskDetailPage: View {
 }
 
 /// One task: title, notes, dates, list and subtasks. There is no Cancel:
-/// changes are saved by the checkmark, by leaving the screen and by leaving
-/// the app.
+/// changes are saved by the circle, by closing or leaving the screen and by
+/// leaving the app.
 struct TaskDetailScreen: View {
     let state: AppState
     let pane: TaskListPane
@@ -85,6 +86,8 @@ struct TaskDetailScreen: View {
     /// In place of the list, with a back button and more width than a line of
     /// text needs.
     var isPushed = false
+    /// Of the sheet's screens: whether no other task's screen is under this one.
+    var isFirst = true
     /// Shows a subtask, or the parent.
     let open: (TaskItem) -> Void
     /// This task is deleted.
@@ -119,8 +122,7 @@ struct TaskDetailScreen: View {
                     .listRowBackground(Color.clear)
             }
             Section {
-                TextField("Title", text: $editor.title, axis: .vertical)
-                    .font(.title3.bold())
+                titleRow($editor.title)
                 // The title is a field, where a tap places the cursor.
                 ForEach(TaskLinks.addresses(in: editor.title)) { address in
                     Link(destination: address.url) {
@@ -163,9 +165,11 @@ struct TaskDetailScreen: View {
         .navigationTitle("Details")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            // Not a checkmark: that would look like marking the task done. Back
+            // is on the left of a subtask's screen.
             if !isPushed {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done", systemImage: "checkmark") {
+                ToolbarItem(placement: isFirst ? .topBarLeading : .topBarTrailing) {
+                    Button("Close", systemImage: "xmark") {
                         save()
                         close()
                     }
@@ -175,6 +179,16 @@ struct TaskDetailScreen: View {
         .onChange(of: task) { _, task in editor.follow(task) }
         // A field can still take over a correction as it goes away.
         .onDisappear { if draft.isClosed { save() } }
+    }
+
+    private func titleRow(_ title: Binding<String>) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: TaskRowMetrics.spacing) {
+            TaskCheckbox(task: task) { draft.toggleDone(task, listID: listID, in: state, pane: pane) }
+            TextField("Title", text: title, axis: .vertical)
+                .font(.title3.bold())
+                .strikethrough(task.isCompleted)
+                .foregroundStyle(task.isCompleted ? .secondary : .primary)
+        }
     }
 
     /// Formatted until they are tapped.

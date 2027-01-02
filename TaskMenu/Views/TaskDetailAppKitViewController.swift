@@ -42,15 +42,20 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         )
     }
     private var task: TaskItem
-    private let onDismiss: () -> Void
-    /// Back button label; defaults to the list title. A subtask editor pushed
-    /// from its parent's editor names the parent instead.
+    private let closeEditor: () -> Void
+    /// Whether the editor is gone, so a refused deadline can't be shown in it.
+    private var hasLeft: Bool { isDismissed || (wasRemoved && parent == nil) }
+    private var isDismissed = false
+    private var wasRemoved = false
+    /// The parent's title, for a subtask's editor pushed over its parent's. That
+    /// one goes back with an arrow; every other one closes with ×. Both save.
     private let backTitle: String?
     /// Set by the host to push a subtask's editor when a subtask row is clicked.
     var onOpenSubtask: ((TaskItem) -> Void)?
-    /// Set once Done, Delete or a list move has started: the editor closes
+    /// Set once ×, Back, Delete or a list move has started: the editor closes
     /// when that lands, so no subtask editor may open over it meanwhile.
     private(set) var isClosing = false
+    private var isDeleting = false
     /// Set when Return in the title started the save that closes the
     /// editor. A subtask editor closed that way hands focus to its parent's
     /// editor, not its title, so a held Return does not save the parent too.
@@ -81,11 +86,11 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     let dueDateField: TaskDetailDateField
     let deadlineField: TaskDetailDateField
     /// The deadline the editor opened with; see `changesDeadline`.
-    private let originalDeadline: Date?
+    private var originalDeadline: Date?
     /// The task as the fields were filled from it. `task` follows later
     /// refreshes and the fields don't, so what the user changed is judged
-    /// against this.
-    private let openedTask: TaskItem
+    /// against this. A tap on the circle saves them, and starts anew.
+    private var openedTask: TaskItem
     /// The list the task was opened from: a save as the pane changes to
     /// another list still goes there.
     private let openedListID: String?
@@ -110,7 +115,17 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     private(set) weak var backButton: NSButton?
     /// Internal so tests can press it and check where it sits.
     private(set) weak var deleteButton: NSButton?
-    private(set) weak var doneButton: NSButton?
+    /// The task's own circle, beside its title.
+    private(set) weak var doneCircle: NSButton?
+    /// What the circle shows while a tap is being saved; nil is the task's own
+    /// state. The count tells an older tap that a newer one has taken over.
+    private var tappedCompletion: Bool?
+    private var tapCount = 0
+    /// The open subtasks that were ticked with the task here.
+    private var tickedWithTask: [String] = []
+    /// The last save of a tap on the circle, which its tick waits for; false
+    /// when Google refused it.
+    private var savingEdits: Task<Bool, Never>?
     /// The notes box's wanted height; View mode fits it to the notes.
     private(set) var notesHeightConstraint: NSLayoutConstraint?
     private let appStateObserver = TaskMenuAppStateObserver()
@@ -145,7 +160,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         self.formatsMarkdown = appState.markdownNotesEnabled
         self.textScale = CGFloat(appState.taskTextScale)
         self.notesSource = task.notes ?? ""
-        self.onDismiss = onDismiss
+        closeEditor = onDismiss
         linkOpener = .system(alerts: appState.alerts)
         super.init(nibName: nil, bundle: nil)
     }
@@ -214,7 +229,14 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
             closeCalendar()
             return
         }
-        onDismiss()
+        guard hasChangesToDrop else {
+            onDismiss()
+            return
+        }
+        appState.alerts.confirmDiscard(TaskDetailEditing.discardAlert()) { [weak self] in
+            guard let self, !hasLeft else { return }
+            onDismiss()
+        }
     }
 
     /// Opens a link clicked in the notes (or pressed with VoiceOver), asking
@@ -249,15 +271,36 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         TaskMenuAppKit.pin(
             stack,
             to: container,
-            insets: NSEdgeInsets(top: 9, left: 10, bottom: 8, right: 10)
+            // × is only about 10 pt wide. Its button takes some of the left
+            // margin, for a bigger click area.
+            insets: NSEdgeInsets(top: 9, left: backTitle == nil ? 4 : 10, bottom: 8, right: 10)
         )
 
-        let backButton = TaskMenuActionButton(title: backTitle ?? appState.paneTitle(pane), symbolName: "chevron.left", pointSize: 12, weight: .medium, accessibilityDescription: "Back") { [weak self] in
-            self?.onDismiss()
+        // Not a checkmark or "Done": that would look like marking the task done.
+        let backButton = TaskMenuActionButton(
+            title: backTitle ?? "",
+            symbolName: backTitle == nil ? "xmark" : "chevron.left",
+            pointSize: 12,
+            weight: .medium,
+            accessibilityDescription: backTitle == nil ? "Close" : "Back"
+        ) { [weak self] in
+            self?.saveAndClose()
         }
-        backButton.imagePosition = .imageLeading
+        if let backTitle {
+            backButton.imagePosition = .imageLeading
+            backButton.toolTip = backTitle
+            backButton.setAccessibilityLabel("Back to \(backTitle)")
+        } else {
+            backButton.imagePosition = .imageOnly
+            backButton.toolTip = "Save and close"
+            backButton.setAccessibilityLabel("Close")
+            NSLayoutConstraint.activate([
+                backButton.widthAnchor.constraint(equalToConstant: 22),
+                backButton.heightAnchor.constraint(equalToConstant: 22)
+            ])
+        }
         backButton.contentTintColor = .controlAccentColor
-        // Keep long list names from colliding with the centered title.
+        // Keep a long parent title from colliding with the centered title.
         backButton.cell?.lineBreakMode = .byTruncatingTail
         backButton.widthAnchor.constraint(lessThanOrEqualToConstant: 110).isActive = true
         stack.addArrangedSubview(backButton)
@@ -265,8 +308,8 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
 
         stack.addArrangedSubview(TaskMenuAppKit.spacer())
 
-        // An icon, because the 320 pt header also holds Back, the View / Edit
-        // switch and Done. It sits right beside Done, so it asks first.
+        // An icon, because the 320 pt header also holds × or Back and the
+        // View / Edit switch.
         let deleteButton = TaskMenuActionButton(
             symbolName: "trash",
             pointSize: 13,
@@ -282,12 +325,6 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         ])
         stack.addArrangedSubview(deleteButton)
         self.deleteButton = deleteButton
-
-        let doneButton = NSButton(title: "Done", target: self, action: #selector(saveTask))
-        doneButton.bezelStyle = .rounded
-        doneButton.controlSize = .small
-        stack.addArrangedSubview(doneButton)
-        self.doneButton = doneButton
 
         guard formatsMarkdown else {
             let title = TaskMenuAppKit.label(
@@ -436,7 +473,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         )
 
         configureTitleField()
-        var fields: [NSView] = [titleField, notesFieldContainer(), metaGroup()]
+        var fields: [NSView] = [titleRow(), notesFieldContainer(), metaGroup()]
         fields.forEach(stack.addArrangedSubview)
 
         if task.parent == nil {
@@ -481,6 +518,131 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         // Grows with the title, so it keeps its own height over the stack's.
         titleField.setContentHuggingPriority(.required, for: .vertical)
         titleField.setContentCompressionResistancePriority(.required, for: .vertical)
+        // Takes the width the circle leaves.
+        titleField.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    }
+
+    /// The task's circle and its title, as in the list.
+    private func titleRow() -> NSView {
+        let circle = TaskMenuActionButton { [weak self] in self?.toggleDone() }
+        circle.imagePosition = .imageOnly
+        circle.usesPointingHandCursor = true
+        let size = circle.widthAnchor.constraint(equalToConstant: Self.circleSize * textScale)
+        NSLayoutConstraint.activate([size, circle.heightAnchor.constraint(equalTo: circle.widthAnchor)])
+        circleSizeConstraint = size
+        textScaleUpdates.append { [weak self] _ in self?.renderCompletion() }
+        doneCircle = circle
+        let row = NSStackView(views: [circle, titleField])
+        row.orientation = .horizontal
+        // On the first line of a title that wraps.
+        row.alignment = .top
+        row.spacing = 6
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.setContentHuggingPriority(.required, for: .vertical)
+        renderCompletion()
+        return row
+    }
+
+    private static let circleSize: CGFloat = 22
+    private var circleSizeConstraint: NSLayoutConstraint?
+
+    private var showsCompleted: Bool { tappedCompletion ?? task.isCompleted }
+
+    private func renderCompletion() {
+        guard let doneCircle else { return }
+        let isDone = showsCompleted
+        let label = isDone ? "Mark incomplete" : "Mark complete"
+        doneCircle.image = TaskMenuAppKit.symbol(
+            isDone ? "checkmark.circle.fill" : "circle", pointSize: 16 * textScale, weight: .regular,
+            accessibilityDescription: label
+        )
+        doneCircle.contentTintColor = isDone ? .controlAccentColor : .secondaryLabelColor
+        doneCircle.toolTip = label
+        doneCircle.setAccessibilityLabel(label)
+        circleSizeConstraint?.constant = Self.circleSize * textScale
+        titleField.isCrossedOut = isDone
+    }
+
+    // MARK: - Marking the open task done
+
+    /// The circle: saves what is typed, then ticks or unticks the task, and
+    /// stays open. Unticking undoes a tick made here, with the subtasks it
+    /// ticked. Internal so tests can press it.
+    func toggleDone() {
+        guard !isClosing else { return }
+        closeCalendar()
+        tappedCompletion = !showsCompleted
+        tapCount += 1
+        let tap = tapCount
+        renderCompletion()
+        saveAndStayOpen()
+        Task {
+            let isSaved = await savingEdits?.value ?? true
+            // A later tap does what is left to do.
+            guard tap == tapCount else { return }
+            if isSaved, let completed = tappedCompletion { await setCompleted(completed) }
+            guard tap == tapCount else { return }
+            tappedCompletion = nil
+            syncTaskFromAppState()
+            renderCompletion()
+        }
+    }
+
+    private func setCompleted(_ completed: Bool) async {
+        let task = liveTask ?? task
+        guard task.isCompleted != completed else { return }
+        let subtasks = liveListTasks.filter { $0.parent == task.id }
+        var changed = [task]
+        if completed {
+            tickedWithTask = subtasks.filter { !$0.isCompleted }.map(\.id)
+        } else {
+            let ticked = Set(tickedWithTask.map { appState.adoptedTaskIDs[$0] ?? $0 })
+            changed += subtasks.filter { $0.isCompleted && ticked.contains($0.id) }
+            tickedWithTask = []
+        }
+        let toggles = changed.map { task in
+            Task { [appState, pane, listID = liveListID] in
+                await appState.toggleTask(task, in: pane, listID: listID)
+            }
+        }
+        for toggle in toggles { await toggle.value }
+    }
+
+    /// The open task's list, also where a view no longer shows the task.
+    private var liveListID: String? { openedListID.map { appState.adoptedListIDs[$0] ?? $0 } }
+    private var liveListTasks: [TaskItem] { liveListID.map { appState.tasks(in: $0) } ?? pane.tasks }
+    private var liveTask: TaskItem? {
+        let id = appState.adoptedTaskIDs[task.id] ?? task.id
+        return liveListTasks.first { $0.id == id }
+    }
+
+    /// Saves what is typed, for a tap on the circle or before closing. From
+    /// here on it counts as saved, so what is typed next is told apart. If
+    /// Google refuses the save, nothing is saved and the fields count as
+    /// unsaved again.
+    private func saveAndStayOpen(evenIfUnchanged: Bool = false) {
+        guard evenIfUnchanged || hasUnsavedChanges else { return }
+        let edited = editedTaskFromFields()
+        let changesDeadline = changesDeadline
+        let unsaved = (task: openedTask, deadline: originalDeadline)
+        openedTask = edited
+        originalDeadline = deadlineField.date
+        savingEdits = Task { [earlier = savingEdits] in
+            // The fields went back to unsaved with the earlier edit.
+            guard await earlier?.value ?? true else { return false }
+            let outcome = await appState.updateTask(
+                edited, openedAs: unsaved.task, changesDeadline: changesDeadline, in: pane, openedInListID: openedListID
+            )
+            guard isRefused(outcome) else { return true }
+            guard !hasLeft else {
+                if outcome == .deadlineRefused { await saveWithoutDeadline(edited, openedAs: unsaved.task) }
+                return true
+            }
+            savingEdits = nil
+            (openedTask, originalDeadline) = (unsaved.task, unsaved.deadline)
+            return false
+        }
     }
 
     private func notesFieldContainer() -> NSView {
@@ -632,25 +794,20 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         moveTask(toList: listID)
     }
 
-    /// Saves pending edits the way "Done" would, then moves the task and pops
+    /// Saves pending edits the way × does, then moves the task and pops
     /// back to the list. Internal so tests can drive it without a menu.
     func moveTask(toList destinationListID: String) {
         closeCalendar()
+        let addingSubtask = addSubtask()
         let edited = editedTaskFromFields()
-        let hasUnsavedEdits = !PendingEditQueue.hasSameFields(edited, openedTask)
+        saveAndStayOpen()
         isClosing = true
-        Task { [appState, pane, onDismiss, changesDeadline, openedTask] in
-            if hasUnsavedEdits {
-                let outcome = await appState.updateTask(
-                    edited,
-                    openedAs: openedTask,
-                    changesDeadline: changesDeadline,
-                    in: pane
-                )
-                if outcome == .deadlineRefused {
-                    self.keepEditingAfterRefusedDeadline()
-                    return
-                }
+        Task { [appState, pane] in
+            // The move takes the task and its subtasks as they are by then.
+            await addingSubtask?.value
+            guard await savingEdits?.value ?? true else {
+                keepEditingAfterRefusal()
+                return
             }
             await appState.moveTask(edited, toList: destinationListID, from: pane)
             onDismiss()
@@ -804,7 +961,14 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
                 self?.addSubtask()
             }
             addSubtaskField.onEscape = { [weak self] in
-                self?.closeAddSubtaskField()
+                guard let self else { return }
+                guard hasTypedSubtask else {
+                    closeAddSubtaskField()
+                    return
+                }
+                appState.alerts.confirmDiscard(.discardSubtask) { [weak self] in
+                    self?.closeAddSubtaskField()
+                }
             }
             focusAddSubtaskFieldIfNeeded()
             return paddedRow(stack)
@@ -947,8 +1111,11 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
     }
 
     private func syncTaskFromAppState() {
-        guard let updated = appState.siblingTasks(ofTaskID: task.id, in: pane).first(where: { $0.id == task.id }) else { return }
+        guard let updated = appState.siblingTasks(ofTaskID: task.id, in: pane).first(where: { $0.id == task.id })
+            ?? liveTask
+        else { return }
         task = updated
+        renderCompletion()
     }
 
     private func configureDateFields() {
@@ -995,9 +1162,19 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         TaskDetailDeadline.isChanged(from: originalDeadline, to: deadlineField.date)
     }
 
-    /// Google refused the deadline, and the error strip says why: nothing was
+    /// Whether Google turned the save down, so that closing would lose it. Not
+    /// for a task that is gone, or after signing out.
+    private func isRefused(_ outcome: TaskSaveOutcome) -> Bool {
+        switch outcome {
+        case .saved: false
+        case .deadlineRefused: true
+        case .failed: appState.isSignedIn && liveTask != nil
+        }
+    }
+
+    /// Google refused the save, and the error strip says why: nothing was
     /// saved, so the editor stays open with every edit in it.
-    private func keepEditingAfterRefusedDeadline() {
+    private func keepEditingAfterRefusal() {
         isClosing = false
         isClosingFromReturn = false
         // A move that was waiting for the save did not happen.
@@ -1008,7 +1185,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
     }
 
-    /// The task as "Done" would save it: as it was opened, with the title,
+    /// The task as × would save it: as it was opened, with the title,
     /// notes, and dates in the fields. Shared by save and move so the two
     /// cannot drift.
     private func editedTaskFromFields() -> TaskItem {
@@ -1030,7 +1207,7 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         return edited
     }
 
-    /// The title stays one paragraph (#33): Return is Done, and the
+    /// The title stays one paragraph (#33): Return saves and closes, and the
     /// line-break commands that would put a newline in it do nothing.
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         guard control === titleField else { return false }
@@ -1052,49 +1229,98 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         }
     }
 
-    /// Internal so tests can save without clicking Done. Does nothing once
-    /// Done, Return, Delete or a move has started closing the editor, so a
+    /// Internal so tests can save without clicking ×. Does nothing once
+    /// ×, Return, Delete or a move has started closing the editor, so a
     /// second press never sends a second, out-of-order save.
     @objc func saveTask() {
         guard !isClosing else { return }
-        let updatedTask = editedTaskFromFields()
+        addSubtask()
         isClosing = true
-        Task { [appState, pane, onDismiss, changesDeadline, openedTask, openedListID] in
-            let outcome = await appState.updateTask(
-                updatedTask,
-                openedAs: openedTask,
-                changesDeadline: changesDeadline,
-                in: pane,
-                openedInListID: openedListID
-            )
-            if outcome == .deadlineRefused {
-                self.keepEditingAfterRefusedDeadline()
-                return
+        saveAndStayOpen(evenIfUnchanged: true)
+        Task {
+            while true {
+                guard await savingEdits?.value ?? true else {
+                    if hasLeft { onDismiss() } else { keepEditingAfterRefusal() }
+                    return
+                }
+                // Typed while that was being saved.
+                guard !hasLeft, hasUnsavedChanges || hasTypedSubtask else { break }
+                guard appState.alerts.current != TaskDetailEditing.discardAlert() else {
+                    // Escape is asking about it: the answer decides.
+                    isClosing = false
+                    isClosingFromReturn = false
+                    return
+                }
+                addSubtask()
+                saveAndStayOpen()
             }
             onDismiss()
         }
     }
 
+    /// After Google refused the deadline of an editor that is gone: nothing is
+    /// left to come back to, so the rest of the edit is saved without it. The
+    /// error strip says why it is missing.
+    private func saveWithoutDeadline(_ edited: TaskItem, openedAs opened: TaskItem) async {
+        var rest = edited
+        rest.deadline = opened.deadline
+        await appState.updateTask(
+            rest, openedAs: opened, in: pane, openedInListID: openedListID, keepsDeadlineRefusal: true
+        )
+    }
+
+    private func onDismiss() {
+        isDismissed = true
+        closeEditor()
+    }
+
+    override func removeFromParent() {
+        wasRemoved = true
+        super.removeFromParent()
+    }
+
+    private var hasUnsavedChanges: Bool {
+        changesDeadline || !PendingEditQueue.hasSameFields(editedTaskFromFields(), openedTask)
+    }
+
+    /// Whether Escape would drop something typed here.
+    private var hasChangesToDrop: Bool { hasUnsavedChanges || hasTypedSubtask }
+
+    private var hasTypedSubtask: Bool {
+        addSubtaskField?.stringValue.contains { !$0.isWhitespace } == true
+    }
+
+    /// × and Back: saves, a subtask still being typed too, and closes.
+    func saveAndClose() {
+        closeCalendar()
+        guard !isClosing else {
+            // Pressed again while it saves: the save goes on without the
+            // editor, with what was typed meanwhile.
+            saveIfEdited()
+            onDismiss()
+            return
+        }
+        addSubtask()
+        if hasUnsavedChanges { saveTask() } else { onDismiss() }
+    }
+
     /// Saves typed changes as the editor goes away for a clicked reminder.
-    /// Does nothing when nothing changed, or once Done, Delete or a move is
-    /// under way.
+    /// Does nothing when nothing changed, or once the task is being deleted.
     func saveIfEdited() {
-        guard !isClosing else { return }
+        guard !isDeleting else { return }
+        addSubtask()
+        guard hasUnsavedChanges else { return }
         let edited = editedTaskFromFields()
-        guard changesDeadline || !PendingEditQueue.hasSameFields(edited, openedTask) else { return }
-        isClosing = true
-        Task { [appState, pane, changesDeadline, openedTask, openedListID] in
+        let changesDeadline = changesDeadline
+        let opened = openedTask
+        openedTask = edited
+        originalDeadline = deadlineField.date
+        Task { [appState, pane, openedListID, savingEdits] in
+            _ = await savingEdits?.value
             let outcome = await appState.updateTask(
-                edited, openedAs: openedTask, changesDeadline: changesDeadline, in: pane, openedInListID: openedListID
+                edited, openedAs: opened, changesDeadline: changesDeadline, in: pane, openedInListID: openedListID
             )
-            guard outcome == .deadlineRefused else { return }
-            // Nothing is left to come back to: save the rest of the edit
-            // without the deadline. The error strip says why it is missing.
-            var rest = edited
-            rest.deadline = openedTask.deadline
-            await appState.updateTask(
-                rest, openedAs: openedTask, in: pane, openedInListID: openedListID, keepsDeadlineRefusal: true
-            )
+            if outcome == .deadlineRefused { await saveWithoutDeadline(edited, openedAs: opened) }
         }
     }
 
@@ -1122,19 +1348,21 @@ final class TaskDetailAppKitViewController: NSViewController, NSTextViewDelegate
         guard !isClosing else { return }
         let task = task
         isClosing = true
-        Task { [appState, pane, onDismiss] in
+        isDeleting = true
+        Task { [appState, pane] in
             await appState.deleteTask(task, in: pane)
             onDismiss()
         }
     }
 
-    private func addSubtask() {
-        guard let field = addSubtaskField else { return }
+    @discardableResult
+    private func addSubtask() -> Task<Void, Never>? {
+        guard let field = addSubtaskField else { return nil }
         let title = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return }
+        guard !title.isEmpty else { return nil }
         field.stringValue = ""
-        Task { [appState, pane, task] in
-            await appState.addSubtask(title: title, parentId: task.id, in: pane)
+        return Task { [appState, pane, task] in
+            _ = await appState.addSubtask(title: title, parentId: task.id, in: pane)
         }
     }
 }
@@ -1454,6 +1682,13 @@ enum TaskDetailEditing {
             title: title.isEmpty ? "Delete this task?" : "Delete “\(title)”?",
             message: subtasks + noUndo,
             buttons: [.cancel, InAppAlert.Button(title: "Delete", role: .destructive)]
+        )
+    }
+
+    static func discardAlert() -> InAppAlert {
+        .discard(
+            title: "Discard your changes?",
+            message: "What you changed in this task since it was last saved will be lost."
         )
     }
 

@@ -242,7 +242,8 @@ struct TaskListScreen: View {
             }
         } else if edit != nil {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Done", systemImage: "checkmark") { endEditing() }
+                // Not a checkmark: that would look like marking the task done.
+                Button("Hide Keyboard", systemImage: "keyboard.chevron.compact.down") { endEditing() }
             }
         } else {
             ToolbarItem(placement: .primaryAction) {
@@ -538,8 +539,14 @@ struct TaskListScreen: View {
         }
     }
 
+    /// In the row being typed in, this also saves the text and ends the typing.
     private func toggle(_ task: TaskItem) {
-        tickPause.toggle(task, in: state, pane: pane, showsCompleted: showsCompleted)
+        var saved: TaskItem?
+        if let edit, edit.edits(task.id, in: state) {
+            self.edit = nil
+            saved = edit.editor.save(in: state)
+        }
+        tickPause.toggle(task, in: state, pane: pane, showsCompleted: showsCompleted, saved: saved)
     }
 
     // MARK: - Headers
