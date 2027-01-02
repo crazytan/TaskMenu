@@ -58,6 +58,16 @@ final class IOSInlineEditTests: XCTestCase {
         XCTAssertEqual(edit.addedCount, 1, "the list scrolls to the row again")
     }
 
+    /// Nothing can ask as the row goes away, so the notes are not dropped.
+    func testNotesWithoutATitleAreKeptUnderTheirFirstLine() async throws {
+        await start()
+        let edit = try newEdit()
+        edit.editor.notes = "\n  Bring the keys\nand the card"
+        XCTAssertTrue(edit.save(in: state, isLast: true))
+        let task = try XCTUnwrap(state.tasks.first { $0.title == "Bring the keys" })
+        XCTAssertEqual(task.notes, "\n  Bring the keys\nand the card")
+    }
+
     func testAnEmptyRowAddsNothing() async throws {
         await start()
         let before = state.tasks

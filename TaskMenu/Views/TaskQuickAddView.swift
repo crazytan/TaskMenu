@@ -12,6 +12,8 @@ struct TaskQuickAddDraft: Equatable {
 final class TaskQuickAddView: NSView {
     var onCommit: ((TaskQuickAddDraft) -> Void)?
     var onEscapeWithEmptyField: (() -> Void)?
+    /// Asks before something typed is dropped; unset, it is dropped at once.
+    var confirmDiscard: AlertService.ConfirmDiscard = { _, discard in discard() }
     /// The view the calendar opens over: the whole list page, not this row.
     var calendarHost: (() -> NSView?)?
 
@@ -155,8 +157,10 @@ final class TaskQuickAddView: NSView {
     private func handleEscape() {
         if isEmpty {
             onEscapeWithEmptyField?()
-        } else {
+        } else if dueDate == nil, field.stringValue.allSatisfy(\.isWhitespace) {
             clear()
+        } else {
+            confirmDiscard(.discardNewTask) { [weak self] in self?.clear() }
         }
     }
 

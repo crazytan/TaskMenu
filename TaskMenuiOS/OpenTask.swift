@@ -10,6 +10,8 @@ final class TaskDraft {
     /// The notes as typed instead of formatted.
     var editsNotes: Bool
     fileprivate(set) var isClosed = false
+    /// The open subtasks that were ticked with the task.
+    @ObservationIgnored private var tickedWithTask: [String] = []
 
     init(task: TaskItem, listID: String) {
         editor = TaskEditor(task: task, listID: listID)
@@ -24,6 +26,29 @@ final class TaskDraft {
         guard addsSubtask else { return }
         editor.addSubtask(newSubtask, in: state)
         newSubtask = ""
+    }
+
+    /// The circle of the open task: saves what is typed, then ticks or unticks
+    /// `task`. Unticking undoes a tick made here, with the subtasks it ticked.
+    /// A subtask title still being typed stays where it is.
+    func toggleDone(_ task: TaskItem, listID: String, in state: AppState, pane: TaskListPane) {
+        let saved = editor.save(in: state)
+        let task = state.currentTask(task.id, inList: listID) ?? task
+        let subtasks = state.subtasks(of: task.id, inList: state.adoptedListIDs[listID] ?? listID)
+        var changed = [task]
+        if task.isCompleted {
+            let ticked = Set(tickedWithTask.map { state.adoptedTaskIDs[$0] ?? $0 })
+            changed += subtasks.filter { $0.isCompleted && ticked.contains($0.id) }
+            tickedWithTask = []
+        } else {
+            tickedWithTask = subtasks.filter { !$0.isCompleted }.map(\.id)
+        }
+        for task in changed {
+            Task {
+                await state.finishSaving(saved)
+                await state.toggleTask(task, in: pane, listID: listID)
+            }
+        }
     }
 }
 

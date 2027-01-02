@@ -234,8 +234,11 @@ final class TaskListAppKitViewController: NSViewController {
         super.viewDidDisappear()
         contentView.forgetOlderCompleted()
         quickAddView.closeCalendar()
-        closeNewListComposer()
-        closeRenameField()
+        // A name being typed is still there when the popover opens again.
+        if !headerView.hasTypedName {
+            closeNewListComposer()
+            closeRenameField()
+        }
         closeDeleteQuestion()
         // Or the question would wait for the next time the popover opens.
         deletionRequestID = nil
@@ -266,6 +269,12 @@ final class TaskListAppKitViewController: NSViewController {
         headerView.onTogglePin = { [appState] in
             appState.togglePopoverPin()
         }
+        let confirmDiscard: AlertService.ConfirmDiscard = { [appState] question, discard in
+            appState.alerts.confirmDiscard(question, discard: discard)
+        }
+        headerView.confirmDiscard = confirmDiscard
+        quickAddView.confirmDiscard = confirmDiscard
+        contentView.confirmDiscard = confirmDiscard
         headerView.onBeginNewList = { [weak self] in
             self?.openNewListComposer()
         }
@@ -522,7 +531,7 @@ final class TaskListAppKitViewController: NSViewController {
     }
 
     /// Shows a subtask's editor over its parent's editor (#15), with the
-    /// same slide as list to editor. Back or Done on it returns to the
+    /// same slide as list to editor. Back on it returns to the
     /// parent's editor, not the list.
     private func presentSubtaskDetail(for child: TaskItem) {
         guard let parentDetail = detailController,

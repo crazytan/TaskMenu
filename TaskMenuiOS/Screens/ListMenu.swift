@@ -44,11 +44,12 @@ struct ListMenu: View {
                 }
             }
         }
-        .holdsLayout(while: renames || deletion != nil)
-        .alert("Rename List", isPresented: $renames, presenting: listToRename) { list in
-            TextField("Name", text: $newTitle)
-            Button("Cancel", role: .cancel) {}
-            Button("Rename") { Task { await state.renameTaskList(list.id, to: newTitle) } }
+        .holdsLayout(while: deletion != nil)
+        .nameAlert(
+            "Rename List", isPresented: $renames, name: $newTitle, oldName: listToRename?.title ?? "", action: "Rename"
+        ) {
+            guard let listToRename else { return }
+            Task { await state.renameTaskList(listToRename.id, to: newTitle) }
         }
         .alert(
             deletion.map { TaskListManagementPresentation.deleteAlert(for: $0).title } ?? "",
@@ -60,6 +61,49 @@ struct ListMenu: View {
         } message: { summary in
             Text(TaskListManagementPresentation.deleteAlert(for: summary).message)
         }
+    }
+}
+
+/// Asks for a list's name. Cancel asks once more before it drops one typed.
+private struct NameAlert: ViewModifier {
+    let title: LocalizedStringKey
+    @Binding var isPresented: Bool
+    @Binding var name: String
+    let oldName: String
+    let action: LocalizedStringKey
+    let save: () -> Void
+    @State private var asksToDiscard = false
+
+    private var question: InAppAlert { .discardListName }
+
+    func body(content: Content) -> some View {
+        content
+            .holdsLayout(while: isPresented || asksToDiscard)
+            .alert(title, isPresented: $isPresented) {
+                TextField("Name", text: $name)
+                Button("Cancel", role: .cancel) {
+                    let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    asksToDiscard = !typed.isEmpty && typed != oldName
+                }
+                Button(action, action: save)
+            }
+            .alert(question.title, isPresented: $asksToDiscard) {
+                Button("Keep Editing", role: .cancel) { isPresented = true }
+                Button("Discard", role: .destructive) {}
+            } message: {
+                Text(question.message)
+            }
+    }
+}
+
+extension View {
+    func nameAlert(
+        _ title: LocalizedStringKey, isPresented: Binding<Bool>, name: Binding<String>, oldName: String = "",
+        action: LocalizedStringKey, save: @escaping () -> Void
+    ) -> some View {
+        modifier(NameAlert(
+            title: title, isPresented: isPresented, name: name, oldName: oldName, action: action, save: save
+        ))
     }
 }
 

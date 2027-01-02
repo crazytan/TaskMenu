@@ -338,6 +338,7 @@ final class TaskDeadlineTests: XCTestCase {
 
             if leave == "back" {
                 editor.cancelOperation(nil)
+                state.alerts.answer(try XCTUnwrap(state.alerts.current?.buttons.last))
                 list.presentTaskDetail(for: other)
                 XCTAssertEqual(list.detailController?.taskID, "t2")
             } else {
