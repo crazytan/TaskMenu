@@ -87,6 +87,9 @@ struct TaskDetailScreen: View {
     let close: () -> Void
     @State private var confirmsDeletion = false
     @State private var focusesNotes = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// As wide as the circles of the subtasks above.
+    @ScaledMetric(relativeTo: .body) private var markWidth: CGFloat = 28
     @FocusState private var isAddingSubtask: Bool
 
     private var editor: TaskEditor { draft.editor }
@@ -195,7 +198,7 @@ struct TaskDetailScreen: View {
     private func valueRow(_ title: LocalizedStringKey, _ symbol: String, _ value: String) -> some View {
         LabeledContent {
             HStack(spacing: 6) {
-                Text(value).lineLimit(1)
+                Text(value).lineLimit(typeSize.isAccessibilitySize ? nil : 1).multilineTextAlignment(.leading)
                 Image(systemName: "chevron.up.chevron.down").imageScale(.small).accessibilityHidden(true)
             }
         } label: {
@@ -230,7 +233,11 @@ struct TaskDetailScreen: View {
         let title = state.taskLists.first { $0.id == listID }.map(state.titleWithAccount(of:)) ?? ""
         let destinations = state.moveDestinationLists(for: task, in: pane)
         if destinations.isEmpty {
-            LabeledContent { Text(title).lineLimit(1) } label: { rowLabel("List", "list.bullet") }
+            LabeledContent {
+                Text(title).lineLimit(typeSize.isAccessibilitySize ? nil : 1).multilineTextAlignment(.leading)
+            } label: {
+                rowLabel("List", "list.bullet")
+            }
         } else {
             Menu {
                 ForEach(destinations) { list in
@@ -267,8 +274,11 @@ struct TaskDetailScreen: View {
                 }
             }
             HStack(spacing: TaskRowMetrics.spacing) {
-                Image(systemName: "plus").foregroundStyle(.tint).frame(width: 28, alignment: .leading)
-                    .accessibilityHidden(true)
+                // At the largest text sizes the line needs all the room.
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: "plus").foregroundStyle(.tint).frame(width: markWidth, alignment: .leading)
+                        .accessibilityHidden(true)
+                }
                 TextField("Add Subtask", text: $draft.newSubtask, prompt: Text("Add Subtask").foregroundStyle(.tint))
                     .focused($isAddingSubtask)
                     .submitLabel(.next)
