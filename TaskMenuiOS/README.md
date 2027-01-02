@@ -22,12 +22,12 @@ It signs in with Google, shows the lists of every account, the tasks of one list
 - `TaskListRow.swift` - a row among the open tasks: a task, or the new one being typed.
 - `InlineEdit.swift` - the row being typed in: an existing task, or a new one with its list, parent, dates and notes.
 - `TaskEditor.swift` - the fields of one task while they are edited and how they are saved, and the lookups of a task that may have moved or got its real ID meanwhile.
-- `OpenTask.swift` - the open task's draft and when it is saved.
+- `OpenTask.swift` - the open task's draft and when it is saved, and the subtask pages open over it.
 - `TaskLinks.swift` - web and email addresses in titles and plain notes, found by the Mac's `taskTextLinks`. In the list a tap on one opens it (`TaskRowText.linksTitle`); the open task lists its title's links in rows of their own.
 - `MarkdownText.swift` - Markdown notes as SwiftUI text: the blocks of the formatted view and the preview line, on the shared parser and preview rules.
 - `TaskDragging.swift` - `taskDropDestination`: a drop in the flat list of rows as a parent and a sibling.
 - `TickPause.swift` - keeps the rows of the task list still for half a second after a tap on a circle; a second tap in that time undoes the first.
-- `MainLayout.swift` - which of the three layouts fits the window, the sizes of two panes (`PaneSplit`), and `LayoutHold`, which keeps the layout while a sheet is open.
+- `MainLayout.swift` - which of the three layouts fits the window, whether the details get a panel, the sizes of two panes (`PaneSplit`), and `LayoutHold`, which keeps the layout while a sheet is open.
 - `TaskPicks.swift` - the tasks picked in Select Tasks, or the one the arrow keys are on.
 - `KeyCommands.swift` - the keys of a hardware keyboard: `KeyCommands` carries a key to the screen that acts on it, `TaskCommands` are those in the app's menus, `KeyCatcher` gets the others.
 - `TouchWatcher.swift` - tells which of two lists was touched last, without taking the touch.
@@ -51,7 +51,8 @@ It signs in with Google, shows the lists of every account, the tasks of one list
 - `TaskEditor` changes only the fields the user changed, on top of the task as it is by then, in whichever list it is by then. It saves through `AppState.saveEdit`, so the change is on disk at once and a refusal waits for review.
 - New tasks go last, and in a list that ends with a task the new row can be indented under it. Google puts new tasks first, so `AppState.saveNewTask` queues the creation and a move. Under another sort, and in the demo, the task shows where the sort or Google puts it.
 - A swipe alone changes nothing: its button has to be tapped, and Delete asks. To the right are Indent and Outdent, to the left Details and Delete.
-- Details is a sheet on iPhone and a popover at the row on iPad (`presentationCompactAdaptation(.sheet)`). It opens from a swipe, the row menu, the info button of the row being typed in, or a search result on the first screen. On iPad every row has an ⓘ for it.
+- Details is a sheet on iPhone. On iPad with one list it is a panel on the right while the list keeps its minimum width (`MainLayout.hasRoomForDetailsPanel`), also upright; otherwise, and with two lists, a popover at the row (`presentationCompactAdaptation(.sheet)`). It opens from a swipe, the row menu, the info button of the row being typed in, or a search result on the first screen. On iPad every row has an ⓘ for it.
+- The list stays in use beside the panel. The open task's row is marked, its ⓘ, a search result, a reminder or Return on another task shows that one instead, and what was typed is saved. A touch of the lists saves it too, and a touch of the panel ends the typing in the list (`TouchWatcher`). The checkmark, Esc, Select Tasks and another list close the panel. In a window without room for the sidebar, the list and the panel, the sidebar slides over the list while the panel is open. Unlike the popover it does not hold the layout: a window that gets too narrow turns it into the popover, with the same draft and subtask page, but without the keyboard.
 - `TaskDetailScreen` has no Cancel. `OpenTask` saves on Done, when the task is closed and when the app leaves the foreground, through `AppState.saveEdit`, so the change is on disk at once. A subtask title still in the field is added too, but not when the app is only inactive (Control Center, the app switcher). Anything that moves or deletes tasks, or opens Settings, first calls `OpenTask.save`.
 - Notes open formatted, a tap on them starts the typing, and a task without notes opens ready to type. Ticking a checklist box saves at once. With "Format notes as Markdown" off there is only the plain field, without format buttons.
 - `NotesField` is a `UITextView`, because SwiftUI's fields tell the selection only from iOS 18 on. It grows with its text and does not scroll, so it scrolls the form to the cursor itself.

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The lists and the tasks of one of them, laid out as `MainLayout` says. A
-/// task's details open over them.
+/// task's details open over them, or on iPad beside them where there is room.
 struct MainView: View {
     let state: AppState
     let openRequests: OpenRequests
@@ -32,6 +32,14 @@ struct MainView: View {
     @Environment(KeyCommands.self) private var keys: KeyCommands?
     /// The layout on screen; nil until the first one is chosen.
     @State private var heldLayout: MainLayout?
+    /// Whether that one has the details in a panel; nil until the window has a
+    /// size.
+    @State private var heldDetailsPanel: Bool?
+    /// Goes up with every touch in the panel, which ends the typing in the list.
+    @State private var panelTouches = 0
+    /// Whether the last touch was there, so what is typed now is too.
+    @State private var isPanelInUse = false
+    @Environment(\.accessibilityReduceMotion) private var reducesMotion
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
     @State private var windowSize = CGSize.zero
     @State private var columnVisibility = NavigationSplitViewVisibility.automatic
@@ -67,7 +75,7 @@ struct MainView: View {
             switch layout {
             case .stack: stack
             case .pair: pair
-            case .panes: panes
+            case .panes: panesAndDetails
             }
         }
     }
@@ -95,7 +103,10 @@ struct MainView: View {
             .onChange(of: hasRoomForSidebar, initial: true) { _, hasRoom in
                 columnVisibility = hasRoom ? .all : .detailOnly
             }
+            .onChange(of: fitsSidebar) { if !fitsSidebar { columnVisibility = .detailOnly } }
             .onChange(of: fittingLayout, initial: true) { adoptLayout() }
+            .onChange(of: fitsDetailsPanel, initial: true) { adoptLayout() }
+            .onChange(of: windowSize) { adoptLayout() }
             .onChange(of: hasRoomForTwoLists) { state.hasRoomForSecondaryPane = hasRoomForTwoLists }
             // Also for a window that is narrow from the start.
             .onChange(of: windowSize) { state.hasRoomForSecondaryPane = hasRoomForTwoLists }
@@ -133,7 +144,7 @@ struct MainView: View {
                 }
                 if layout == .stack { compactColumn = .detail }
                 // It covers most of the list.
-                if layout == .panes, !hasRoomForSidebar { columnVisibility = .detailOnly }
+                if layout == .panes, !fitsSidebar { columnVisibility = .detailOnly }
                 guard selection != shown else {
                     // Coming back to the same list: a search typed there is over.
                     if previous == nil { state.primaryPane.searchText = "" }
@@ -199,24 +210,87 @@ struct MainView: View {
         )
     }
 
+    private var isPanelOpen: Bool { heldDetailsPanel == true && selectedTaskID != nil }
+
+    /// Whether the sidebar is beside the tasks. With an open panel it slides
+    /// over them in a window without room for all three.
+    private var fitsSidebar: Bool {
+        hasRoomForSidebar && (!isPanelOpen || showsTwoLists || fittingLayout.hasRoomForDetailsPanel(
+            in: windowSize, sidebarWidth: Self.sidebarWidth
+        ))
+    }
+
+    /// The part of the window the sidebar takes from the tasks.
+    private var sidebarWidthBesideTasks: CGFloat {
+        fitsSidebar && columnVisibility != .detailOnly ? Self.sidebarWidth : 0
+    }
+
+    /// By itself the split view wants more room for a list than it has beside a
+    /// second one or the details, and puts the sidebar over it. Where it
+    /// should, as upright, the list asks for all the room: else the sidebar
+    /// would come back by itself when the details close.
+    private var minListColumnWidth: CGFloat {
+        guard !fitsSidebar, !showsTwoLists else { return PaneSplit.minListWidth }
+        return max(windowSize.width - (panelTaskID == nil ? 0 : MainLayout.detailsPanelWidth), PaneSplit.minListWidth)
+    }
+
+    private var fitsDetailsPanel: Bool {
+        fittingLayout.hasRoomForDetailsPanel(
+            in: windowSize, sidebarWidth: isPanelOpen ? 0 : sidebarWidthBesideTasks, listCount: showsTwoLists ? 2 : 1
+        )
+    }
+
+    private var showsDetailsInPanel: Bool {
+        layout == .panes && !showsTwoLists && (heldDetailsPanel ?? fitsDetailsPanel)
+    }
+
+    /// The first ID of the task in the panel.
+    private var panelTaskID: String? { showsDetailsInPanel ? selectedTaskID.map(state.firstID(ofTask:)) : nil }
+
+    private var panesAndDetails: some View {
+        HStack(spacing: 0) {
+            // Nothing closes the panel by a tap beside it, so what was typed
+            // there is saved by any touch of the lists.
+            panes.background(TouchWatcher {
+                guard panelTaskID != nil else { return }
+                isPanelInUse = false
+                openTask.save(in: state, addsSubtask: false)
+            })
+            if let id = panelTaskID {
+                HStack(spacing: 0) {
+                    Divider().ignoresSafeArea()
+                    TaskDetails(
+                        state: state, pane: state.primaryPane, openTask: openTask, taskID: id, takesEsc: isPanelInUse
+                    ) { selectedTaskID = nil }
+                        // Each task has a draft and subtask pages of its own.
+                        .id(id)
+                }
+                .frame(width: MainLayout.detailsPanelWidth)
+                .background(TouchWatcher {
+                    isPanelInUse = true
+                    panelTouches += 1
+                })
+                .transition(.move(edge: .trailing))
+            }
+        }
+        // Only as it opens and closes, not from one task to the next.
+        .animation(reducesMotion ? nil : .snappy, value: panelTaskID == nil)
+    }
+
     private var panes: some View {
         // The second list has its own bar only outside the split view: inside,
         // the bars of both become one.
         TaskPanes(
             showsSecond: showsTwoLists,
-            sidebarWidth: hasRoomForSidebar && columnVisibility != .detailOnly ? Self.sidebarWidth : 0
+            sidebarWidth: sidebarWidthBesideTasks
         ) {
             NavigationSplitView(columnVisibility: $columnVisibility) {
                 home.navigationSplitViewColumnWidth(Self.sidebarWidth)
             } detail: {
-                if showsTwoLists {
-                    // By itself the split view wants more room for a list than
-                    // it has here, and puts the sidebar over it.
-                    listSide(isSecond: false)
-                        .navigationSplitViewColumnWidth(min: PaneSplit.minListWidth, ideal: PaneSplit.minListWidth)
-                } else {
-                    tasks()
+                Group {
+                    if showsTwoLists { listSide(isSecond: false) } else { tasks() }
                 }
+                .navigationSplitViewColumnWidth(min: minListColumnWidth, ideal: minListColumnWidth)
             }
         } second: {
             listSide(isSecond: true)
@@ -298,6 +372,10 @@ struct MainView: View {
 
     /// A search result: its details, over its list.
     private func open(_ found: FoundTask) {
+        // A popover takes the keyboard from the search by itself.
+        if showsDetailsInPanel {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
         revealedTaskID = found.task.id
         go(to: .list(found.list.id))
         selectedTaskID = found.task.id
@@ -311,7 +389,7 @@ struct MainView: View {
         state.showSaved(target, in: state.primaryPane)
         selection = target
         // `selection` may be the same as before.
-        if layout == .panes, !hasRoomForSidebar { columnVisibility = .detailOnly }
+        if layout == .panes, !fitsSidebar { columnVisibility = .detailOnly }
         Task { await state.refreshTasks(in: state.primaryPane) }
     }
 
@@ -325,6 +403,8 @@ struct MainView: View {
                 wantsNewTask: isSecond ? .constant(false) : $wantsNewTask,
                 revealedTaskID: isSecond ? .constant(nil) : $revealedTaskID,
                 hasOpenRequest: openRequests.target != nil,
+                showsDetailsInPanel: showsDetailsInPanel,
+                panelTouches: panelTouches,
                 takesKeys: !showsTwoLists || isSecond == isSecondInUse,
                 showsTwoLists: twoListsSwitch,
                 choose: showsTwoLists ? { choose($0, isSecond: isSecond) } : nil
@@ -349,7 +429,9 @@ struct MainView: View {
     private var layout: MainLayout { heldLayout ?? fittingLayout }
 
     private func adoptLayout() {
-        guard !hold.isHeld, heldLayout != fittingLayout else { return }
+        guard !hold.isHeld else { return }
+        if windowSize != .zero, heldDetailsPanel != fitsDetailsPanel { heldDetailsPanel = fitsDetailsPanel }
+        guard heldLayout != fittingLayout else { return }
         // The new stack opens on the screen that was in use.
         compactColumn = selection != nil ? .detail : .sidebar
         heldLayout = fittingLayout
@@ -421,7 +503,7 @@ struct MainView: View {
         state.showSaved(target.selection, in: state.primaryPane)
         selection = target.selection
         // Also when that list was on screen already, under the lists.
-        if layout == .panes, !hasRoomForSidebar { columnVisibility = .detailOnly }
+        if layout == .panes, !fitsSidebar { columnVisibility = .detailOnly }
         let taskID = { target.taskID.flatMap { state.openTask($0, in: state.primaryPane)?.task.id } }
         selectedTaskID = taskID()
         let isTaskKnown = selectedTaskID != nil

@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Details: a task with everything that has no place in the list. A sheet on
-/// iPhone, a popover beside the row on iPad. Subtasks open in it too.
+/// iPhone; on iPad a panel beside the list, or a popover at the row where there
+/// is no room for one. Subtasks open in it too.
 struct TaskDetails: View {
     let state: AppState
     /// The list it was opened from.
@@ -9,8 +10,31 @@ struct TaskDetails: View {
     let openTask: OpenTask
     /// The first ID the task had.
     let taskID: String
+    /// Set for the panel while it was touched last.
+    private let takesEsc: Bool
     let close: () -> Void
-    @State private var path: [String] = []
+    /// The subtask pages. `OpenTask` keeps them for when the details move
+    /// between the panel and the popover.
+    @State private var path: [String]
+    @Environment(KeyCommands.self) private var keys: KeyCommands?
+    @Environment(LayoutHold.self) private var hold: LayoutHold?
+
+    init(
+        state: AppState, pane: TaskListPane, openTask: OpenTask, taskID: String, takesEsc: Bool = false,
+        close: @escaping () -> Void
+    ) {
+        self.state = state
+        self.pane = pane
+        self.openTask = openTask
+        self.taskID = taskID
+        self.takesEsc = takesEsc
+        self.close = close
+        _path = State(initialValue: openTask.pages[taskID] ?? [])
+    }
+
+    /// Esc closes the panel as it does a popover. The list takes that key
+    /// unless something is typed; when that is in the list, its row does.
+    private var closesOnEsc: Bool { takesEsc && keys?.isTyping == true && hold?.isHeld != true }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -18,6 +42,7 @@ struct TaskDetails: View {
                 .navigationDestination(for: String.self) { page($0) }
         }
         .onChange(of: path) { left, path in
+            openTask.pages[taskID] = path
             for id in Set(left).subtracting(path) where id != taskID { openTask.close(id, in: state) }
         }
         .onChange(of: path.last.map { state.openTask($0, in: pane) == nil }) { _, isGone in
@@ -26,7 +51,7 @@ struct TaskDetails: View {
     }
 
     private func page(_ id: String) -> some View {
-        TaskDetailPage(state: state, pane: pane, openTask: openTask, id: id) { task in
+        TaskDetailPage(state: state, pane: pane, openTask: openTask, id: id, takesEsc: closesOnEsc) { task in
             let next = state.firstID(ofTask: task.id)
             // Back to the parent it was opened from, not another copy of it.
             if next == taskID {
@@ -50,6 +75,7 @@ private struct TaskDetailPage: View {
     let pane: TaskListPane
     let openTask: OpenTask
     let id: String
+    let takesEsc: Bool
     let open: (TaskItem) -> Void
     let leave: () -> Void
     let close: () -> Void
@@ -60,7 +86,7 @@ private struct TaskDetailPage: View {
             if let draft {
                 TaskDetailScreen(
                     state: state, pane: pane, task: task, listID: listID, draft: draft,
-                    open: open, leave: leave, close: close
+                    takesEsc: takesEsc, open: open, leave: leave, close: close
                 )
             } else {
                 Color.clear.onAppear { draft = openTask.draft(id, task: task, listID: listID) }
@@ -80,6 +106,7 @@ struct TaskDetailScreen: View {
     let task: TaskItem
     let listID: String
     @Bindable var draft: TaskDraft
+    var takesEsc = false
     /// Shows a subtask, or the parent.
     let open: (TaskItem) -> Void
     /// This task is deleted.
@@ -158,6 +185,7 @@ struct TaskDetailScreen: View {
                     save()
                     close()
                 }
+                .keyboardShortcut(takesEsc ? .cancelAction : nil)
             }
         }
         .onChange(of: task) { _, task in editor.follow(task) }

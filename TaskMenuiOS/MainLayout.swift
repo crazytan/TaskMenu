@@ -26,6 +26,16 @@ enum MainLayout {
         window.width > window.height
             && window.width >= sidebarWidth + CGFloat(max(listCount, 1)) * PaneSplit.minListWidth
     }
+
+    static let detailsPanelWidth: CGFloat = 360
+
+    /// Whether a task's details get a panel of their own on the right, instead
+    /// of opening over the list. `sidebarWidth` is 0 for one that is hidden, or
+    /// that slides over the list.
+    func hasRoomForDetailsPanel(in window: CGSize, sidebarWidth: CGFloat, listCount: Int = 1) -> Bool {
+        self == .panes && listCount == 1
+            && window.width >= sidebarWidth + PaneSplit.minListWidth + Self.detailsPanelWidth
+    }
 }
 
 /// The sizes of two panes with a divider between them that can be dragged.

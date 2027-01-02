@@ -53,6 +53,15 @@ final class IOSTaskDetailsTests: XCTestCase {
         XCTAssertEqual(try self.task(task.id).title, task.title, "not saved yet")
     }
 
+    func testTheSubtaskPagesStayWhileTheTaskIsOpen() {
+        let openTask = OpenTask()
+        openTask.pages["a"] = ["a1"]
+        openTask.close(allBut: ["a"], in: state)
+        XCTAssertEqual(openTask.pages, ["a": ["a1"]])
+        openTask.close(allBut: ["b"], in: state)
+        XCTAssertTrue(openTask.pages.isEmpty)
+    }
+
     func testClosingTheTaskSavesItOnce() async throws {
         let openTask = OpenTask()
         let task = try task("active-standalone")

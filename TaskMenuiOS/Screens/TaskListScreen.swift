@@ -14,6 +14,10 @@ struct TaskListScreen: View {
     @Binding var revealedTaskID: String?
     /// A tapped reminder waits for the typing to end: that ends it.
     var hasOpenRequest = false
+    /// `MainView` shows the details beside the list, which stays in use.
+    var showsDetailsInPanel = false
+    /// A touch there ends the typing here.
+    var panelTouches = 0
     /// Of two lists, the one used last gets the keys.
     var takesKeys = true
     /// Set where a second list has room.
@@ -106,6 +110,7 @@ struct TaskListScreen: View {
             }
             .onChange(of: scenePhase) { _, phase in if phase == .background { endEditing() } }
             .onChange(of: hasOpenRequest) { if hasOpenRequest { endEditing() } }
+            .onChange(of: panelTouches) { endEditing() }
             .onChange(of: pane.tasks) { followEditedTask() }
             .onChange(of: wantsNewTask, initial: true) {
                 guard wantsNewTask else { return }
@@ -150,7 +155,7 @@ struct TaskListScreen: View {
             }
             .safeAreaInset(edge: .top) { if isBarSmall, !BarStyle.isPhone { smallTitle } }
             .safeAreaInset(edge: .bottom) { bottomBar(shown) }
-            .holdsLayout(while: !tasksToDelete.isEmpty || edit != nil || selectedTaskID != nil)
+            .holdsLayout(while: !tasksToDelete.isEmpty || edit != nil || openedTask.wrappedValue != nil)
     }
 
     private func withSheets(_ content: some View) -> some View {
@@ -384,9 +389,10 @@ struct TaskListScreen: View {
 
     private var openedTask: Binding<OpenedTask?> {
         Binding {
-            openTaskID.map(OpenedTask.init)
+            showsDetailsInPanel ? nil : openTaskID.map(OpenedTask.init)
         } set: {
-            if $0 == nil { selectedTaskID = nil }
+            // Not when they only move to the panel.
+            if $0 == nil, !showsDetailsInPanel { selectedTaskID = nil }
         }
     }
 
@@ -438,6 +444,9 @@ struct TaskListScreen: View {
         endEditing()
         picks.clear()
         guard let listID = state.listID(ofTaskID: task.id, in: pane) else { return }
+        // The panel can have the same task, with something typed.
+        openTask.save(in: state, addsSubtask: false)
+        let task = state.currentTask(task.id, inList: listID) ?? task
         edit = InlineEdit(task: task, listID: listID, shownIn: state.selection(in: pane))
     }
 
@@ -529,8 +538,14 @@ struct TaskListScreen: View {
     }
 
     private func select() {
+        startSelecting([])
+    }
+
+    /// The actions are then for the selected tasks, so the panel closes.
+    private func startSelecting(_ ids: Set<String>) {
         endEditing()
-        withAnimation { picks.startSelecting() }
+        selectedTaskID = nil
+        withAnimation { picks.startSelecting(ids) }
     }
 
     /// None for subtasks alone, which only move with their parent.
@@ -569,9 +584,9 @@ struct TaskListScreen: View {
             }
         case .delete: tasksToDelete = tasks
         case .selectAll:
-            endEditing()
-            withAnimation { picks.startSelecting(Set(rows.map(\.id))) }
-        case .endSelection: withAnimation { picks.clear() }
+            startSelecting(Set(rows.map(\.id)))
+        case .endSelection:
+            if picks.isEmpty { selectedTaskID = nil } else { withAnimation { picks.clear() } }
         default:
             guard let move = command.move, tasks.count == 1, canUseMoveCommands, applies(move, to: tasks[0]) else { return }
             self.move(tasks[0], by: move)
@@ -680,7 +695,7 @@ struct TaskListScreen: View {
                 )
                 .contentShape(.rect)
                 .onTapGesture { startEditing(task) }
-                .accessibilityAddTraits(.isButton)
+                .accessibilityAddTraits(isInPanel(task.id) ? [.isButton, .isSelected] : .isButton)
                 .accessibilityHint("Edits the title")
                 .accessibilityAction(.default) { startEditing(task) }
                 .accessibilityAction(named: "Details") { openDetails(of: task) }
@@ -715,7 +730,7 @@ struct TaskListScreen: View {
                     .accessibilityAction(.default) { picks.toggle(task.id) }
             }
         }
-        .listRowBackground(picks.isPicked(task.id) ? Color.accentColor.opacity(0.16) : nil)
+        .listRowBackground(picks.isPicked(task.id) || isInPanel(task.id) ? rowBackground(task.id) : nil)
         .moveDisabled(task.isCompleted)
         // Neither swipe does anything until its button is tapped.
         .swipeActions(edge: .leading, allowsFullSwipe: false) {
@@ -736,6 +751,19 @@ struct TaskListScreen: View {
             }
         }
         .contextMenu { if !picks.isSelecting, edited == nil { menu(for: entry) } }
+    }
+
+    private func isInPanel(_ id: String) -> Bool { showsDetailsInPanel && selectedTaskID == id }
+
+    @ViewBuilder
+    private func rowBackground(_ id: String) -> some View {
+        // Two branches: the list keeps drawing the first of two colors that
+        // follow each other.
+        if picks.isPicked(id) {
+            Color.accentColor.opacity(0.16)
+        } else if isInPanel(id) {
+            Color(.secondarySystemFill)
+        }
     }
 
     private func newTaskRow(_ edit: InlineEdit) -> some View {

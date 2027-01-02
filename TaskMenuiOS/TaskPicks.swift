@@ -34,6 +34,9 @@ final class TaskPicks {
         cursor = nil
     }
 
+    /// Nothing for Esc to end.
+    var isEmpty: Bool { !isSelecting && cursor == nil }
+
     func isPicked(_ id: String) -> Bool { isSelecting ? ids.contains(id) : cursor == id }
 
     /// Moves one row from the cursor, else from the open task. The first key

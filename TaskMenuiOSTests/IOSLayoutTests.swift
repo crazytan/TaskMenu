@@ -36,6 +36,23 @@ final class MainLayoutTests: XCTestCase {
         XCTAssertFalse(hasRoom(1024, 1366), "upright, also when wide")
     }
 
+    func testTheDetailsGetAPanelWhereTheListKeepsItsWidth() {
+        func hasRoom(_ width: CGFloat, sidebar: CGFloat = 0, lists: Int = 1, in layout: MainLayout = .panes) -> Bool {
+            layout.hasRoomForDetailsPanel(
+                in: CGSize(width: width, height: 800), sidebarWidth: sidebar, listCount: lists
+            )
+        }
+        XCTAssertTrue(hasRoom(1180, sidebar: 320), "iPad")
+        XCTAssertTrue(hasRoom(744), "the smallest iPad, upright")
+        XCTAssertTrue(hasRoom(680), "just enough")
+        XCTAssertFalse(hasRoom(679))
+        XCTAssertFalse(hasRoom(999, sidebar: 320), "a window with the sidebar")
+        XCTAssertTrue(hasRoom(999), "the same one without")
+        XCTAssertFalse(hasRoom(1366, lists: 2), "two lists")
+        XCTAssertFalse(hasRoom(932, in: .pair), "iPhone on its side")
+        XCTAssertFalse(hasRoom(1180, in: .stack))
+    }
+
     func testWithoutRoomForBothMinimumsThePanesShrinkAlike() {
         let split = PaneSplit(length: 300, minFirst: 280, minSecond: 320)
         XCTAssertEqual(split.firstLength(0.9), 140)

@@ -32,6 +32,8 @@ final class TaskDraft {
 @MainActor
 final class OpenTask {
     private var drafts: [String: TaskDraft] = [:]
+    /// The subtask pages open over each task, by first IDs.
+    var pages: [String: [String]] = [:]
 
     /// The same one until `close`. `id` is the first ID the task had.
     func draft(_ id: String, task: TaskItem, listID: String) -> TaskDraft {
@@ -56,6 +58,7 @@ final class OpenTask {
     func close(allBut ids: Set<String>, in state: AppState) {
         let closed = drafts.filter { !ids.contains($0.key) }
         drafts = drafts.filter { ids.contains($0.key) }
+        pages = pages.filter { ids.contains($0.key) }
         for draft in closed.values {
             draft.isClosed = true
             draft.save(in: state)
