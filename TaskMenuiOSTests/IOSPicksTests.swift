@@ -113,10 +113,7 @@ final class IOSPicksTests: XCTestCase {
         NotificationCenter.default.post(name: UITextField.textDidBeginEditingNotification, object: nil)
         XCTAssertEqual(KeyCommand.allCases.filter(keys.isEnabled), [.newTask, .refresh, .settings])
         NotificationCenter.default.post(name: UITextField.textDidEndEditingNotification, object: nil)
-        XCTAssertEqual(
-            KeyCommand.allCases.filter(keys.isEnabled),
-            KeyCommand.allCases.filter { $0 != .leftList && $0 != .rightList }
-        )
+        XCTAssertEqual(KeyCommand.allCases.filter(keys.isEnabled), KeyCommand.allCases)
     }
 
     func testUnderAnOpenTaskTheListGetsNoKeys() {
