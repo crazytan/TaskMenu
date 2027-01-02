@@ -207,7 +207,7 @@ private final class GeneralSettingsViewController: SettingsPaneViewController {
             row.isDetailAnError = refusal != nil
             row.detailText = refusal?.message ?? (recorder.isRecording
                 ? "Press the new shortcut. Delete removes it, Escape cancels."
-                : "Opens and closes TaskMenu from any app.")
+                : "Opens and pins TaskMenu from any app, or closes it.")
             recorder.setAccessibilityHelp(row.detailText)
         }
         recorder.onRecordingChange = { [weak self, appState] isRecording in

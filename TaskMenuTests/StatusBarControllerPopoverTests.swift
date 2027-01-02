@@ -62,6 +62,14 @@ final class StatusBarControllerPopoverTests: XCTestCase {
         XCTAssertEqual(click(isShown: true, isClosing: true, isOnAnotherDesktop: true), .reopenOnceClosed)
     }
 
+    func testWhichPressesOpenThePopover() {
+        XCTAssertTrue(click(isShown: false).opensPopover)
+        XCTAssertFalse(click(isShown: true).opensPopover)
+        XCTAssertTrue(click(isShown: true, isOnAnotherDesktop: true).opensPopover)
+        XCTAssertTrue(click(isShown: true, isClosing: true).opensPopover)
+        XCTAssertFalse(click(isShown: true, isClosing: true, reopensWhenClosed: true).opensPopover)
+    }
+
     // MARK: - Pinning
 
     func testAPinnedPopoverIsClosedOnlyByTaskMenu() {
@@ -137,12 +145,12 @@ final class StatusBarControllerPopoverTests: XCTestCase {
         popover.removeChildWindow(child)
     }
 
-    /// The shortcut is a click on the icon from any app, pinned or not.
+    /// The shortcut is a click on the icon from any app that also pins the
+    /// popover it opens and unpins the one it closes.
     @MainActor
-    func testTheShortcutClosesAPinnedPopover() async throws {
+    func testTheShortcutPinsThePopoverItOpensAndUnpinsTheOneItCloses() async throws {
         let state = AppState(api: DemoTasksAPI(), userDefaults: try makeDefaults())
         state.isSignedIn = true
-        state.isPopoverPinned = true
         let controller = StatusBarController(appState: state)
         func wait(until isShown: Bool) async throws {
             for _ in 0..<60 where controller.isPopoverShown != isShown { try await Task.sleep(for: .milliseconds(50)) }
@@ -155,9 +163,11 @@ final class StatusBarControllerPopoverTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(500))
         }
         try XCTSkipUnless(controller.isPopoverShown, "no menu bar to open it from")
+        XCTAssertTrue(state.isPopoverPinned)
         controller.togglePopoverFromAnyApp()
         try await wait(until: false)
         XCTAssertFalse(controller.isPopoverShown)
+        XCTAssertFalse(state.isPopoverPinned)
     }
 
     @MainActor
