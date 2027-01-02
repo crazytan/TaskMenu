@@ -434,6 +434,7 @@ final class TaskWidgetViewTests: XCTestCase {
         XCTAssertEqual(resolve(TaskWidgetSource.view(.today).identifier, "food"), .view(.today), "picked")
         XCTAssertNil(resolve(nil, nil))
         XCTAssertNil(resolve("default:", nil))
+        XCTAssertNil(TaskWidgetSource(identifier: "none"), "no second list")
     }
 
     func testTheDefaultIsFoundAgain() throws {

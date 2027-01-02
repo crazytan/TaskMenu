@@ -225,7 +225,7 @@ targets:
     templates: [WidgetCode]
     sources:
       - path: TaskMenuWidget
-        excludes: ["README.md", "Info.plist", "*.entitlements", "TaskListWidgetSettings.swift", "TaskListWidgetView.swift"]
+        excludes: ["README.md", "Info.plist", "*.entitlements", "TaskListWidgetSettings.swift", "TaskListWidgetView.swift", "WidgetTextSize.swift"]
       - path: TaskMenuiOSWidget
         excludes: ["README.md", "Info.plist", "*.entitlements"]
       - path: TaskMenu/Testing/WidgetTestingMode.swift

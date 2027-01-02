@@ -118,15 +118,20 @@ struct TaskWidgetSourceEntityQuery: EntityQuery {
     }
 
     func suggestedEntities() async throws -> IntentItemCollection<TaskWidgetSourceEntity> {
+        IntentItemCollection(sections: sections(of: TaskWidgetSourceEntity.init))
+    }
+
+    /// The menu's sections, with each entry as `item` makes it.
+    func sections<Item: AppEntity>(of item: (TaskWidgetSourceCatalogEntry) -> Item) -> [IntentItemSection<Item>] {
         let accounts = accounts
-        var sections: [(section: TaskWidgetSourceCatalogEntry.Section, items: [TaskWidgetSourceEntity])] = []
+        var sections: [(section: TaskWidgetSourceCatalogEntry.Section, items: [Item])] = []
         for entry in TaskWidgetSourceCatalog.entries(in: store.read(), accounts: accounts) {
             if sections.last?.section != entry.section { sections.append((entry.section, [])) }
-            sections[sections.count - 1].items.append(TaskWidgetSourceEntity(entry))
+            sections[sections.count - 1].items.append(item(entry))
         }
-        return IntentItemCollection(sections: sections.map { section, items in
+        return sections.map { section, items in
             IntentItemSection(Self.title(of: section, accounts: accounts), items: items)
-        })
+        }
     }
 
     /// A new widget shows Today, on the Mac the list selected in TaskMenu.
@@ -206,6 +211,14 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
     @Parameter(title: "Show")
     var show: TaskWidgetSourceEntity?
 
+    #if os(macOS)
+    /// The list or view beside it in the Extra Large size, which iOS doesn't
+    /// have here. None, or `nil` before it was ever set, lets one list fill
+    /// both columns.
+    @Parameter(title: "Second List (Extra Large)")
+    var second: TaskWidgetSecondSourceEntity?
+    #endif
+
     /// The choice of widgets added before "Show" existed, which they keep.
     /// Not in the settings.
     @Parameter(title: "List")
@@ -217,11 +230,14 @@ struct TaskListWidgetConfigurationIntent: WidgetConfigurationIntent {
     @Parameter(title: "Reverse Order", default: false)
     var sortReversed: Bool
 
+    /// A widget added before this setting existed gets the default, on the Mac
+    /// the size it always had. The iPhone's Lock Screen has room for one size
+    /// only, so its settings leave this out (`parameterSummary`).
     #if os(iOS)
-    /// `WidgetTextSize`, for the Home Screen: the Lock Screen has room for one
-    /// size only, so its settings leave this out (`parameterSummary`, in
-    /// `WidgetTextSize.swift`).
     @Parameter(title: "Text Size", default: .device)
+    var textSize: WidgetTextSize
+    #else
+    @Parameter(title: "Text Size", default: .medium)
     var textSize: WidgetTextSize
     #endif
 

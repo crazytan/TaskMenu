@@ -19,6 +19,9 @@ enum WidgetTextSize: String, AppEnum {
         .extraLarge: "Extra Large",
     ]
 
+    /// The setting's default, also in `TaskListWidgetConfigurationIntent`.
+    static let standard = WidgetTextSize.device
+
     /// Nil: the device's.
     var dynamicTypeSize: DynamicTypeSize? {
         switch self {

@@ -7,7 +7,7 @@ a Google Tasks list on the desktop or in Notification Center. Embedded and codes
 for the full design; this file tracks what actually exists in this folder.
 
 The iPhone and iPad widget, `TaskMenuiOSWidget`, compiles the same folder, except
-for `TaskListWidgetSettings.swift` and `TaskListWidgetView.swift`: it has its own, see `TaskMenuiOSWidget/README.md`.
+for `TaskListWidgetSettings.swift`, `TaskListWidgetView.swift` and `WidgetTextSize.swift`: it has its own, see `TaskMenuiOSWidget/README.md`.
 
 ## Files
 
@@ -29,7 +29,13 @@ for `TaskListWidgetSettings.swift` and `TaskListWidgetView.swift`: it has its ow
   through it, so it must stay. On the Mac an empty `show` arrives filled
   with the default, so `TaskWidgetSource.resolve` ranks that after `list`). The sort settings are left out for a view.
 - `TaskListWidgetSettings.swift` - which settings Edit Widget shows, on the Mac
-  only.
+  only, and the "Second List (Extra Large)" menu: `TaskWidgetSecondSourceEntity`,
+  which is None or what Show offers.
+- `WidgetTextSize.swift` - "Text Size" in Edit Widget on the Mac: Small, Medium
+  (the default, and what older widgets get), Large and Extra Large, in the
+  proportions iOS has. Also `scaledFont(_:weight:)`, the only font the view may
+  use. `TaskWidgetArrangement` takes the same scale to estimate how many tasks
+  fit, and Small has a bigger row budget (`TaskListWidgetProvider.rowBudget`).
 - `SettingsDefaults.swift` - stands in for the app's type of that name, which
   `FixedView` asks for its views (`TaskWidgetBuiltInViews` in
   `TaskMenu/WidgetSupport/`).
@@ -43,7 +49,8 @@ for `TaskListWidgetSettings.swift` and `TaskListWidgetView.swift`: it has its ow
   cache fallback and always schedules the next load in 30 minutes, or at
   midnight if that is sooner.
 - `TaskListWidgetEntry.swift` - the `TimelineEntry`: `date`, `family`, and a
-  `TaskWidgetEntryContent` (pure data, `TaskMenu/WidgetSupport/`).
+  `TaskWidgetEntryContent` (pure data, `TaskMenu/WidgetSupport/`), with a second
+  one for the list beside it in an Extra Large widget set to show two.
   `.placeholder(family:)` builds fictional sample content faithful to the
   family with zero I/O.
 - `TaskListWidgetView.swift` - pure SwiftUI rendering of one
@@ -56,8 +63,9 @@ for `TaskListWidgetSettings.swift` and `TaskListWidgetView.swift`: it has its ow
   populated, populated stale/offline) and carries `#Preview` fixtures for
   signed-out, empty, offline-cache, overdue, subtasks, truncated,
   list-unavailable, and no-cache, across small, medium and large. Extra Large
-  puts the list in two columns once it does not fit in one, and has previews
-  for subtasks, truncated and the sample content.
+  puts the list in two columns once it does not fit in one, or shows two lists
+  or views side by side, each with its own links, empty space included. It has
+  previews for subtasks, truncated, two lists and the sample content.
 - `WidgetServices.swift` - the snapshot store, Keychain and API client that
   every type here uses; in an iOS Debug build, the sample ones while the app is
   in testing mode (`WidgetTestingMode`).
