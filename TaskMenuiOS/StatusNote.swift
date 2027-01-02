@@ -66,7 +66,8 @@ extension AppState {
             // Being offline is a state, not an error.
             error: isConnectionError ? nil : errorMessage,
             isOffline: isOffline,
-            savedAt: tasksUpdatedDate,
+            // Opened without a connection, only the saved tasks have a time.
+            savedAt: tasksUpdatedDate ?? savedTasksDate,
             waitingCount: waiting.count,
             conflictCount: pendingEditConflicts.count,
             isSigningOut: pendingSignOut != nil,
