@@ -209,7 +209,14 @@ struct MainView: View {
             NavigationSplitView(columnVisibility: $columnVisibility) {
                 home.navigationSplitViewColumnWidth(Self.sidebarWidth)
             } detail: {
-                if showsTwoLists { listSide(isSecond: false) } else { tasks() }
+                if showsTwoLists {
+                    // By itself the split view wants more room for a list than
+                    // it has here, and puts the sidebar over it.
+                    listSide(isSecond: false)
+                        .navigationSplitViewColumnWidth(min: PaneSplit.minListWidth, ideal: PaneSplit.minListWidth)
+                } else {
+                    tasks()
+                }
             }
         } second: {
             listSide(isSecond: true)
