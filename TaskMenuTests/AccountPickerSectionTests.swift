@@ -34,7 +34,7 @@ final class AccountPickerSectionTests: XCTestCase {
         )
 
         XCTAssertEqual(items.map(\.title), ["New List in a@example.com…", "New List in b@example.com…"])
-        XCTAssertEqual(items.map(\.accountID), ["a", "b"])
+        XCTAssertEqual(items.map(\.account?.id), ["a", "b"])
     }
 
     func testALongEmailIsShortenedInTheMiddle() {
@@ -48,9 +48,9 @@ final class AccountPickerSectionTests: XCTestCase {
 
         XCTAssertEqual(header.title, "a.very.long.n…me.example.com")
         XCTAssertEqual(header.title?.count, 28)
-        XCTAssertEqual(header.toolTip, email)
+        XCTAssertEqual(header.account?.email, email)
         XCTAssertEqual(item.title, "New List in a.very.long.n…me.example.com…")
-        XCTAssertEqual(item.toolTip, email)
+        XCTAssertEqual(item.account?.email, email)
         XCTAssertEqual(
             "Sign in again in Settings: \(email)".withEmailsShortened(to: 17),
             "Sign in again in Settings: a.very.l…mple.com"

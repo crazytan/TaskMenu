@@ -5,7 +5,7 @@ import AppKit
 /// built by the Account pane so they match its other setting rows.
 @MainActor
 final class SettingsAccountsListView: NSView, NSTableViewDataSource, NSTableViewDelegate {
-    static let rowHeight: CGFloat = 56
+    static let rowHeight: CGFloat = 84
     private static let dragType = NSPasteboard.PasteboardType("dev.crazytan.TaskMenu.account-row")
 
     private let accounts: [SignedInAccount]
@@ -187,5 +187,204 @@ final class SettingsActionsMenuButton: NSPopUpButton {
     @objc private func choose(_ sender: NSMenuItem) {
         guard actions.indices.contains(sender.tag), let action = actions[sender.tag] else { return }
         action.perform()
+    }
+}
+
+/// Settings > Account, under each email: the account's icon, color and short
+/// name.
+@MainActor
+final class SettingsAccountLookView: NSStackView {
+    private let iconButton: AccountIconButton
+    private let colorWell = NSColorWell(style: .minimal)
+    private let nameField = NSTextField()
+    private let onChooseColor: (String) -> Void
+    private let onNameChange: (String) -> Void
+
+    init(
+        account: SignedInAccount,
+        onChooseIcon: @escaping (String) -> Void,
+        onChooseColor: @escaping (String) -> Void,
+        onNameChange: @escaping (String) -> Void
+    ) {
+        self.iconButton = AccountIconButton(onChoose: onChooseIcon)
+        self.onChooseColor = onChooseColor
+        self.onNameChange = onNameChange
+        super.init(frame: .zero)
+        spacing = 6
+        translatesAutoresizingMaskIntoConstraints = false
+
+        iconButton.toolTip = "Account icon"
+        iconButton.setAccessibilityLabel("Icon for \(account.emailName)")
+
+        colorWell.translatesAutoresizingMaskIntoConstraints = false
+        // Colors are saved without opacity, so none can be chosen.
+        colorWell.supportsAlpha = false
+        colorWell.target = self
+        colorWell.action = #selector(colorChanged)
+        colorWell.toolTip = "Account color"
+        colorWell.setAccessibilityLabel("Color for \(account.emailName)")
+
+        nameField.placeholderString = "Short name"
+        nameField.controlSize = .small
+        nameField.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        nameField.translatesAutoresizingMaskIntoConstraints = false
+        nameField.target = self
+        nameField.action = #selector(nameChanged)
+        nameField.cell?.sendsActionOnEndEditing = true
+        nameField.toolTip = "Shown instead of the email, up to \(AccountShortName.maxLength) characters"
+        nameField.setAccessibilityLabel("Short name for \(account.emailName)")
+
+        [iconButton, colorWell, nameField].forEach(addArrangedSubview)
+        NSLayoutConstraint.activate([
+            colorWell.widthAnchor.constraint(equalToConstant: 26),
+            colorWell.heightAnchor.constraint(equalToConstant: 16),
+            nameField.widthAnchor.constraint(equalToConstant: 110)
+        ])
+        show(account)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    var isEditingName: Bool { nameField.currentEditor() != nil }
+
+    /// Leaves alone what the user is changing right now.
+    func show(_ account: SignedInAccount) {
+        iconButton.show(iconName: AccountIcon.resolved(account.iconName), colorHex: account.colorHex)
+        if let hex = account.colorHex, colorWell.color.accountHex != hex, let color = NSColor(accountHex: hex) {
+            colorWell.color = color
+        }
+        if !isEditingName { nameField.stringValue = account.shortName ?? "" }
+    }
+
+    @objc private func colorChanged() {
+        onChooseColor(colorWell.color.accountHex)
+    }
+
+    @objc private func nameChanged() {
+        let name = nameField.stringValue
+        // As it is saved: trimmed and cut.
+        nameField.stringValue = AccountShortName.normalized(name) ?? ""
+        onNameChange(name)
+    }
+}
+
+/// The account's icon, which opens a grid of presets.
+@MainActor
+final class AccountIconButton: NSButton {
+    private(set) var iconName = AccountIcon.defaultName
+    private var colorHex: String?
+    private let onChoose: (String) -> Void
+    private var popover: NSPopover?
+
+    init(onChoose: @escaping (String) -> Void) {
+        self.onChoose = onChoose
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        isBordered = false
+        bezelStyle = .regularSquare
+        imagePosition = .imageOnly
+        target = self
+        action = #selector(showGrid(_:))
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 22),
+            heightAnchor.constraint(equalToConstant: 18)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func show(iconName: String, colorHex: String?) {
+        self.iconName = iconName
+        self.colorHex = colorHex
+        image = AccountBadge.icon(iconName, colorHex: colorHex, pointSize: 13)
+        setAccessibilityValue(AccountIcon.label(iconName))
+    }
+
+    func makePresetGrid() -> AccountIconGridViewController {
+        let grid = AccountIconGridViewController(selected: iconName, colorHex: colorHex) { [weak self] name in
+            self?.popover?.close()
+            self?.onChoose(name)
+        }
+        grid.loadViewIfNeeded()
+        return grid
+    }
+
+    @objc private func showGrid(_ sender: Any?) {
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = makePresetGrid()
+        self.popover = popover
+        popover.show(relativeTo: bounds, of: self, preferredEdge: .maxY)
+    }
+}
+
+/// The 12 presets in a 6×2 grid, in a popover.
+@MainActor
+final class AccountIconGridViewController: NSViewController {
+    private(set) var presetButtons: [NSButton] = []
+    private let selected: String
+    private let colorHex: String?
+    private let onChoose: (String) -> Void
+
+    init(selected: String, colorHex: String?, onChoose: @escaping (String) -> Void) {
+        self.selected = selected
+        self.colorHex = colorHex
+        self.onChoose = onChoose
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func loadView() {
+        let rows = stride(from: 0, to: AccountIcon.presets.count, by: 6).map { start in
+            Array(AccountIcon.presets[start..<min(start + 6, AccountIcon.presets.count)])
+        }
+        presetButtons = []
+        let grid = NSGridView(views: rows.map { names in
+            names.map { name -> NSView in
+                let button = NSButton()
+                button.bezelStyle = .regularSquare
+                button.setButtonType(.pushOnPushOff)
+                button.isBordered = name == selected
+                button.state = name == selected ? .on : .off
+                // The selected one is on the accent color, where the account's
+                // own color could disappear.
+                button.image = name == selected
+                    ? TaskMenuAppKit.symbol(name, pointSize: 16)
+                    : AccountBadge.icon(name, colorHex: colorHex, pointSize: 16)
+                button.imagePosition = .imageOnly
+                button.identifier = NSUserInterfaceItemIdentifier(name)
+                button.setAccessibilityLabel(AccountIcon.label(name))
+                button.toolTip = AccountIcon.label(name)
+                button.target = self
+                button.action = #selector(choose(_:))
+                button.translatesAutoresizingMaskIntoConstraints = false
+                button.widthAnchor.constraint(equalToConstant: 30).isActive = true
+                button.heightAnchor.constraint(equalToConstant: 28).isActive = true
+                presetButtons.append(button)
+                return button
+            }
+        })
+        grid.rowSpacing = 4
+        grid.columnSpacing = 4
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        let container = NSView()
+        container.addSubview(grid)
+        TaskMenuAppKit.pin(grid, to: container, insets: NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10))
+        view = container
+    }
+
+    @objc private func choose(_ sender: NSButton) {
+        guard let name = sender.identifier?.rawValue else { return }
+        onChoose(name)
     }
 }

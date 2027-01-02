@@ -379,6 +379,8 @@ private final class AccountSettingsViewController: SettingsPaneViewController {
     /// Holds the accounts' section, built again when they change.
     private let accountList = NSStackView()
     private var shownAccounts: [SignedInAccount] = []
+    /// The icon, color and short name of each account shown.
+    private var lookViews: [String: SettingsAccountLookView] = [:]
     private var isShowingBusyAccounts = false
 
     override func makeSections() -> [NSView] {
@@ -439,11 +441,24 @@ private final class AccountSettingsViewController: SettingsPaneViewController {
 
     private var isBusy: Bool { appState.isAddingAccount || appState.isDisconnecting }
 
+    /// The accounts whose rows to show.
+    private var accountsToShow: [SignedInAccount] { appState.hasSeveralAccounts ? appState.accounts : [] }
+
     private func refreshAccountList() {
-        let accounts = appState.hasSeveralAccounts ? appState.accounts : []
-        guard accounts != shownAccounts || isBusy != isShowingBusyAccounts else { return }
+        guard accountsToShow != shownAccounts || isBusy != isShowingBusyAccounts else { return }
+        if isBusy == isShowingBusyAccounts, accountsToShow.map(\.withoutLook) == shownAccounts.map(\.withoutLook) {
+            // In place: the color panel stays with its color well, and the
+            // keyboard where it is.
+            shownAccounts = accountsToShow
+            for account in shownAccounts { lookViews[account.id]?.show(account) }
+            return
+        }
+        // New rows would lose a name still being typed.
+        saveTypedName()
+        let accounts = accountsToShow
         shownAccounts = accounts
         isShowingBusyAccounts = isBusy
+        lookViews = [:]
         guard !accounts.isEmpty else {
             accountList.setViews([], in: .top)
             return
@@ -462,9 +477,20 @@ private final class AccountSettingsViewController: SettingsPaneViewController {
         section.widthAnchor.constraint(equalTo: accountList.widthAnchor).isActive = true
     }
 
+    /// Ends typing in a short name, which saves it.
+    private func saveTypedName() {
+        guard lookViews.values.contains(where: \.isEditingName) else { return }
+        view.window?.makeFirstResponder(nil)
+    }
+
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        saveTypedName()
+    }
+
     private func accountRow(_ account: SignedInAccount) -> NSView {
         let menu = SettingsActionsMenuButton(
-            accessibilityLabel: "Actions for \(account.displayName)",
+            accessibilityLabel: "Actions for \(account.emailName)",
             actions: accountActions(account)
         )
         menu.isEnabled = !isBusy
@@ -476,13 +502,21 @@ private final class AccountSettingsViewController: SettingsPaneViewController {
             signIn.isEnabled = !isBusy
             controls.insert(signIn, at: 0)
         }
+        let look = SettingsAccountLookView(
+            account: account,
+            onChooseIcon: { [appState] in appState.setAccountIcon($0, for: account.id) },
+            onChooseColor: { [appState] in appState.setAccountColor($0, for: account.id) },
+            onNameChange: { [appState] in appState.setAccountShortName($0, for: account.id) }
+        )
+        lookViews[account.id] = look
         let row = SettingsRowView(
-            title: account.displayName,
+            title: account.emailName,
             detail: account.needsSignIn
                 ? "Its lists are hidden until you sign in again"
                 : account.isDefault ? "Default" : "Connected to Google Tasks",
-            image: TaskMenuAppKit.symbol("person.crop.circle.fill", pointSize: 28),
-            control: NSStackView(views: controls)
+            image: TaskMenuAppKit.symbol("line.3.horizontal", pointSize: 11),
+            control: NSStackView(views: controls),
+            accessory: look
         )
         row.titleToolTip = account.email
         row.isDetailAnError = account.needsSignIn
@@ -534,7 +568,7 @@ private final class AccountSettingsViewController: SettingsPaneViewController {
     private func confirmRemove(_ account: SignedInAccount) {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Remove \(account.displayName)?"
+        alert.messageText = "Remove \(account.emailName)?"
         alert.informativeText = AccountRemovalPresentation.message(
             unsyncedChangeCount: appState.unsyncedChangeCount(forAccount: account.id)
         )
@@ -600,7 +634,7 @@ private final class SyncSettingsViewController: SettingsPaneViewController {
             let accounts = appState.settingsSyncAccounts
             toggle.state = sync.isOn ? .on : .off
             toggle.isEnabled = sync.isOn || !accounts.isEmpty
-            let names = accounts.map(\.displayName)
+            let names = accounts.map(\.emailName)
             if accountPopUp.itemTitles != names {
                 accountPopUp.removeAllItems()
                 accountPopUp.addItems(withTitles: names)
@@ -632,7 +666,7 @@ private final class SyncSettingsViewController: SettingsPaneViewController {
         // Rebuilt only when it says something else, so the keyboard stays
         // where it is.
         let shown = lines.map(\.text) + ["\(hasClashes)", "\(accounts.count > 1)"]
-            + deletable.map { "\($0.id) \($0.displayName)" }
+            + deletable.map { "\($0.id) \($0.emailName)" }
         guard shown != shownSyncStatus else { return }
         shownSyncStatus = shown
         syncStatus.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -649,7 +683,7 @@ private final class SyncSettingsViewController: SettingsPaneViewController {
             })
         }
         for account in deletable {
-            let name = accounts.count > 1 ? " from \(account.displayName)" : ""
+            let name = accounts.count > 1 ? " from \(account.emailName)" : ""
             let button = SettingsButton(title: "Delete Synced Settings\(name)…") { [weak self] in
                 self?.confirmDeleteSettingsList(accountID: account.id)
             }

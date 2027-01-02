@@ -1,17 +1,18 @@
 import Foundation
 
 /// The list picker's rows: a flat list with one account, and each account's
-/// lists under its email with several.
+/// lists under its icon and name with several.
 struct TaskListPickerSection {
-    /// The account's email, shortened; nil with a single account.
+    /// The account's short name, else its email, shortened; nil with a
+    /// single account.
     var title: String?
-    /// The whole email.
-    var toolTip: String?
+    /// Whose icon the header has, and whose whole email as its tooltip.
+    var account: SignedInAccount?
     var lists: [TaskList]
 
     /// The lists, the first with the header to show above it.
-    var rows: [(list: TaskList, header: String?, headerToolTip: String?)] {
-        lists.enumerated().map { ($0.element, $0.offset == 0 ? title : nil, toolTip) }
+    var rows: [(list: TaskList, header: String?, account: SignedInAccount?)] {
+        lists.enumerated().map { ($0.element, $0.offset == 0 ? title : nil, account) }
     }
 
     /// `taskLists` are grouped by account already, in the accounts' order.
@@ -25,8 +26,8 @@ struct TaskListPickerSection {
             } else {
                 let account = accounts.first { $0.id == list.accountID }
                 sections.append(TaskListPickerSection(
-                    title: account?.shortName ?? "Google Account",
-                    toolTip: account?.email,
+                    title: account?.menuTitle ?? "Google Account",
+                    account: account,
                     lists: [list]
                 ))
             }
@@ -36,9 +37,9 @@ struct TaskListPickerSection {
     }
 
     /// "New List…", or one for each account that can take a list.
-    static func newListItems(accounts: [SignedInAccount]) -> [(title: String, accountID: String?, toolTip: String?)] {
-        guard accounts.count > 1 else { return [("New List…", nil, nil)] }
-        return accounts.filter { !$0.needsSignIn }.map { ("New List in \($0.shortName)…", $0.id, $0.email) }
+    static func newListItems(accounts: [SignedInAccount]) -> [(title: String, account: SignedInAccount?)] {
+        guard accounts.count > 1 else { return [("New List…", nil)] }
+        return accounts.filter { !$0.needsSignIn }.map { ("New List in \($0.menuTitle)…", $0) }
     }
 
     /// What the empty New List field says: with several accounts, whose list

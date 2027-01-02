@@ -16,6 +16,7 @@ Models hold the app's main state container and Google Tasks data shapes. Keep th
 - `TaskTextSize.swift` - the text size steps (80–150%), `snapped(_:)` for stored values, `bigger(than:)` / `smaller(than:)` (nil at the ends) and the percentage label.
 - `TaskItem.swift` - Google Task model, completion helpers, parent/subtask fields, Google due-date conversion, and paged task-list response model.
 - `TaskList.swift` - Google Task List model and collection response model.
+- `AccountAppearance.swift` - how an account looks where several are shown: short name, color and icon, with the presets and `AccountAppearanceStore` (`UserDefaults`, by Google account ID). `AppState` gives each new account the first unused color and copies the look into `SignedInAccount`, only with several accounts. Not part of the settings sync. Deleted when the account is removed or signed out by the user, not when its sign-in expires.
 - `GoogleAccountSession.swift` - `GoogleAccountSession` (one account's sign-in and Tasks client inside `AppState`) and `SignedInAccount` (the same account as views see it).
 - `MenuBarCounter.swift` - `MenuBarCounterMode` (Off / Open tasks / Scheduled today) and the pure `pendingTaskCount(in:mode:now:calendar:)` used for the menu-bar counter.
 - `GlobalShortcut.swift` - the keys that open and close the popover from any app (key code, modifiers, label), and why one was refused. Foundation only. `GlobalShortcut+AppKit.swift`, Mac only, has the AppKit and Carbon modifiers and `ShortcutRecorderInput.interpret`, what a key press means while recording.

@@ -361,3 +361,37 @@ enum UnsyncedSignOutPrompt {
         return true
     }
 }
+
+/// Account colors as AppKit draws them.
+extension NSColor {
+    /// `#RRGGBB`; nil for anything else.
+    convenience init?(accountHex hex: String) {
+        let digits = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
+        guard digits.count == 6, let value = UInt32(digits, radix: 16) else { return nil }
+        self.init(
+            srgbRed: CGFloat((value >> 16) & 0xFF) / 255,
+            green: CGFloat((value >> 8) & 0xFF) / 255,
+            blue: CGFloat(value & 0xFF) / 255,
+            alpha: 1
+        )
+    }
+
+    /// `#RRGGBB` in sRGB.
+    var accountHex: String {
+        let color = usingColorSpace(.sRGB) ?? self
+        func byte(_ component: CGFloat) -> Int { Int((min(max(component, 0), 1) * 255).rounded()) }
+        return String(format: "#%02X%02X%02X", byte(color.redComponent), byte(color.greenComponent), byte(color.blueComponent))
+    }
+}
+
+enum AccountBadge {
+    /// The account's icon in its color. Without a description: the name
+    /// beside it says whose it is.
+    static func icon(_ iconName: String?, colorHex: String?, pointSize: CGFloat) -> NSImage? {
+        let color = colorHex.flatMap { NSColor(accountHex: $0) } ?? .secondaryLabelColor
+        let configuration = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
+        return NSImage(systemSymbolName: AccountIcon.resolved(iconName), accessibilityDescription: nil)?
+            .withSymbolConfiguration(configuration)
+    }
+}

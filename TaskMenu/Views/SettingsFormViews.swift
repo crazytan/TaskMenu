@@ -190,7 +190,11 @@ final class SettingsRowView: NSView, SettingsSectionRow {
         set { separator.isHidden = !newValue }
     }
 
-    init(title: String, detail detailText: String = "", image: NSImage? = nil, control: NSView? = nil) {
+    /// `accessory` goes under the title and detail.
+    init(
+        title: String, detail detailText: String = "", image: NSImage? = nil, control: NSView? = nil,
+        accessory: NSView? = nil
+    ) {
         titleLabel = TaskMenuAppKit.label(title)
         titleLabel.lineBreakMode = .byTruncatingMiddle
         detail = Self.detailLabel(detailText)
@@ -202,6 +206,10 @@ final class SettingsRowView: NSView, SettingsSectionRow {
         text.orientation = .vertical
         text.alignment = .leading
         text.spacing = 2
+        if let accessory {
+            text.addArrangedSubview(accessory)
+            text.setCustomSpacing(6, after: detail)
+        }
         text.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)

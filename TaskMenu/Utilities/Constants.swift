@@ -84,6 +84,8 @@ enum Constants {
         static let settingsSyncDecidedKey = "settingsSyncDecided"
         /// The list for tasks added in a view.
         static let newTaskListIDKey = "newTaskListID"
+        /// Each account's short name, color and icon (`AccountAppearanceStore`).
+        static let accountAppearancesKey = "accountAppearances"
         /// The one-time thank-you card (`SupportCard`).
         static let supportCardFirstUseKey = "supportCardFirstUse"
         static let supportCardCompletionsKey = "supportCardCompletions"

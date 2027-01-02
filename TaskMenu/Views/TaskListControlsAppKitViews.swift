@@ -474,10 +474,11 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         }
 
         let sections = TaskListPickerSection.sections(taskLists: taskLists, accounts: accounts)
-        for (list, header, headerToolTip) in sections.flatMap(\.rows) {
+        for (list, header, account) in sections.flatMap(\.rows) {
             if let header {
                 let item = NSMenuItem.sectionHeader(title: header)
-                item.toolTip = headerToolTip
+                item.toolTip = account?.email
+                Self.showIcon(of: account, on: item)
                 menu.addItem(item)
             }
             let item = NSMenuItem(title: list.title, action: nil, keyEquivalent: "")
@@ -485,6 +486,8 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
             item.action = #selector(listMenuItemSelected(_:))
             item.state = list.id == selectedListID ? .on : .off
             item.representedObject = list.id
+            // In line with the account's name, which comes after its icon.
+            item.indentationLevel = accounts.count > 1 ? 1 : 0
             if pendingListIDs.contains(list.id) {
                 // Created offline; Google has not created it yet.
                 item.image = NSImage(
@@ -502,11 +505,12 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         }
         // `representedObject` is never a list's id, so `listSelectionChanged(_:)` never
         // treats one as a list; they are matched by identity instead.
-        newListMenuItems = TaskListPickerSection.newListItems(accounts: accounts).map { title, accountID, toolTip in
+        newListMenuItems = TaskListPickerSection.newListItems(accounts: accounts).map { title, account in
             let item = NSMenuItem(title: title, action: #selector(newListMenuItemSelected(_:)), keyEquivalent: "")
             item.target = self
-            item.representedObject = accountID.map(NewListAccount.init)
-            item.toolTip = toolTip
+            item.representedObject = (account?.id).map(NewListAccount.init)
+            item.toolTip = account?.email
+            Self.showIcon(of: account, on: item)
             menu.addItem(item)
             return item
         }
@@ -526,6 +530,12 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         #if compiler(>=6.4)
         if #available(macOS 27.0, *) { item.preferredImageVisibility = .visible }
         #endif
+    }
+
+    private static func showIcon(of account: SignedInAccount?, on item: NSMenuItem) {
+        guard let account else { return }
+        item.image = AccountBadge.icon(account.iconName, colorHex: account.colorHex, pointSize: 11)
+        showImage(of: item)
     }
 
     /// The item of the list or view on screen.
