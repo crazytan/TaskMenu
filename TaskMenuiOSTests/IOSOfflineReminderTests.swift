@@ -96,8 +96,8 @@ final class IOSOfflineReminderTests: OfflineEditTestCase {
         XCTAssertNil(requests.target)
         requests.open(identifier: DueDateNotificationService.identifier(forTaskID: "t", listID: "l"))
         let target = OpenRequests.Target(selection: .list("l"), taskID: "t")
-        XCTAssertEqual(requests.take(), target)
-        XCTAssertNil(requests.take(), "only once")
+        XCTAssertEqual(requests.take(isHeld: false), target)
+        XCTAssertNil(requests.take(isHeld: false), "only once")
     }
 
     /// The reminder's task opens in the same moment as the open one closes.
@@ -330,10 +330,11 @@ private struct DetailsHost: View {
     let state: AppState
     @Bindable var model: OpenDetails
     let openTask = OpenTask()
+    let picks = TaskPicks()
 
     var body: some View {
         TaskListScreen(
-            state: state, pane: state.primaryPane, openTask: openTask,
+            state: state, pane: state.primaryPane, openTask: openTask, picks: picks,
             selectedTaskID: $model.taskID, wantsNewTask: .constant(false), revealedTaskID: .constant(nil)
         )
         .onChange(of: model.taskID) {

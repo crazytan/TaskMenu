@@ -444,6 +444,7 @@ private struct ListHost: View {
     let state: AppState
     @Bindable var shown: ShownList
     @State private var openTask = OpenTask()
+    @State private var picks = TaskPicks()
 
     init(state: AppState, shown: ShownList) {
         self.state = state
@@ -453,7 +454,7 @@ private struct ListHost: View {
     var body: some View {
         NavigationStack {
             TaskListScreen(
-                state: state, pane: state.primaryPane, openTask: openTask, selectedTaskID: .constant(nil),
+                state: state, pane: state.primaryPane, openTask: openTask, picks: picks, selectedTaskID: .constant(nil),
                 wantsNewTask: $shown.wantsNewTask, revealedTaskID: .constant(nil)
             )
         }
