@@ -223,6 +223,24 @@ final class IOSOfflineReminderTests: OfflineEditTestCase {
         XCTAssertEqual(fetched.dropFirst().sorted(), ["list1", "list2"])
     }
 
+    func testASecondListWithoutRoomIsNotFetched() async {
+        let state = await loadedState()
+        state.hasRoomForSecondaryPane = false
+        state.sideBySideListsEnabled = true
+        await state.selectList("list2", in: state.secondaryPane)
+        XCTAssertEqual(state.visiblePanes.map(\.id), [.primary])
+
+        let before = await api.fetches.count
+        await state.refreshTasks()
+        let fetched = await Array(api.fetches.dropFirst(before))
+        XCTAssertEqual(fetched, ["list1"])
+
+        state.hasRoomForSecondaryPane = true
+        XCTAssertEqual(state.visiblePanes.map(\.id), [.primary, .secondary])
+        XCTAssertEqual(state.secondaryPane.tasks.map(\.id), ["w1"], "at once")
+        await waitUntil { await self.api.fetches.dropFirst(before).contains("list2") }
+    }
+
     /// iOS can launch the app after a restart, before the first unlock.
     func testALockedKeychainKeepsTheSavedTasks() async {
         _ = await loadedState()
