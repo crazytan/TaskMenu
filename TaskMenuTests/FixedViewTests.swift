@@ -54,6 +54,14 @@ final class FixedViewTests: XCTestCase {
         XCTAssertEqual(read.skipped, [])
     }
 
+    /// The widget has its own copy of them.
+    func testTheWidgetsViewsAreTheAppsViews() throws {
+        for view in TaskWidgetSource.views {
+            let own = try XCTUnwrap(SettingsDefaults.view(withID: view.id))
+            XCTAssertEqual(TaskWidgetBuiltInViews.view(withID: view.id), own)
+        }
+    }
+
     func testTodayCountsLikeTheMenuBar() throws {
         let now = try day(30, hour: 12)
         for task in [

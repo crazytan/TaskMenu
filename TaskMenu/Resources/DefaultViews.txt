@@ -3,7 +3,7 @@
 # To add one, add its lines here, with a new ID. IDs never change: a view that
 # someone changed is kept under its ID, and wins over the one here.
 # After any change, raise SettingsDefaults.version, and make the same change in
-# TaskMenuWidget/SettingsDefaults.swift.
+# WidgetSupport/TaskWidgetBuiltInViews.swift.
 
 View: Today
 ID: F18ED000-0000-4000-8000-000000000001

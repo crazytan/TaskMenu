@@ -128,7 +128,10 @@ private struct HomeScreenWidgetView: View {
     /// Instead of tasks.
     private var message: some View {
         let (text, symbolName) = switch content.status {
-        case .signedOut: ("Open TaskMenu to sign in", "person.crop.circle.badge.exclamationmark")
+        case .signedOut:
+            // The small size has no room for the longer one.
+            (family == .systemSmall ? "Sign in to TaskMenu" : "Open TaskMenu to sign in",
+             "person.crop.circle.badge.exclamationmark")
         case .listUnavailable: ("List unavailable — open TaskMenu", "exclamationmark.triangle")
         case .live, .stale:
             content.projection == nil

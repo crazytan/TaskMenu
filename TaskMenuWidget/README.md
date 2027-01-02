@@ -30,9 +30,9 @@ for `TaskListWidgetSettings.swift` and `TaskListWidgetView.swift`: it has its ow
   with the default, so `TaskWidgetSource.resolve` ranks that after `list`). The sort settings are left out for a view.
 - `TaskListWidgetSettings.swift` - which settings Edit Widget shows, on the Mac
   only.
-- `SettingsDefaults.swift` - Today, Scheduled and All as TaskMenu comes with
-  them, for `FixedView`. The app reads them from `DefaultViews.txt`; a view
-  changed in the settings list stays as it came in the widget.
+- `SettingsDefaults.swift` - stands in for the app's type of that name, which
+  `FixedView` asks for its views (`TaskWidgetBuiltInViews` in
+  `TaskMenu/WidgetSupport/`).
 - `TaskListWidgetProvider.swift` - `AppIntentTimelineProvider`. Wires
   `TaskWidgetTimelineLoader` (`TaskMenu/WidgetSupport/`, Foundation-only) to
   WidgetKit's `Context`/`Timeline`, and is the one place that maps

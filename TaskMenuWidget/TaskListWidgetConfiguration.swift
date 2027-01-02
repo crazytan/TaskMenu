@@ -50,7 +50,9 @@ struct TaskListEntityQuery: EntityQuery {
     }
 
     func entities(for identifiers: [TaskListEntity.ID]) async throws -> [TaskListEntity] {
-        TaskWidgetListCatalog.entries(for: identifiers, in: store.read()).map(TaskListEntity.init)
+        TaskWidgetListCatalog.entries(
+            for: identifiers, in: store.read(), accounts: TaskWidgetAccounts(keychain: WidgetServices.keychain)
+        ).map(TaskListEntity.init)
     }
 
     func suggestedEntities() async throws -> [TaskListEntity] {

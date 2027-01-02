@@ -4,10 +4,16 @@ import Foundation
 /// and where each one's sign-in is. Read from the shared Keychain when it is
 /// needed; the shared snapshot has only the account IDs.
 struct TaskWidgetAccounts: Sendable {
+    /// Names a picked list that is gone from the snapshot while
+    /// `mayNeedSignIn(forList:in:)`, which also takes its title.
+    static let signedOutListTitle = "Signed-out list"
+
+    private let store: GoogleAccountStore
     private let list: GoogleAccountList
 
     init(keychain: any KeychainServiceProtocol) {
-        list = (try? GoogleAccountStore(keychain: keychain).accountList()) ?? GoogleAccountList()
+        store = GoogleAccountStore(keychain: keychain)
+        list = (try? store.accountList()) ?? GoogleAccountList()
     }
 
     /// In the user's order. Empty until the only account is identified.
@@ -23,10 +29,24 @@ struct TaskWidgetAccounts: Sendable {
         list.accounts.first { $0.id == accountID }?.email
     }
 
-    /// Where the sign-in for a list is. Nil when its account was removed. A
-    /// list the snapshot doesn't have is taken for one of the default account.
+    /// Whether a list may be gone from the snapshot because Google refused its
+    /// account's sign-in, which takes that account's lists out. Nothing says
+    /// whose list it was, so any account without a sign-in counts. One that
+    /// can't be read now, as on a locked device, doesn't.
+    func mayNeedSignIn(forList listID: String, in snapshot: TaskWidgetSnapshot) -> Bool {
+        guard !snapshot.lists.contains(where: { $0.id == listID }) else { return false }
+        return list.accounts.contains { account in
+            guard let slot = list.slot(of: account.id) else { return false }
+            do { return try store.refreshToken(in: slot) == nil } catch { return false }
+        }
+    }
+
+    /// Where the sign-in for a list is. Nil when its account was removed, or
+    /// may have to sign in again. Any other list the snapshot doesn't have is
+    /// taken for one of the default account.
     func slot(ofList listID: String, in snapshot: TaskWidgetSnapshot) -> GoogleCredentialSlot? {
-        slot(ofAccount: snapshot.lists.first { $0.id == listID }?.accountID ?? list.resolvedDefaultAccountID)
+        guard !mayNeedSignIn(forList: listID, in: snapshot) else { return nil }
+        return slot(ofAccount: snapshot.lists.first { $0.id == listID }?.accountID ?? list.resolvedDefaultAccountID)
     }
 
     func slot(ofAccount accountID: String?) -> GoogleCredentialSlot? {

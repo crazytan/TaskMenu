@@ -68,7 +68,8 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
                 sortOrder: configuration.sortOrder.sortOrder,
                 sortReversed: configuration.sortReversed,
                 rowBudget: rowBudget,
-                snapshot: store.read()
+                snapshot: store.read(),
+                accounts: TaskWidgetAccounts(keychain: keychain)
             )
         }
         return Self.entry(content, for: configuration, in: context)
@@ -103,13 +104,7 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
                 isOffline: await TaskWidgetNetworkCheck.isOffline()
             )
         case (.list(let listID), let title)?:
-            guard let slot = TaskWidgetAccounts(keychain: keychain).slot(ofList: listID, in: store.read()) else {
-                // Its account was removed.
-                return TaskWidgetEntryContent(
-                    status: .listUnavailable, listID: listID, listTitle: title, sortOrder: sortOrder, projection: nil
-                )
-            }
-            return await TaskWidgetTimelineLoader.loadLive(
+            return await TaskWidgetTimelineLoader.loadLiveList(
                 listID: listID,
                 listTitle: title,
                 sortOrder: sortOrder,
@@ -117,8 +112,7 @@ struct TaskListWidgetProvider: AppIntentTimelineProvider {
                 rowBudget: rowBudget,
                 store: store,
                 keychain: keychain,
-                slot: slot,
-                api: makeAPI(slot),
+                makeAPI: makeAPI,
                 isOffline: await TaskWidgetNetworkCheck.isOffline()
             )
         }

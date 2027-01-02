@@ -51,6 +51,7 @@ security boundary and invariants agents must preserve.
 - `TaskWidgetTimelineLoader.swift` - the decision path behind the widget's
   timeline provider: `cachedContent(...)` (cache-only, used for the
   gallery/preview snapshot and as the fallback below) and
+  `loadLiveList(...)` (finds the list's own account, then calls)
   `loadLive(...)` (live-first, cache-fallback — reads the shared snapshot,
   attempts a live `listTasks` call, and on success publishes the result
   through `TaskWidgetSnapshotStore.replaceList(_:requestStartedAt:)` using
@@ -81,6 +82,13 @@ security boundary and invariants agents must preserve.
   emails, and the credential slot for a list. A list saved without an account
   is the default account's. `handleRejection` drops only the refused account's
   sign-in and lists, and everything once no account is signed in.
+  `mayNeedSignIn(forList:in:)`: a list no longer in the snapshot, while an
+  account has no sign-in, may be that account's, so the widget asks to sign in
+  and no other account is used for it. The catalogs keep such a list when it
+  was picked: without an entry the widget switches to Today or another list.
+- `TaskWidgetBuiltInViews.swift` - Today, Scheduled and All as TaskMenu comes
+  with them, for the widget. The app reads them from `DefaultViews.txt`; one
+  changed in the settings list stays as it came in the widget.
 - `TaskWidgetViewLoader.swift` - a view's content: every account's lists,
   fetched at the same time, each with its own account, then chosen and ordered
   by `FixedView`'s rules (`TaskWidgetProjection.project(_:tasksByListID:…)`). A

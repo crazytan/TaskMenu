@@ -73,6 +73,13 @@ struct TaskWidgetSourceCatalogEntry: Sendable, Equatable, Identifiable {
         title = list.title
         section = .account(accounts.id(of: list))
     }
+
+    /// A picked list whose account may have to sign in again.
+    init(signedOutListID listID: String) {
+        id = TaskWidgetSource.list(listID).identifier
+        title = TaskWidgetAccounts.signedOutListTitle
+        section = .account(nil)
+    }
 }
 
 /// The "Show" menu: the views, then each account's lists in TaskMenu's order.
@@ -83,7 +90,9 @@ enum TaskWidgetSourceCatalog {
             + snapshot.orderedLists(accounts: accounts).map { TaskWidgetSourceCatalogEntry($0, accounts: accounts) }
     }
 
-    /// The entries still there, in the order asked for.
+    /// The entries still there, in the order asked for. Without an entry the
+    /// system leaves the choice empty and the widget shows something else, so
+    /// a picked list whose account may have to sign in again stays too.
     static func entries(
         for identifiers: [String], in snapshot: TaskWidgetSnapshot, accounts: TaskWidgetAccounts
     ) -> [TaskWidgetSourceCatalogEntry] {
@@ -92,8 +101,12 @@ enum TaskWidgetSourceCatalog {
             return switch TaskWidgetSource.resolve(show: identifier, olderList: nil) {
             case .view(let view): TaskWidgetSourceCatalogEntry(view)
             case .list(let id):
-                snapshot.lists.first { $0.id == id }.map {
-                    TaskWidgetSourceCatalogEntry($0, accounts: accounts, isDefault: isDefault)
+                if let list = snapshot.lists.first(where: { $0.id == id }) {
+                    TaskWidgetSourceCatalogEntry(list, accounts: accounts, isDefault: isDefault)
+                } else if !isDefault, accounts.mayNeedSignIn(forList: id, in: snapshot) {
+                    TaskWidgetSourceCatalogEntry(signedOutListID: id)
+                } else {
+                    nil
                 }
             case nil: nil
             }

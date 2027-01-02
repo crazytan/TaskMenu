@@ -161,6 +161,15 @@ final class TaskWidgetViewTests: XCTestCase {
         )
     }
 
+    private func loadList(
+        _ listID: String, _ store: TaskWidgetSnapshotStore, _ keychain: InMemoryKeychainService, _ clients: Clients
+    ) async -> TaskWidgetEntryContent {
+        await TaskWidgetTimelineLoader.loadLiveList(
+            listID: listID, listTitle: "My Tasks", sortOrder: .myOrder, rowBudget: 10,
+            store: store, keychain: keychain, makeAPI: clients.make
+        )
+    }
+
     private func load(
         _ store: TaskWidgetSnapshotStore, _ keychain: InMemoryKeychainService, _ clients: Clients
     ) async -> TaskWidgetEntryContent {
@@ -250,6 +259,49 @@ final class TaskWidgetViewTests: XCTestCase {
         XCTAssertNotNil(try keychain.readString(key: "refresh_token"))
     }
 
+    /// The refusal takes the account's lists out of the snapshot: later
+    /// reloads must not take them for the default account's.
+    func testAListOfARefusedAccountKeepsAskingToSignIn() async throws {
+        let store = TaskWidgetSnapshotStore(directoryURL: directoryURL)
+        try store.write(snapshot())
+        let keychain = try twoAccountKeychain()
+        let first = FakeTasksAPI(), second = FakeTasksAPI()
+        first.listTasksResult = .failure(APIError.serverError(404, ""))
+        second.listTasksResult = .failure(APIError.unauthorized)
+        let clients = Clients()
+        clients.bySlot = [.first: first, .added("222"): second]
+
+        for _ in 1...3 {
+            let content = await loadList("work", store, keychain, clients)
+            XCTAssertEqual(content.status, .signedOut)
+            XCTAssertEqual(content.listTitle, "My Tasks")
+        }
+
+        XCTAssertEqual(clients.made, [.added("222")], "no other account is asked")
+        XCTAssertEqual(first.listTasksCallCount, 0)
+        let accounts = TaskWidgetAccounts(keychain: keychain)
+        XCTAssertNil(accounts.slot(ofList: "work", in: store.read()), "a tick asks nobody either")
+        let cached = TaskWidgetTimelineLoader.cachedContent(
+            listID: "work", listTitle: nil, sortOrder: .myOrder, rowBudget: 3, snapshot: store.read(), accounts: accounts
+        )
+        XCTAssertEqual(cached.status, .signedOut)
+        XCTAssertEqual(accounts.slot(ofList: "home", in: store.read()), .first, "the other account goes on")
+    }
+
+    func testAMissingListIsUnavailableWhileEveryAccountIsSignedIn() async throws {
+        let store = TaskWidgetSnapshotStore(directoryURL: directoryURL)
+        try store.write(snapshot())
+        let first = FakeTasksAPI()
+        first.listTasksResult = .failure(APIError.serverError(404, ""))
+        let clients = Clients()
+        clients.bySlot = [.first: first]
+
+        let content = await loadList("gone", store, try twoAccountKeychain(), clients)
+
+        XCTAssertEqual(content.status, .listUnavailable)
+        XCTAssertEqual(clients.made, [.first])
+    }
+
     // MARK: - Accounts
 
     func testAListSavedWithoutAnAccountIsTheDefaultAccounts() throws {
@@ -336,6 +388,29 @@ final class TaskWidgetViewTests: XCTestCase {
         XCTAssertEqual(
             TaskWidgetSourceCatalog.entries(for: entries.map(\.id) + ["list:gone", "work"], in: snapshot(), accounts: accounts),
             entries
+        )
+    }
+
+    /// Without an entry the widget would switch to Today or another list.
+    func testAPickedListOfARefusedAccountStaysPicked() throws {
+        let store = TaskWidgetSnapshotStore(directoryURL: directoryURL)
+        try store.write(snapshot())
+        let keychain = try twoAccountKeychain()
+        XCTAssertTrue(TaskWidgetAccounts.handleRejection(of: .added("222"), keychain: keychain, store: store))
+        let accounts = TaskWidgetAccounts(keychain: keychain)
+
+        let kept = TaskWidgetSourceCatalog.entries(
+            for: ["list:work", "list:home", "default:list:work"], in: store.read(), accounts: accounts
+        )
+        XCTAssertEqual(kept.map(\.id), ["list:work", "list:home"])
+        XCTAssertEqual(kept.first?.title, TaskWidgetAccounts.signedOutListTitle)
+        // The setting of widgets added before "Show".
+        XCTAssertEqual(
+            TaskWidgetListCatalog.entries(for: ["work"], in: store.read(), accounts: accounts).map(\.id), ["work"]
+        )
+        XCTAssertFalse(
+            TaskWidgetSourceCatalog.entries(in: store.read(), accounts: accounts).contains { $0.id == "list:work" },
+            "but it can't be picked anew"
         )
     }
 

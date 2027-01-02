@@ -19,10 +19,11 @@ enum TaskWidgetTimelineLoader {
         sortReversed: Bool = false,
         rowBudget: Int,
         snapshot: TaskWidgetSnapshot,
+        accounts: TaskWidgetAccounts? = nil,
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> TaskWidgetEntryContent {
-        guard snapshot.authentication == .signedIn else {
+        guard snapshot.authentication == .signedIn, accounts?.mayNeedSignIn(forList: listID, in: snapshot) != true else {
             return TaskWidgetEntryContent(status: .signedOut, listID: listID, listTitle: listTitle, sortOrder: sortOrder, projection: nil)
         }
         guard let cachedList = snapshot.lists.first(where: { $0.id == listID }) else {
@@ -38,6 +39,35 @@ enum TaskWidgetTimelineLoader {
             listTitle: cachedList.title,
             sortOrder: sortOrder,
             projection: projection
+        )
+    }
+
+    /// `loadLive` with the list's own account. Without a sign-in for it,
+    /// nobody is asked: Google would answer another account that the list
+    /// doesn't exist.
+    static func loadLiveList(
+        listID: String,
+        listTitle: String?,
+        sortOrder: TaskSortOrder,
+        sortReversed: Bool = false,
+        rowBudget: Int,
+        store: TaskWidgetSnapshotStore,
+        keychain: any KeychainServiceProtocol,
+        makeAPI: (GoogleCredentialSlot) -> any TasksAPIProtocol,
+        isOffline: Bool = false
+    ) async -> TaskWidgetEntryContent {
+        let snapshot = store.read()
+        let accounts = TaskWidgetAccounts(keychain: keychain)
+        guard let slot = accounts.slot(ofList: listID, in: snapshot) else {
+            // Its account has to sign in again, or was removed.
+            return TaskWidgetEntryContent(
+                status: accounts.mayNeedSignIn(forList: listID, in: snapshot) ? .signedOut : .listUnavailable,
+                listID: listID, listTitle: listTitle, sortOrder: sortOrder, projection: nil
+            )
+        }
+        return await loadLive(
+            listID: listID, listTitle: listTitle, sortOrder: sortOrder, sortReversed: sortReversed, rowBudget: rowBudget,
+            store: store, keychain: keychain, slot: slot, api: makeAPI(slot), isOffline: isOffline
         )
     }
 
