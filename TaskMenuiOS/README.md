@@ -34,6 +34,7 @@ It signs in with Google, shows the lists of every account, the tasks of one list
 - A task added in Today or Scheduled gets today's date, or it would vanish; Completed takes none. It goes to the list picked in Settings > New Tasks (`AppState.newTaskList`), at first the default account's default list.
 - In All a task can be dragged among its own list's tasks (`AppState.canReorderWithinLists`). The other views go by date, so there is no dragging, indenting or moving up and down in them.
 - `RootView` rebuilds the views when the app comes back and when the day changes, since Today depends on the date. It passes `\.today` down: a view that counts or names days has to read it, or it keeps yesterday's.
+- The settings sync (`SettingsSync`) is Mac only for now: this app hides the "TaskMenu settings" list and never turns the sync on.
 - One window only, since `AppState` has one selected list.
 - `MainView.selection` is separate from `AppState`'s selected list: on iPhone it is nil while the lists show. It is kept in `UserDefaults` (`lastShownList`), so that the next launch opens the same place.
 - A task is added and renamed in its row. Return in a new row adds the task and starts the next one; in an existing row it saves and closes. An empty Return or a tap elsewhere closes the row, and what is still typed is saved. The row belongs to the list it was opened in, also after another list opens. While it is open rows can't be dragged.

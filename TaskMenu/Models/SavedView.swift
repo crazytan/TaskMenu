@@ -31,8 +31,8 @@ struct SavedViewAccountMember: Codable, Sendable, Equatable {
 }
 
 /// A view over several lists: which lists, which tasks and which order, never
-/// task data. The app fills in four of them (`FixedView`) and has nothing to
-/// make, change or delete one.
+/// task data. The app fills in four of them (`FixedView`). Others come from the
+/// settings list (`SettingsSync`), where people write, change and delete them.
 struct SavedView: Codable, Sendable, Equatable, Identifiable {
     let id: UUID
     var name: String

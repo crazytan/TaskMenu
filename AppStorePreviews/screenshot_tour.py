@@ -45,6 +45,7 @@ TOUR = [
     ("settings-general", ["--settings", "general"]),
     ("settings-tasks", ["--settings", "tasks"]),
     ("settings-account", ["--settings", "account"]),
+    ("settings-sync", ["--settings-sync", "--settings", "sync"]),
     ("settings-about", ["--settings", "about"]),
     ("settings-general-dark", ["--dark", "--settings", "general"]),
 ]

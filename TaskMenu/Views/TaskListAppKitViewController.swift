@@ -60,8 +60,9 @@ final class TaskListAppKitViewController: NSViewController {
     /// Takes the add field's place while several tasks are selected.
     private let selectionBar = TaskSelectionBar()
     private let bottomSlot = NSView()
-    /// Completed takes no new tasks, so it has no add field.
-    private var isCompletedView: Bool { appState.fixedView(in: pane) == .completed }
+    /// Completed, or a view from the settings list with none of its lists
+    /// here: no add field.
+    private var takesNoTasks: Bool { pane.selectedViewID != nil && appState.addTargetList(in: pane) == nil }
     private let contentView = TaskListContentView()
 
     /// Internal (read-only) so tests can drive the editor push and pop.
@@ -244,10 +245,12 @@ final class TaskListAppKitViewController: NSViewController {
         headerView.onSelectList = { [weak self] listID in
             self?.selectList(listID)
         }
-        headerView.onSelectView = { [weak self] view in
-            self?.selectView(view)
+        headerView.onSelectView = { [weak self] viewID in
+            self?.selectView(viewID)
         }
-        headerView.openTaskCountOfView = { [appState] in appState.openTaskCount(of: $0.view) }
+        headerView.openTaskCountOfView = { [appState] viewID in
+            appState.view(withID: viewID).flatMap(appState.openTaskCount(of:))
+        }
         headerView.openTaskCountOfList = { [appState] in appState.openTaskCount(ofListID: $0) }
         headerView.onRefreshCounts = { [appState] in await appState.refreshPickerCounts() }
         headerView.onOpenSettings = onOpenSettings
@@ -372,7 +375,7 @@ final class TaskListAppKitViewController: NSViewController {
     /// ⌘N (File > New Task). Reached from the main menu through the responder
     /// chain, so it works from any field on the list page.
     @objc func focusQuickAdd(_ sender: Any?) {
-        guard isShowingListPage, !isCompletedView else { return }
+        guard isShowingListPage, !takesNoTasks else { return }
         // The add field is behind the bar while several tasks are selected.
         contentView.selectTasks(withIDs: [])
         quickAddView.closeCalendar()
@@ -864,8 +867,8 @@ final class TaskListAppKitViewController: NSViewController {
             }
         }
         selectionBar.isHidden = !isShown
-        quickAddView.isHidden = isShown || isCompletedView
-        bottomSlot.isHidden = isCompletedView && !isShown
+        quickAddView.isHidden = isShown || takesNoTasks
+        bottomSlot.isHidden = takesNoTasks && !isShown
         quickAddSeparator.isHidden = bottomSlot.isHidden
     }
 
@@ -1129,7 +1132,6 @@ final class TaskListAppKitViewController: NSViewController {
         presentTaskDetailForCaptureIfNeeded()
         renderSupportCard()
         let listTitle = appState.paneTitle(pane)
-        let view = appState.fixedView(in: pane)
         // A list deleted or switched away from elsewhere (the other pane, a
         // refresh) takes its pending rename or question with it.
         if let deleteQuestion, deleteQuestion.listID != pane.selectedListId {
@@ -1145,7 +1147,9 @@ final class TaskListAppKitViewController: NSViewController {
             listTitle: listTitle,
             taskLists: appState.taskLists,
             selectedListID: pane.selectedListId,
-            selectedView: view,
+            selectedViewID: pane.selectedViewID,
+            // The lists of people's own views are not in the demo.
+            views: appState.isDemoMode ? SettingsDefaults.views : appState.allViews,
             sortOrder: pane.sortOrder,
             isSortReversed: pane.isSortReversed,
             isLoading: pane.isLoading,
@@ -1158,7 +1162,6 @@ final class TaskListAppKitViewController: NSViewController {
             accounts: appState.accounts
         )
         quickAddView.render(listTitle: appState.addTargetList(in: pane)?.title ?? listTitle)
-        // Nothing can be added to Completed.
         renderSelectionBar(for: contentView.selectedTasks)
         restoreRefusedDraft()
         searchBarView.render(
@@ -1234,14 +1237,14 @@ final class TaskListAppKitViewController: NSViewController {
         }
     }
 
-    private func selectView(_ view: FixedView) {
-        guard view.id != pane.selectedViewID else { return }
+    private func selectView(_ viewID: UUID) {
+        guard viewID != pane.selectedViewID else { return }
         closeNewListComposer()
         closeRenameField()
         closeDeleteQuestion()
         resetPerListUIState()
         Task { [appState, pane] in
-            await appState.selectView(view.id, in: pane)
+            await appState.selectView(viewID, in: pane)
         }
     }
 
@@ -1256,6 +1259,7 @@ final class TaskListAppKitViewController: NSViewController {
             _ = appState.accounts
             _ = pane.selectedListId
             _ = pane.selectedViewID
+            _ = appState.savedViews
             _ = pane.viewListIDByTaskID
             _ = pane.viewDay
             _ = pane.tasks
@@ -1289,7 +1293,7 @@ extension TaskListAppKitViewController: NSMenuItemValidation {
         switch menuItem.action {
         case #selector(focusQuickAdd(_:)), #selector(focusFilterField(_:)):
             return isShowingListPage
-                && (menuItem.action != #selector(focusQuickAdd(_:)) || !isCompletedView)
+                && (menuItem.action != #selector(focusQuickAdd(_:)) || !takesNoTasks)
         default:
             return true
         }

@@ -17,17 +17,18 @@
 </head>
 <body>
     <h1>TaskMenu Privacy Policy</h1>
-    <p class="updated"><strong>Last updated:</strong> December 28, 2026</p>
+    <p class="updated"><strong>Last updated:</strong> December 30, 2026</p>
     <p>TaskMenu is a free, open-source macOS menu bar app for managing Google Tasks. Your privacy matters; here is how TaskMenu handles your data.</p>
 
     <h2>What TaskMenu accesses</h2>
     <p>TaskMenu connects to Google OAuth and the <a href="https://developers.google.com/tasks">Google Tasks API</a> so you can sign in and manage your tasks and task lists. The version you download from GitHub or install with Homebrew also checks this website, taskmenu.crazytan.dev, once a day for a newer version, and downloads updates from GitHub. Those requests include the version of TaskMenu you have but no Google or task data, and you can turn off the automatic check in Settings. The Mac App Store version does not make them. TaskMenu contacts no other services.</p>
 
     <h2>Where your data is stored</h2>
-    <p>Your tasks live in your Google account. What TaskMenu itself stores stays on your Mac:</p>
+    <p>Your tasks live in your Google account, and so do some settings if you turn on the optional settings sync. What TaskMenu itself stores stays on your Mac:</p>
     <ul>
         <li><strong>OAuth tokens</strong> are stored in the macOS Keychain, protected by your system's security.</li>
         <li><strong>Task data</strong> is fetched from Google on demand and displayed in the app. A copy of your task lists and tasks, including their full notes, scheduled dates, deadlines and completion state, is kept in a file in the app's Caches folder on your Mac, together with your Google account's email address (so a copy saved for one account is never shown for another), so TaskMenu can show them when it launches without a connection. Edits that Google has not received yet, such as those you make without a connection, are kept with the tasks they change in a separate file in the app's Application Support folder until they reach Google; signing out deletes them, while an expired session keeps them, with your account's email address, until you sign back in to the same account. If another account signs in first, TaskMenu asks before it deletes them. For the desktop widget, TaskMenu keeps a smaller copy of your task lists and tasks in a folder the widget shares with the app on your Mac; signing out clears it. If you use the widget, a task you complete in it without a connection is also kept, with its title and scheduled date, in a file the widget shares with the app on your Mac, until Google has the completion. That file holds a hash of your account's email address, not the address itself, and signing out deletes your account's entries. None of these files leaves your Mac or is ever stored on TaskMenu-operated servers.</li>
+        <li><strong>Settings sync</strong> is optional and off until you turn it on. It keeps the settings you changed in a task list named "TaskMenu settings" in the Google account you choose, so your other devices with the sync on can read them. The list holds settings such as text size, and views if you change or add any in it: their names, search words, and the names and Google IDs of their lists and accounts. It holds no sign-in, no email address and no copy of your tasks. TaskMenu hides the list, but Google's own apps show it, and any app you allowed to use your Google Tasks can read or change it. Each device also remembers the settings it last synced, the list and the account.</li>
         <li><strong>Scheduled task notifications</strong> are optional. If you enable them, macOS may temporarily store notification content locally so reminders can be displayed.</li>
         <li><strong>Diagnostic reports</strong> may be saved locally on your Mac using Apple's MetricKit framework. TaskMenu does not upload these reports or send them to the developer.</li>
     </ul>
@@ -39,6 +40,7 @@
         <li><strong>Task and task list data</strong> is kept in memory while the app is running so the interface and optional scheduled task notifications can work, and the saved copy described above (task lists, tasks with their full notes, and your account's email address) stays in the app's Caches folder until you sign out, until TaskMenu next launches signed out, or until macOS clears its Caches. TaskMenu does not keep a separate server-side copy of your Google Tasks data.</li>
         <li>When you <strong>sign out of TaskMenu</strong>, the app deletes its stored OAuth tokens from the macOS Keychain, clears in-memory task data, deletes the saved copy of your tasks (and, if a sign-out happened while the app wasn't running, deletes it at the next launch), and removes pending or delivered local notifications created by the app.</li>
         <li>When you <strong>remove one of several Google accounts</strong> in Settings, the app revokes its access and deletes that account's stored tokens, saved tasks, unsent changes and notifications. Disconnecting does this for every account.</li>
+        <li><strong>Synced settings</strong> stay in your Google Tasks until you choose Delete Synced Settings in TaskMenu's Settings or delete the list in Google Tasks. Turning the sync off or signing out leaves the list there. Your settings and views also stay on the device when you sign out, and so does what it last synced until you turn the sync off.</li>
         <li>When you <strong>delete or modify tasks in TaskMenu</strong>, those changes are sent to Google Tasks and reflected in your Google account.</li>
         <li><strong>Local diagnostic reports</strong> remain on your Mac and may be removed by deleting TaskMenu's Application Support data.</li>
         <li><strong>Uninstalling TaskMenu</strong> does not automatically delete tasks from your Google account. Your tasks remain in Google Tasks until you delete them through TaskMenu, Google Tasks, or another Google client.</li>
@@ -48,7 +50,7 @@
     <h2>What TaskMenu does NOT do</h2>
     <ul>
         <li><strong>No tracking.</strong> The app does not track how you use it.</li>
-        <li><strong>No personal data collection.</strong> TaskMenu does not transmit personal information beyond what is needed to authenticate with Google and sync Google Tasks.</li>
+        <li><strong>No personal data collection.</strong> TaskMenu does not transmit personal information beyond what is needed to authenticate with Google, sync Google Tasks and, if you turn it on, keep your settings in your Google Tasks.</li>
         <li><strong>No uploaded diagnostics.</strong> Local diagnostic reports are not uploaded to TaskMenu-operated servers or sent to third-party analytics services.</li>
         <li><strong>No third-party analytics services.</strong> Apart from the update checks and downloads described above, the app only communicates with Google, for sign-in and Google Tasks sync.</li>
         <li><strong>No ads.</strong> There are no advertisements in TaskMenu.</li>

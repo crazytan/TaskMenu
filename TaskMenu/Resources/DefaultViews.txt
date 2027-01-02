@@ -1,0 +1,30 @@
+# The views TaskMenu comes with, in the order the list picker shows them and
+# in the format of the "TaskMenu settings" list (Models/SettingsText.swift).
+# To add one, add its lines here, with a new ID. IDs never change: a view that
+# someone changed is kept under its ID, and wins over the one here.
+# After any change, raise SettingsDefaults.version.
+
+View: Today
+ID: F18ED000-0000-4000-8000-000000000001
+Show: due today
+All accounts: on
+Sort: Due date
+
+View: Scheduled
+ID: F18ED000-0000-4000-8000-000000000002
+Show: scheduled
+All accounts: on
+Sort: Due date
+
+View: All
+ID: F18ED000-0000-4000-8000-000000000003
+Show: open
+All accounts: on
+Sort: By list
+
+View: Completed
+ID: F18ED000-0000-4000-8000-000000000004
+Show: completed
+All accounts: on
+Show completed: on
+Sort: Last modified

@@ -1,8 +1,9 @@
 import Foundation
 
 /// The four views every account's tasks are in, with nothing to set up:
-/// Today, Scheduled, All and Completed. They are ordinary `SavedView`s that
-/// the app fills in: never saved, never synced, and not to be edited.
+/// Today, Scheduled, All and Completed. They are ordinary `SavedView`s, defined
+/// in `Resources/DefaultViews.txt`; this is what the app adds to them. One that
+/// someone changed in the settings list comes from there (`AppState.view(withID:)`).
 enum FixedView: CaseIterable, Sendable {
     case today, scheduled, all, completed
 
@@ -22,14 +23,7 @@ enum FixedView: CaseIterable, Sendable {
         self = match
     }
 
-    var name: String {
-        switch self {
-        case .today: "Today"
-        case .scheduled: "Scheduled"
-        case .all: "All"
-        case .completed: "Completed"
-        }
-    }
+    var name: String { view.name }
 
     /// Its icon, an SF Symbol.
     var symbolName: String {
@@ -41,44 +35,23 @@ enum FixedView: CaseIterable, Sendable {
         }
     }
 
+    /// As TaskMenu comes with it.
     var view: SavedView {
-        SavedView(
-            id: id,
-            name: name,
-            members: [],
-            searchText: "",
-            showsCompleted: self == .completed,
-            sort: sort,
-            defaultListID: nil,
-            show: show,
-            includesEveryAccount: true
+        SettingsDefaults.view(withID: id) ?? SavedView(
+            id: id, name: "\(self)".capitalized, members: [], searchText: "", showsCompleted: false, sort: .dueDate,
+            defaultListID: nil
         )
     }
 
-    private var show: SavedViewFilter {
-        switch self {
-        case .today: .dueToday
-        case .scheduled: .scheduled
-        case .all: .open
-        case .completed: .completed
-        }
+    /// Whether `view`, this one as someone changed it, still goes by the same
+    /// days or lists, and so keeps its headings.
+    func keepsHeadings(in view: SavedView) -> Bool {
+        let own = self.view
+        return view.show == own.show && view.sort == own.sort && view.isSortReversed == own.isSortReversed
     }
 
-    private var sort: SavedViewSort {
-        switch self {
-        case .today, .scheduled: .dueDate
-        case .all: .byList
-        // Google says when a task was completed only as its last change.
-        case .completed: .lastModified
-        }
-    }
-
-    /// The date a task added here gets, or it would not show up.
     func newTaskDueDate(now: Date = Date(), calendar: Calendar = .current) -> Date? {
-        switch self {
-        case .today, .scheduled: calendar.startOfDay(for: now)
-        case .all, .completed: nil
-        }
+        view.show.newTaskDueDate(now: now, calendar: calendar)
     }
 }
 
@@ -109,6 +82,14 @@ enum SavedViewFilter: String, Codable, Sendable, CaseIterable {
 
     func includes(_ task: TaskItem, now: Date = Date(), calendar: Calendar = .current) -> Bool {
         includes(isCompleted: task.isCompleted, dueDate: task.dueDate(in: calendar), now: now, calendar: calendar)
+    }
+
+    /// The date a task added to the view gets, or it would not show up.
+    func newTaskDueDate(now: Date = Date(), calendar: Calendar = .current) -> Date? {
+        switch self {
+        case .dueToday, .scheduled: calendar.startOfDay(for: now)
+        case .all, .open, .completed: nil
+        }
     }
 
     /// Whether a subtask is a row like any other: these go by the task's own
