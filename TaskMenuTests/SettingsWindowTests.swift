@@ -82,6 +82,7 @@ final class SettingsWindowTests: XCTestCase {
     func testEverySwitchDrivesItsStoredSetting() throws {
         let rows: [(SettingsPane, String, KeyPath<AppState, Bool>)] = [
             (.general, "Scheduled task notifications", \.dueDateNotificationsEnabled),
+            (.general, "Keep open when opened with the shortcut", \.shortcutKeepsPopoverOpen),
             (.tasks, "Reduce transparency", \.reduceTransparency),
             (.tasks, "Show notes in the task list", \.notesPreviewEnabled),
             (.tasks, "Format notes as Markdown", \.markdownNotesEnabled)

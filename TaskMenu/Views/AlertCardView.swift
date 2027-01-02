@@ -164,11 +164,11 @@ final class AlertOverlayView: NSView {
         title.preferredMaxLayoutWidth = Self.cardWidth - 2 * Self.padding
 
         let icon = NSImageView(image: iconImage ?? NSImage())
-        icon.contentTintColor = .systemRed
+        icon.contentTintColor = alert.icon == .sync ? .secondaryLabelColor : .systemRed
         icon.setAccessibilityElement(false)
 
         let buttonRow = NSStackView(views: makeButtons())
-        buttonRow.orientation = .horizontal
+        buttonRow.orientation = alert.buttons.count > 2 ? .vertical : .horizontal
         buttonRow.distribution = .fillEqually
         buttonRow.spacing = 8
 
@@ -185,7 +185,8 @@ final class AlertOverlayView: NSView {
             card.widthAnchor.constraint(equalToConstant: Self.cardWidth),
             card.centerXAnchor.constraint(equalTo: centerXAnchor),
             card.centerYAnchor.constraint(equalTo: centerYAnchor),
-            buttonRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            buttonRow.widthAnchor.constraint(equalTo: stack.widthAnchor)
+        ] + (alert.buttons.count > 2 ? buttons.map { $0.widthAnchor.constraint(equalTo: buttonRow.widthAnchor) } : []) + [
             messageScroll.widthAnchor.constraint(equalTo: stack.widthAnchor)
         ])
         applyColors()
@@ -195,6 +196,8 @@ final class AlertOverlayView: NSView {
         switch alert.icon {
         case .warning:
             return TaskMenuAppKit.symbol("exclamationmark.triangle.fill", pointSize: 24)
+        case .sync:
+            return TaskMenuAppKit.symbol("arrow.triangle.2.circlepath", pointSize: 24)
         case let .application(url):
             guard let app = NSWorkspace.shared.urlForApplication(toOpen: url) else {
                 return TaskMenuAppKit.symbol("arrow.up.forward.app", pointSize: 24)

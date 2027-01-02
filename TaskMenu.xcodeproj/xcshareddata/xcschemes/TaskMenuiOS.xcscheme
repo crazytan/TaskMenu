@@ -7,6 +7,24 @@
       buildImplicitDependencies = "YES"
       buildArchitectures = "Automatic"
       runPostActionsOnFailure = "NO">
+      <PreActions>
+         <ExecutionAction
+            ActionType = "Xcode.IDEStandardExecutionActionsCore.ExecutionActionType.ShellScriptAction">
+            <ActionContent
+               title = "Stamp build metadata"
+               scriptText = "&quot;${SRCROOT}/scripts/stamp_build_metadata.sh&quot; &quot;${SRCROOT}&quot;&#10;">
+               <EnvironmentBuildable>
+                  <BuildableReference
+                     BuildableIdentifier = "primary"
+                     BlueprintIdentifier = "A757110E4095D4E1647C8E64"
+                     BuildableName = "TaskMenuiOS.app"
+                     BlueprintName = "TaskMenuiOS"
+                     ReferencedContainer = "container:TaskMenu.xcodeproj">
+                  </BuildableReference>
+               </EnvironmentBuildable>
+            </ActionContent>
+         </ExecutionAction>
+      </PreActions>
       <BuildActionEntries>
          <BuildActionEntry
             buildForTesting = "YES"
@@ -16,9 +34,9 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "7E350AFB69B31B5313222086"
-               BuildableName = "TaskMenuShared.framework"
-               BlueprintName = "TaskMenuShared"
+               BlueprintIdentifier = "A757110E4095D4E1647C8E64"
+               BuildableName = "TaskMenuiOS.app"
+               BlueprintName = "TaskMenuiOS"
                ReferencedContainer = "container:TaskMenu.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
@@ -33,14 +51,27 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "7E350AFB69B31B5313222086"
-            BuildableName = "TaskMenuShared.framework"
-            BlueprintName = "TaskMenuShared"
+            BlueprintIdentifier = "A757110E4095D4E1647C8E64"
+            BuildableName = "TaskMenuiOS.app"
+            BlueprintName = "TaskMenuiOS"
             ReferencedContainer = "container:TaskMenu.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
       <Testables>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "FDB8A52AAD5FCD4688FF3DD7"
+               BuildableName = "TaskMenuiOSTests.xctest"
+               BlueprintName = "TaskMenuiOSTests"
+               ReferencedContainer = "container:TaskMenu.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
+      <CommandLineArguments>
+      </CommandLineArguments>
    </TestAction>
    <LaunchAction
       buildConfiguration = "Debug"
@@ -52,15 +83,18 @@
       debugDocumentVersioning = "YES"
       debugServiceExtension = "internal"
       allowLocationSimulation = "YES">
-      <MacroExpansion>
+      <BuildableProductRunnable
+         runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "7E350AFB69B31B5313222086"
-            BuildableName = "TaskMenuShared.framework"
-            BlueprintName = "TaskMenuShared"
+            BlueprintIdentifier = "A757110E4095D4E1647C8E64"
+            BuildableName = "TaskMenuiOS.app"
+            BlueprintName = "TaskMenuiOS"
             ReferencedContainer = "container:TaskMenu.xcodeproj">
          </BuildableReference>
-      </MacroExpansion>
+      </BuildableProductRunnable>
+      <CommandLineArguments>
+      </CommandLineArguments>
    </LaunchAction>
    <ProfileAction
       buildConfiguration = "Release"
@@ -68,15 +102,16 @@
       savedToolIdentifier = ""
       useCustomWorkingDirectory = "NO"
       debugDocumentVersioning = "YES">
-      <MacroExpansion>
+      <BuildableProductRunnable
+         runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "7E350AFB69B31B5313222086"
-            BuildableName = "TaskMenuShared.framework"
-            BlueprintName = "TaskMenuShared"
+            BlueprintIdentifier = "A757110E4095D4E1647C8E64"
+            BuildableName = "TaskMenuiOS.app"
+            BlueprintName = "TaskMenuiOS"
             ReferencedContainer = "container:TaskMenu.xcodeproj">
          </BuildableReference>
-      </MacroExpansion>
+      </BuildableProductRunnable>
    </ProfileAction>
    <AnalyzeAction
       buildConfiguration = "Debug">

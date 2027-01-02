@@ -57,10 +57,16 @@ final class SettingsFormView: NSView {
     }
 }
 
+/// A row in a `SettingsSectionView`, which draws the hairline above itself.
+@MainActor
+protocol SettingsSectionRow: NSView {
+    var showsSeparator: Bool { get set }
+}
+
 /// A titled group of rows, with an optional explanation under it.
 @MainActor
 final class SettingsSectionView: NSStackView {
-    convenience init(title: String? = nil, rows: [SettingsRowView], footer: String? = nil) {
+    convenience init(title: String? = nil, rows: [any SettingsSectionRow], footer: String? = nil) {
         self.init(title: title, group: SettingsGroupView(rows: rows), footer: footer)
     }
 
@@ -112,7 +118,7 @@ final class SettingsSectionView: NSStackView {
 /// time, so it follows light, dark and increased-contrast changes by itself.
 @MainActor
 private final class SettingsGroupView: NSBox {
-    convenience init(rows: [SettingsRowView]) {
+    convenience init(rows: [any SettingsSectionRow]) {
         let stack = NSStackView(views: rows)
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -150,7 +156,7 @@ private final class SettingsGroupView: NSBox {
 /// right. The row draws the hairline above itself, so hiding a row hides its
 /// separator too.
 @MainActor
-final class SettingsRowView: NSView {
+final class SettingsRowView: NSView, SettingsSectionRow {
     private let titleLabel: NSTextField
     private let detail: NSTextField
     private let separator = TaskMenuAppKit.separator()
@@ -261,6 +267,39 @@ final class SettingsRowView: NSView {
         // Room for the widest control beside it.
         label.preferredMaxLayoutWidth = 300
         return label
+    }
+}
+
+/// A row that is not a title and a control: any view, across the group.
+@MainActor
+final class SettingsCustomRowView: NSView, SettingsSectionRow {
+    private let separator = TaskMenuAppKit.separator()
+
+    var showsSeparator: Bool {
+        get { !separator.isHidden }
+        set { separator.isHidden = !newValue }
+    }
+
+    init(_ content: NSView) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        let side = SettingsFormMetrics.rowInset
+        let vertical = SettingsFormMetrics.rowVerticalInset
+        addSubview(content)
+        TaskMenuAppKit.pin(content, to: self, insets: NSEdgeInsets(
+            top: vertical, left: side, bottom: vertical, right: side
+        ))
+        addSubview(separator)
+        NSLayoutConstraint.activate([
+            separator.topAnchor.constraint(equalTo: topAnchor),
+            separator.leadingAnchor.constraint(equalTo: leadingAnchor, constant: side),
+            separator.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -side)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
     }
 }
 

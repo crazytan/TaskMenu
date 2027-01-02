@@ -150,6 +150,18 @@ final class MenuBarWindowChromeTests: XCTestCase {
         ))
     }
 
+    /// The global monitor can report clicks in the popover too, which must
+    /// not close it.
+    func testOnlyClicksOutsideOurWindowsAreInAnotherApp() {
+        let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+
+        XCTAssertGreaterThan(window.windowNumber, 0)
+        XCTAssertFalse(PopoverClickHandling.isInAnotherApp(windowNumber: window.windowNumber))
+        XCTAssertTrue(PopoverClickHandling.isInAnotherApp(windowNumber: 0))
+    }
+
     /// A press meant for an edge, to drag it, may land a little outside it.
     func testAPressJustOutsideAnEdgeCountsAsMissingIt() {
         let content = NSRect(x: 100, y: 200, width: 320, height: 480)

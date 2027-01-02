@@ -14,7 +14,7 @@ enum TaskWidgetCompletionResult: Sendable, Equatable {
     /// saved for later. Nothing was written; the cached task remains visible.
     case transientFailure
     /// Google definitively rejected the credentials, or there were none to
-    /// begin with. Shared credentials and the entire cached snapshot are
+    /// begin with. That account's credentials and its cached lists are
     /// cleared when there was something to clear.
     case authFailure
     /// Google could not be reached. The task (and its open direct
@@ -29,8 +29,9 @@ enum TaskWidgetCompletionResult: Sendable, Equatable {
 
 /// `complete(...)`'s full result: the outcome plus whether anything was
 /// actually written to the shared snapshot/Keychain. `CompleteTaskIntent`
-/// must only call `WidgetCenter.reloadTimelines`/post the change signal when
-/// `sharedStateChanged` is `true` — never merely based on `result`, since a
+/// must only post the change signal when `sharedStateChanged` is `true` (it
+/// also reloads the widget after a failure, to open the ticked circle again)
+/// — never merely based on `result`, since a
 /// `.partialFailure`'s refetch can itself fail, and a stale-write rejection
 /// inside `store.replaceList` means a "successful" completion sometimes
 /// writes nothing new either.
@@ -55,13 +56,16 @@ enum TaskWidgetCompletionCoordinator {
     ///     makes.
     ///   - slot: the account `api` signs in with. Its credentials, and no other
     ///     account's, are cleared on `.authFailure`.
+    ///   - isOffline: the system says there is no network (see
+    ///     `TaskWidgetNetworkCheck`): queue at once, ask Google nothing.
     static func complete(
         listID: String,
         taskID: String,
         store: TaskWidgetSnapshotStore,
         keychain: any KeychainServiceProtocol,
         slot: GoogleCredentialSlot = .first,
-        api: any TasksAPIProtocol
+        api: any TasksAPIProtocol,
+        isOffline: Bool = false
     ) async -> TaskWidgetCompletionOutcome {
         let snapshot = store.read()
         guard snapshot.authentication == .signedIn else {
@@ -79,22 +83,26 @@ enum TaskWidgetCompletionCoordinator {
         // completion commits.
         let requestStartedAt = Date()
         let openChildren = cachedList.tasks.filter { $0.parent == taskID }
+        // The account of a completion that has to wait. When its email is not
+        // known, TaskMenu goes by the list.
+        let accountKey = cachedList.accountID.map { accountID in
+            TaskWidgetAccountKey.make(email: TaskWidgetAccounts(keychain: keychain).email(of: accountID))
+        } ?? snapshot.accountKey
 
         // A task TaskMenu created offline has no Google id yet; only the app
         // can send it, so it waits in the queue like an offline tap.
-        if taskID.hasPrefix(Self.temporaryIDPrefix) {
-            return queue(taskIDs: [taskID] + openChildren.map(\.id), in: cachedList, accountKey: snapshot.accountKey, store: store)
+        if isOffline || taskID.hasPrefix(Self.temporaryIDPrefix) {
+            return queue(taskIDs: [taskID] + openChildren.map(\.id), in: cachedList, accountKey: accountKey, store: store)
         }
 
         do {
             _ = try await api.setTaskCompleted(listId: listID, taskId: taskID)
         } catch APIError.unauthorized {
-            try? GoogleAccountStore(keychain: keychain).clearCredentials(in: slot)
-            let cleared = (try? store.clear()) != nil
-            return TaskWidgetCompletionOutcome(result: .authFailure, sharedStateChanged: cleared)
+            let changed = TaskWidgetAccounts.handleRejection(of: slot, keychain: keychain, store: store)
+            return TaskWidgetCompletionOutcome(result: .authFailure, sharedStateChanged: changed)
         } catch {
             if TaskWidgetPendingCompletionStore.isOfflineError(error) {
-                return queue(taskIDs: [taskID] + openChildren.map(\.id), in: cachedList, accountKey: snapshot.accountKey, store: store)
+                return queue(taskIDs: [taskID] + openChildren.map(\.id), in: cachedList, accountKey: accountKey, store: store)
             }
             return TaskWidgetCompletionOutcome(result: .transientFailure, sharedStateChanged: false)
         }
@@ -129,7 +137,7 @@ enum TaskWidgetCompletionCoordinator {
         // so the refetch's publish leaves it out.
         var sharedStateChanged = false
         if !offlineChildIDs.isEmpty {
-            let queued = queue(taskIDs: offlineChildIDs, in: cachedList, accountKey: snapshot.accountKey, store: store)
+            let queued = queue(taskIDs: offlineChildIDs, in: cachedList, accountKey: accountKey, store: store)
             if queued.result == .queued {
                 sharedStateChanged = true
             } else {

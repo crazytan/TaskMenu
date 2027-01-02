@@ -3,10 +3,12 @@ import AppKit
 @MainActor
 final class TaskListHeaderView: NSView, NSMenuDelegate {
     var onSelectList: ((String) -> Void)?
-    /// How many open tasks a list has, for the picker; nil while that is not
-    /// known.
+    var onSelectView: ((UUID) -> Void)?
+    /// How many open tasks a list or a view has, for the picker; nil while
+    /// that is not known.
     var openTaskCountOfList: ((String) -> Int?)?
-    /// The picker opened. Refreshes what `openTaskCountOfList` counts.
+    var openTaskCountOfView: ((UUID) -> Int?)?
+    /// The picker opened. Refreshes what these two count.
     var onRefreshCounts: (() async -> Void)?
     var onOpenSettings: (() -> Void)?
     /// "Support TaskMenu…" was chosen from the "…" menu.
@@ -38,12 +40,18 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     }
     /// The two-column layout button was pressed.
     var onToggleSideBySide: (() -> Void)?
+    /// Whether the popover is pinned open.
+    var isPinned = false {
+        didSet { updatePinButton() }
+    }
+    /// The pin button was pressed.
+    var onTogglePin: (() -> Void)?
     /// Current sort, reflected as the checkmark in the sort button's menu.
     private var sortOrder: TaskSortOrder = .myOrder
     /// Current reverse flag, reflected as the "Reverse order" checkmark.
     private var isSortReversed = false
 
-    private let listPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let listPopup = ListPickerButton(frame: .zero, pullsDown: false)
     /// Hosts both the list picker and the inline new-list field so hiding one
     /// never detaches it from the layout (an `NSStackView` drops hidden
     /// arranged subviews, which would change the header height).
@@ -86,6 +94,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     /// Selected list from the last render, restored after "New List…",
     /// "Rename List…" or "Delete List…" moves the popup's selection onto itself.
     private var lastSelectedListID: String?
+    private var lastSelectedViewID: UUID?
     private let refreshButton = TaskMenuActionButton(
         symbolName: "arrow.clockwise",
         pointSize: 14,
@@ -103,6 +112,12 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         pointSize: 14,
         weight: .medium,
         accessibilityDescription: "Two lists side by side"
+    )
+    private let pinButton = TaskMenuActionButton(
+        symbolName: "pin",
+        pointSize: 13,
+        weight: .medium,
+        accessibilityDescription: "Keep open"
     )
     private let overflowButton = TaskMenuActionButton(
         symbolName: "ellipsis",
@@ -128,6 +143,8 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         listTitle: String,
         taskLists: [TaskList],
         selectedListID: String?,
+        selectedViewID: UUID? = nil,
+        views: [SavedView] = SettingsDefaults.views,
         sortOrder: TaskSortOrder,
         isSortReversed: Bool = false,
         isLoading: Bool,
@@ -143,6 +160,9 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         self.isSortReversed = isSortReversed
         updateSortButton()
         lastSelectedListID = selectedListID
+        lastSelectedViewID = selectedViewID
+        // A view has its own order.
+        sortButton.superview?.isHidden = selectedViewID != nil
         let selectedTitle = taskLists.first { $0.id == selectedListID }?.title
         self.canRenameList = canRenameList
         self.canDeleteList = canDeleteList
@@ -150,6 +170,8 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         rebuildListMenu(
             taskLists: taskLists,
             selectedListID: selectedListID,
+            selectedViewID: selectedViewID,
+            views: views,
             pendingListIDs: pendingListIDs,
             accounts: accounts
         )
@@ -251,6 +273,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         stack.addArrangedSubview(refreshControlContainer())
         stack.addArrangedSubview(headerIconContainer(layoutButton))
         stack.addArrangedSubview(headerIconContainer(sortButton))
+        stack.addArrangedSubview(headerIconContainer(pinButton))
         stack.addArrangedSubview(headerIconContainer(overflowButton))
 
         refreshButton.onPress = { [weak self] in
@@ -262,6 +285,12 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         updateLayoutButton()
         layoutButton.onPress = { [weak self] in
             self?.onToggleSideBySide?()
+        }
+        pinButton.setButtonType(.pushOnPushOff)
+        pinButton.setAccessibilityLabel("Keep open")
+        updatePinButton()
+        pinButton.onPress = { [weak self] in
+            self?.onTogglePin?()
         }
         sortButton.setAccessibilityLabel("Sort tasks")
         sortButton.onPress = { [weak self] in
@@ -283,6 +312,21 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         layoutButton.contentTintColor = isSideBySideEnabled ? .controlAccentColor : .secondaryLabelColor
         layoutButton.toolTip = isSideBySideEnabled ? "Show one list" : "Show two lists side by side"
     }
+
+    private func updatePinButton() {
+        pinButton.state = isPinned ? .on : .off
+        pinButton.image = TaskMenuAppKit.symbol(
+            isPinned ? "pin.fill" : "pin",
+            pointSize: 13,
+            weight: .medium,
+            accessibilityDescription: "Keep open"
+        )
+        pinButton.contentTintColor = isPinned ? .controlAccentColor : .secondaryLabelColor
+        pinButton.toolTip = isPinned ? "Close when you click elsewhere" : "Keep open"
+    }
+
+    /// Presses the pin, as a click would. For tests.
+    func pressPin() { pinButton.performClick(nil) }
 
     /// Tints the sort button whenever the list is not in plain My order, so a
     /// reordered list is recognizable without opening the menu, and names the
@@ -405,6 +449,8 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     private func rebuildListMenu(
         taskLists: [TaskList],
         selectedListID: String?,
+        selectedViewID: UUID?,
+        views: [SavedView],
         pendingListIDs: Set<String>,
         accounts: [SignedInAccount]
     ) {
@@ -412,6 +458,20 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.delegate = self
+
+        if !taskLists.isEmpty {
+            for view in views {
+                let symbolName = FixedView(id: view.id)?.symbolName ?? "square.stack"
+                let item = NSMenuItem(title: view.name, action: #selector(viewMenuItemSelected(_:)), keyEquivalent: "")
+                item.target = self
+                item.state = view.id == selectedViewID ? .on : .off
+                item.representedObject = view.id
+                item.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
+                Self.showImage(of: item)
+                menu.addItem(item)
+            }
+            menu.addItem(.separator())
+        }
 
         let sections = TaskListPickerSection.sections(taskLists: taskLists, accounts: accounts)
         for (list, header, headerToolTip) in sections.flatMap(\.rows) {
@@ -431,11 +491,7 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
                     systemSymbolName: PendingEditPresentation.pendingMarkerSymbol,
                     accessibilityDescription: PendingEditPresentation.pendingMarkerLabel
                 )
-                #if compiler(>=6.4)
-                // macOS 27 hides menu item images unless asked. The older
-                // SDKs don't have the property.
-                if #available(macOS 27.0, *) { item.preferredImageVisibility = .visible }
-                #endif
+                Self.showImage(of: item)
                 item.toolTip = PendingEditPresentation.pendingMarkerLabel
             }
             menu.addItem(item)
@@ -459,10 +515,26 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
         }
 
         listPopup.menu = menu
-        if let selectedListID,
-           let selectedIndex = menu.items.firstIndex(where: { ($0.representedObject as? String) == selectedListID }) {
+        if let selectedIndex = indexOfShownItem(in: menu.items) {
             listPopup.selectItem(at: selectedIndex)
         }
+    }
+
+    /// macOS 27 hides menu item images unless asked. The older SDKs don't
+    /// have the property.
+    private static func showImage(of item: NSMenuItem) {
+        #if compiler(>=6.4)
+        if #available(macOS 27.0, *) { item.preferredImageVisibility = .visible }
+        #endif
+    }
+
+    /// The item of the list or view on screen.
+    private func indexOfShownItem(in items: [NSMenuItem]) -> Int? {
+        if let lastSelectedViewID {
+            return items.firstIndex { $0.representedObject as? UUID == lastSelectedViewID }
+        }
+        guard let lastSelectedListID else { return nil }
+        return items.firstIndex { $0.representedObject as? String == lastSelectedListID }
     }
 
     /// Counted as the picker opens, so it isn't redrawn whenever tasks change.
@@ -497,8 +569,14 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     /// added to an item while the menu is open, only a change to one.
     private func updateCounts(in menu: NSMenu, isFetching: Bool) {
         for item in menu.items {
-            guard let listID = item.representedObject as? String else { continue }
-            switch openTaskCountOfList?(listID) {
+            let count: Int?
+            switch item.representedObject {
+            case let listID as String: count = openTaskCountOfList?(listID)
+            // None on Completed, whose number only grows.
+            case let viewID as UUID where viewID != FixedView.completed.id: count = openTaskCountOfView?(viewID)
+            default: continue
+            }
+            switch count {
             case let count? where count > 0: item.badge = NSMenuItemBadge(count: count)
             case nil where isFetching: item.badge = NSMenuItemBadge(string: "…")
             default: item.badge = nil
@@ -649,6 +727,8 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     @objc private func listSelectionChanged(_ sender: NSPopUpButton) {
         if let listID = sender.selectedItem?.representedObject as? String {
             onSelectList?(listID)
+        } else if let viewID = sender.selectedItem?.representedObject as? UUID {
+            onSelectView?(viewID)
         } else if let selectedItem = sender.selectedItem {
             // AppKit may dispatch through the item's action, the popup's
             // action, or both; the controller side is idempotent.
@@ -665,6 +745,11 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     @objc private func listMenuItemSelected(_ sender: NSMenuItem) {
         guard let listID = sender.representedObject as? String else { return }
         onSelectList?(listID)
+    }
+
+    @objc private func viewMenuItemSelected(_ sender: NSMenuItem) {
+        guard let viewID = sender.representedObject as? UUID else { return }
+        onSelectView?(viewID)
     }
 
     @objc private func newListMenuItemSelected(_ sender: NSMenuItem) {
@@ -698,12 +783,54 @@ final class TaskListHeaderView: NSView, NSMenuDelegate {
     /// The popup just moved its selection to an action item; put it back on
     /// the current list so the picker keeps naming it.
     private func restoreSelectedList() {
-        if let lastSelectedListID,
-           let index = listPopup.itemArray.firstIndex(where: { ($0.representedObject as? String) == lastSelectedListID }) {
+        if let index = indexOfShownItem(in: listPopup.itemArray) {
             listPopup.selectItem(at: index)
         } else {
             listPopup.select(nil)
         }
+    }
+}
+
+/// Opens its menu below itself. A pop-up button puts the chosen item over
+/// itself, and right under the menu bar the items above it, such as Today,
+/// then start out of sight.
+@MainActor
+final class ListPickerButton: NSPopUpButton {
+    /// Replaced in tests, where an open menu would wait for a click.
+    var popUpMenu: (_ menu: NSMenu, _ point: NSPoint, _ view: NSView) -> Void = { menu, point, view in
+        menu.popUp(positioning: nil, at: point, in: view)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        showMenu()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.specialKey == .upArrow || event.specialKey == .downArrow {
+            showMenu()
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+
+    /// Space comes here too.
+    override func performClick(_ sender: Any?) {
+        showMenu()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        showMenu()
+        return isEnabled
+    }
+
+    override func accessibilityPerformShowMenu() -> Bool {
+        showMenu()
+        return isEnabled
+    }
+
+    private func showMenu() {
+        guard isEnabled, let menu else { return }
+        popUpMenu(menu, NSPoint(x: 0, y: isFlipped ? bounds.maxY + 4 : bounds.minY - 4), self)
     }
 }
 
@@ -714,129 +841,6 @@ private final class NewListAccount: NSObject {
 
     init(_ id: String) {
         self.id = id
-    }
-}
-
-@MainActor
-final class TaskQuickAddView: NSView {
-    var onCommit: ((String) -> Void)?
-    var onEscapeWithEmptyField: (() -> Void)?
-
-    private let container = NSView()
-    private let field = TaskMenuTextField(placeholder: "")
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        setup()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    func render(listTitle: String) {
-        field.placeholderString = "Add a task to \(listTitle)"
-    }
-
-    var placeholder: String { field.placeholderString ?? "" }
-    var isFieldEnabled: Bool { field.isEnabled }
-
-    private var isEditing: Bool {
-        guard let editor = field.currentEditor() else { return false }
-        return window?.firstResponder === editor
-    }
-
-    /// `focusField()` unless the field already has focus, where it would
-    /// select the whole draft and lose the caret.
-    func focusFieldIfNeeded() {
-        if !isEditing { focusField() }
-    }
-
-    func focusField() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.window?.makeFirstResponder(self.field)
-        }
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyBackgroundColors()
-    }
-
-    /// Layer colors are resolved CGColors; reapply them when the effective
-    /// appearance changes so light/dark switches don't leave stale colors.
-    private func applyBackgroundColors() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.28).cgColor
-            container.layer?.borderColor = NSColor.separatorColor.cgColor
-            container.layer?.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(0.62).cgColor
-        }
-    }
-
-    private func setup() {
-        translatesAutoresizingMaskIntoConstraints = false
-        wantsLayer = true
-
-        container.wantsLayer = true
-        container.layer?.cornerRadius = 7
-        container.layer?.borderWidth = 1
-        container.translatesAutoresizingMaskIntoConstraints = false
-        applyBackgroundColors()
-
-        let stack = NSStackView()
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 7
-        container.addSubview(stack)
-        TaskMenuAppKit.pin(
-            stack,
-            to: container,
-            insets: NSEdgeInsets(top: 5, left: 9, bottom: 5, right: 8)
-        )
-
-        let plus = NSImageView(image: TaskMenuAppKit.symbol("plus", pointSize: 12, weight: .medium) ?? NSImage())
-        plus.contentTintColor = .tertiaryLabelColor
-        plus.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            plus.widthAnchor.constraint(equalToConstant: 12),
-            plus.heightAnchor.constraint(equalToConstant: 12)
-        ])
-        stack.addArrangedSubview(plus)
-
-        field.font = .systemFont(ofSize: 13)
-        field.setAccessibilityLabel("Add a task")
-        field.onCommit = { [weak self] _ in
-            self?.commit()
-        }
-        field.onEscape = { [weak self] in
-            self?.handleEscape()
-        }
-        stack.addArrangedSubview(field)
-
-        addSubview(container)
-        TaskMenuAppKit.pin(
-            container,
-            to: self,
-            insets: NSEdgeInsets(top: 9, left: 10, bottom: 9, right: 10)
-        )
-    }
-
-    private func commit() {
-        let title = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return }
-        field.stringValue = ""
-        onCommit?(title)
-        focusField()
-    }
-
-    private func handleEscape() {
-        if field.stringValue.isEmpty {
-            onEscapeWithEmptyField?()
-        } else {
-            field.stringValue = ""
-        }
     }
 }
 

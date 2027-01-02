@@ -1,3 +1,4 @@
+import Network
 import XCTest
 @testable import TaskMenu
 
@@ -277,6 +278,34 @@ final class CompleteTaskIntentTests: XCTestCase {
         XCTAssertEqual(waiting.map(\.task.id), ["t1"])
         XCTAssertEqual(waiting.first?.listID, "list-1")
         XCTAssertEqual(waiting.first?.task.updated, "2026-12-10T10:00:00.000Z", "the replay's conflict check needs Google's stamp")
+    }
+
+    /// With no network, a request over a connection still open from before
+    /// takes seconds to fail, so none is made.
+    func testKnownOfflineQueuesWithoutAskingGoogle() async {
+        let store = makeStore()
+        seedSignedInList(store, tasks: [
+            TaskWidgetTaskSnapshot(id: "parent", title: "Plan trip", position: "1"),
+            TaskWidgetTaskSnapshot(id: "child1", title: "Book flight", parent: "parent", position: "1"),
+            TaskWidgetTaskSnapshot(id: "sibling", title: "Unrelated", position: "2"),
+        ])
+        let api = FakeTasksAPI()
+
+        let outcome = await TaskWidgetCompletionCoordinator.complete(
+            listID: "list-1", taskID: "parent", store: store, keychain: InMemoryKeychainService(), api: api,
+            isOffline: true
+        )
+
+        XCTAssertEqual(outcome, TaskWidgetCompletionOutcome(result: .queued, sharedStateChanged: true))
+        XCTAssertTrue(api.completedTaskIDs.isEmpty)
+        XCTAssertEqual(store.pendingCompletions.read().map(\.task.id), ["parent", "child1"])
+        XCTAssertEqual(store.read().lists.first?.tasks.map(\.id), ["sibling"])
+    }
+
+    func testOnlyAnUnsatisfiedPathIsOffline() {
+        XCTAssertTrue(TaskWidgetNetworkCheck.isOffline(.unsatisfied))
+        XCTAssertFalse(TaskWidgetNetworkCheck.isOffline(.satisfied))
+        XCTAssertFalse(TaskWidgetNetworkCheck.isOffline(.requiresConnection), "a VPN on demand may still come up")
     }
 
     func testOfflineParentQueuesItsOpenChildrenToo() async {

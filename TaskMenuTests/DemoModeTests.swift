@@ -68,7 +68,8 @@ final class DemoModeTests: XCTestCase {
         let state = makeState()
 
         state.enterDemoMode()
-        await waitUntil { !state.taskLists.isEmpty }
+        // The lists show before their tasks have loaded.
+        await waitUntil { !state.tasks.isEmpty && !state.isLoading }
 
         XCTAssertTrue(state.isDemoMode)
         XCTAssertTrue(state.isSignedIn)
@@ -88,7 +89,8 @@ final class DemoModeTests: XCTestCase {
         XCTAssertTrue(state.isLoading, "sign-in should be in flight")
 
         state.enterDemoMode()
-        await waitUntil { !state.taskLists.isEmpty }
+        // The lists show before their tasks have loaded.
+        await waitUntil { !state.tasks.isEmpty && !state.isLoading }
 
         XCTAssertTrue(state.isDemoMode)
         XCTAssertTrue(state.isSignedIn)

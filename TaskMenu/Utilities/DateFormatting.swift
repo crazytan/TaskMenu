@@ -108,6 +108,19 @@ enum DateFormatting: Sendable {
         }
     }
 
+    /// The same in as few letters as say it: "Dec 19", and the year only when
+    /// it is another one.
+    static func shortString(
+        from date: Date, relativeTo now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current
+    ) -> String {
+        for (offset, name) in [(-1, "Yesterday"), (0, "Today"), (1, "Tomorrow")]
+        where isDate(date, offsetBy: offset, from: now, calendar: calendar) {
+            return name
+        }
+        let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).month(.abbreviated).day()
+        return date.formatted(calendar.isDate(date, equalTo: now, toGranularity: .year) ? style : style.year())
+    }
+
     private static func googleTaskDueDateComponents(from date: Date) -> DateComponents {
         gregorianCalendar(in: TimeZone(secondsFromGMT: 0)!)
             .dateComponents([.year, .month, .day], from: date)

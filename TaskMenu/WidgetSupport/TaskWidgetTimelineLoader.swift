@@ -19,10 +19,11 @@ enum TaskWidgetTimelineLoader {
         sortReversed: Bool = false,
         rowBudget: Int,
         snapshot: TaskWidgetSnapshot,
+        accounts: TaskWidgetAccounts? = nil,
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> TaskWidgetEntryContent {
-        guard snapshot.authentication == .signedIn else {
+        guard snapshot.authentication == .signedIn, accounts?.mayNeedSignIn(forList: listID, in: snapshot) != true else {
             return TaskWidgetEntryContent(status: .signedOut, listID: listID, listTitle: listTitle, sortOrder: sortOrder, projection: nil)
         }
         guard let cachedList = snapshot.lists.first(where: { $0.id == listID }) else {
@@ -41,6 +42,35 @@ enum TaskWidgetTimelineLoader {
         )
     }
 
+    /// `loadLive` with the list's own account. Without a sign-in for it,
+    /// nobody is asked: Google would answer another account that the list
+    /// doesn't exist.
+    static func loadLiveList(
+        listID: String,
+        listTitle: String?,
+        sortOrder: TaskSortOrder,
+        sortReversed: Bool = false,
+        rowBudget: Int,
+        store: TaskWidgetSnapshotStore,
+        keychain: any KeychainServiceProtocol,
+        makeAPI: (GoogleCredentialSlot) -> any TasksAPIProtocol,
+        isOffline: Bool = false
+    ) async -> TaskWidgetEntryContent {
+        let snapshot = store.read()
+        let accounts = TaskWidgetAccounts(keychain: keychain)
+        guard let slot = accounts.slot(ofList: listID, in: snapshot) else {
+            // Its account has to sign in again, or was removed.
+            return TaskWidgetEntryContent(
+                status: accounts.mayNeedSignIn(forList: listID, in: snapshot) ? .signedOut : .listUnavailable,
+                listID: listID, listTitle: listTitle, sortOrder: sortOrder, projection: nil
+            )
+        }
+        return await loadLive(
+            listID: listID, listTitle: listTitle, sortOrder: sortOrder, sortReversed: sortReversed, rowBudget: rowBudget,
+            store: store, keychain: keychain, slot: slot, api: makeAPI(slot), isOffline: isOffline
+        )
+    }
+
     /// Live-first, cache-fallback load for the timeline. Reads the shared
     /// snapshot itself (rather than taking one as a parameter) so the
     /// "no credentials" check always sees the latest state right before the
@@ -56,6 +86,8 @@ enum TaskWidgetTimelineLoader {
     ///   - api: the Google Tasks client for this one request. Production
     ///     passes `GoogleTasksAPI(tokenProvider: WidgetGoogleAccessTokenProvider())`;
     ///     tests pass a fake conforming to `TasksAPIProtocol`.
+    ///   - isOffline: the system says there is no network: show the saved
+    ///     copy without trying (see `TaskWidgetNetworkCheck`).
     static func loadLive(
         listID: String,
         listTitle: String?,
@@ -66,12 +98,13 @@ enum TaskWidgetTimelineLoader {
         keychain: any KeychainServiceProtocol,
         slot: GoogleCredentialSlot = .first,
         api: any TasksAPIProtocol,
+        isOffline: Bool = false,
         now: Date = Date(),
         calendar: Calendar = .current
     ) async -> TaskWidgetEntryContent {
         let snapshot = store.read()
 
-        guard snapshot.authentication == .signedIn else {
+        guard snapshot.authentication == .signedIn, !isOffline else {
             return cachedContent(
                 listID: listID, listTitle: listTitle, sortOrder: sortOrder, sortReversed: sortReversed, rowBudget: rowBudget,
                 snapshot: snapshot, now: now, calendar: calendar
@@ -106,10 +139,9 @@ enum TaskWidgetTimelineLoader {
             return TaskWidgetEntryContent(status: .live, listID: listID, listTitle: resolvedTitle, sortOrder: sortOrder, projection: projection)
         } catch APIError.unauthorized {
             // Definitive rejection (or no valid refresh token at all): clear
-            // both this account's credentials and every cached task title so
+            // both this account's credentials and its cached task titles so
             // nothing private survives in the widget.
-            try? GoogleAccountStore(keychain: keychain).clearCredentials(in: slot)
-            try? store.clear()
+            _ = TaskWidgetAccounts.handleRejection(of: slot, keychain: keychain, store: store)
             return TaskWidgetEntryContent(status: .signedOut, listID: listID, listTitle: listTitle, sortOrder: sortOrder, projection: nil)
         } catch APIError.serverError(404, _) {
             // The configured list is gone. Never fall back to another list;

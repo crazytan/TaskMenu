@@ -18,8 +18,9 @@ struct TaskWidgetSnapshot: Codable, Sendable, Equatable {
     var authentication: TaskWidgetAuthenticationState
     var defaultListID: String?
     var lists: [TaskWidgetListSnapshot]
-    /// Which account this is (`TaskWidgetAccountKey`), copied to completions
-    /// that have to wait. Nil in older snapshots, or with no email known.
+    /// The default account (`TaskWidgetAccountKey`), for completions that have
+    /// to wait and whose list names no account. Nil in older snapshots, or with
+    /// no email known.
     var accountKey: String?
 
     init(
@@ -72,19 +73,25 @@ struct TaskWidgetListSnapshot: Codable, Sendable, Equatable, Identifiable {
     /// that started earlier can be rejected even if it completes later.
     var refreshStartedAt: Date?
     var tasks: [TaskWidgetTaskSnapshot]
+    /// The list's Google account: its ID, never the email. Nil until the only
+    /// account is identified, and in snapshots of older versions, which had
+    /// the default account's lists only.
+    var accountID: String?
 
     init(
         id: String,
         title: String,
         refreshedAt: Date? = nil,
         refreshStartedAt: Date? = nil,
-        tasks: [TaskWidgetTaskSnapshot] = []
+        tasks: [TaskWidgetTaskSnapshot] = [],
+        accountID: String? = nil
     ) {
         self.id = id
         self.title = title
         self.refreshedAt = refreshedAt
         self.refreshStartedAt = refreshStartedAt
         self.tasks = tasks
+        self.accountID = accountID
     }
 }
 

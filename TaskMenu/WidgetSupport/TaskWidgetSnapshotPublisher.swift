@@ -37,7 +37,7 @@ protocol TaskWidgetSnapshotPublishing: Sendable {
     /// Primary-pane selection change.
     func setDefaultListID(_ id: String?)
 
-    /// Which account the snapshot shows (`TaskWidgetAccountKey`).
+    /// The default account (`TaskWidgetAccountKey`).
     func setAccountKey(_ key: String?)
 
     /// Sign-out, disconnect, or demo exit: wipes all shared widget state.
@@ -130,6 +130,9 @@ struct TaskWidgetSnapshotPublisher: TaskWidgetSnapshotPublishing {
                     requestStartedAt: .distantPast
                 )
             }
+            try store.setAccountIDs(
+                Dictionary(lists.compactMap { list in list.accountID.map { (list.id, $0) } }, uniquingKeysWith: { first, _ in first })
+            )
             try store.setDefaultListID(defaultListID)
             try store.setAuthentication(authentication)
             reloadTimelines()

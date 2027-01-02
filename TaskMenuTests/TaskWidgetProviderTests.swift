@@ -45,6 +45,16 @@ final class TaskWidgetProviderTests: XCTestCase {
     func testPlaceholderSampleIsFaithfulToRowBudget() {
         let small = TaskWidgetEntryContent.placeholderSample(rowBudget: TaskWidgetProjectionConstants.smallRowBudget)
         XCTAssertLessThanOrEqual(small.projection?.rows.count ?? .max, TaskWidgetProjectionConstants.smallRowBudget)
+
+        let extraLarge = TaskWidgetEntryContent.placeholderSample(rowBudget: TaskWidgetProjectionConstants.extraLargeRowBudget)
+        XCTAssertEqual(extraLarge.projection?.rows.count, 12, "enough to fill two columns")
+    }
+
+    func testTheOpenTaskCountIncludesWhatDoesNotFit() {
+        let all = TaskWidgetEntryContent.placeholderSample(rowBudget: TaskWidgetProjectionConstants.largeRowBudget)
+        let two = TaskWidgetEntryContent.placeholderSample(rowBudget: TaskWidgetProjectionConstants.lockScreenRowBudget)
+        XCTAssertEqual(two.projection?.rows.count, 2)
+        XCTAssertEqual(two.openTaskCount, all.projection?.rows.count)
     }
 
     // MARK: Cached (gallery/preview) content — never touches the network
@@ -105,6 +115,27 @@ final class TaskWidgetProviderTests: XCTestCase {
         XCTAssertEqual(content.status, .live)
         XCTAssertEqual(content.projection?.rows.count, 1)
         XCTAssertEqual(store.read().lists.first?.tasks.first?.title, "Fresh task")
+    }
+
+    func testKnownOfflineShowsTheCacheWithoutAskingGoogle() async {
+        let store = makeStore()
+        try? store.setAuthentication(.signedIn)
+        _ = try? store.replaceList(
+            TaskWidgetListSnapshot(id: "list-1", title: "Errands", refreshedAt: Date(), tasks: [
+                TaskWidgetTaskSnapshot(id: "t1", title: "Cached task", position: "1"),
+            ]),
+            requestStartedAt: Date()
+        )
+        let api = FakeTasksAPI()
+        api.listTasksResult = .success([])
+
+        let content = await TaskWidgetTimelineLoader.loadLive(
+            listID: "list-1", listTitle: "Errands", sortOrder: .myOrder, rowBudget: 6,
+            store: store, keychain: InMemoryKeychainService(), api: api, isOffline: true
+        )
+
+        guard case .stale = content.status else { return XCTFail("expected the saved copy") }
+        XCTAssertEqual(content.projection?.rows.first?.task.title, "Cached task")
     }
 
     func testLiveNetworkFailureFallsBackToCache() async {

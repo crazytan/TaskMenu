@@ -6,6 +6,8 @@ struct InAppAlert: Equatable, Sendable {
     enum Icon: Equatable, Sendable {
         /// A red warning triangle, for something that can't be undone.
         case warning
+        /// The two arrows of the settings sync, for a choice that is safe.
+        case sync
         /// The icon of the app that opens `url`.
         case application(opening: URL)
     }
@@ -29,7 +31,7 @@ struct InAppAlert: Equatable, Sendable {
     let icon: Icon
     let title: String
     let message: String
-    /// Side by side in this order.
+    /// In this order: side by side, or below each other when more than two.
     let buttons: [Button]
 }
 

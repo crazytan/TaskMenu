@@ -223,7 +223,9 @@ final class TaskListManagementViewTests: XCTestCase {
 
     // MARK: - List picker menu
 
-    private func badges(_ menu: NSMenu) -> [Int?] { menu.items.map { $0.badge?.itemCount } }
+    /// The picker's rows for lists, without the views above them.
+    private func listItems(_ menu: NSMenu) -> [NSMenuItem] { menu.items.filter { $0.representedObject is String } }
+    private func badges(_ menu: NSMenu) -> [Int?] { listItems(menu).map { $0.badge?.itemCount } }
 
     func testPickerShowsOpenTaskCountsButNoZeroOrUnknownOnes() throws {
         let header = makeHostedHeader()
@@ -232,11 +234,11 @@ final class TaskListManagementViewTests: XCTestCase {
 
         header.openTaskCountOfList = { $0 == "list-default" ? 4 : 0 }
         menu.delegate?.menuNeedsUpdate?(menu)
-        XCTAssertEqual(badges(menu), [4, nil, nil, nil, nil, nil])
+        XCTAssertEqual(badges(menu), [4, nil])
 
         header.openTaskCountOfList = { $0 == "list-groceries" ? 2 : nil }
         menu.delegate?.menuNeedsUpdate?(menu)
-        XCTAssertEqual(badges(menu), [nil, 2, nil, nil, nil, nil])
+        XCTAssertEqual(badges(menu), [nil, 2])
     }
 
     func testOpeningThePickerFillsInTheCountsOfListsNotLoadedYet() async throws {
@@ -276,12 +278,12 @@ final class TaskListManagementViewTests: XCTestCase {
         wait("the refresh to start") { finish != nil }
 
         counts.byListID["list-default"] = 4
-        wait("the first count") { menu.items[0].badge?.itemCount == 4 }
-        XCTAssertEqual(menu.items[1].badge?.stringValue, "…", "still on its way")
+        wait("the first count") { self.listItems(menu)[0].badge?.itemCount == 4 }
+        XCTAssertEqual(listItems(menu)[1].badge?.stringValue, "…", "still on its way")
 
         finish?.resume()
-        wait("the placeholder to go") { menu.items[1].badge == nil }
-        XCTAssertEqual(menu.items[0].badge?.itemCount, 4)
+        wait("the placeholder to go") { self.listItems(menu)[1].badge == nil }
+        XCTAssertEqual(listItems(menu)[0].badge?.itemCount, 4)
     }
 
     func testAnEmptyListLosesItsPlaceholder() throws {
@@ -297,12 +299,12 @@ final class TaskListManagementViewTests: XCTestCase {
         wait("the refresh to start") { finish != nil }
 
         counts.byListID["list-groceries"] = 0
-        wait("the placeholder to go") { menu.items[1].badge == nil }
-        XCTAssertEqual(menu.items[0].badge?.stringValue, "…")
+        wait("the placeholder to go") { self.listItems(menu)[1].badge == nil }
+        XCTAssertEqual(listItems(menu)[0].badge?.stringValue, "…")
         finish?.resume()
     }
 
-    private func badgeTexts(_ menu: NSMenu) -> [String?] { menu.items.prefix(2).map { $0.badge?.stringValue } }
+    private func badgeTexts(_ menu: NSMenu) -> [String?] { listItems(menu).map { $0.badge?.stringValue } }
 
     func testPickerOffersRenameAndDeleteUnderNewList() throws {
         let header = makeHostedHeader()
@@ -316,18 +318,18 @@ final class TaskListManagementViewTests: XCTestCase {
 
         XCTAssertEqual(
             items.map(\.title),
-            ["My Tasks", "Groceries", "", "New List…", "Rename List…", "Delete List…"]
+            ["Today", "Scheduled", "All", "Completed", "", "My Tasks", "Groceries", "", "New List…", "Rename List…", "Delete List…"]
         )
-        guard items.count == 6 else { return }
-        XCTAssertTrue(items[2].isSeparatorItem)
-        XCTAssertTrue(items[4].isEnabled)
-        XCTAssertTrue(items[5].isEnabled)
-        XCTAssertNil(items[5].subtitle)
+        guard items.count == 11 else { return }
+        XCTAssertTrue(items[7].isSeparatorItem)
+        XCTAssertTrue(items[9].isEnabled)
+        XCTAssertTrue(items[10].isEnabled)
+        XCTAssertNil(items[10].subtitle)
 
-        try perform(items[4])
+        try perform(items[9])
         XCTAssertEqual(renames, 1)
         XCTAssertEqual(deletes, 0)
-        try perform(items[5])
+        try perform(items[10])
         XCTAssertEqual(renames, 1)
         XCTAssertEqual(deletes, 1)
     }
@@ -389,6 +391,33 @@ final class TaskListManagementViewTests: XCTestCase {
         XCTAssertEqual(renames, 2)
         XCTAssertEqual(deletes, 2)
         XCTAssertTrue(selected.isEmpty, "no list is picked")
+    }
+
+    /// Over the button, as macOS does it, the views would start above the
+    /// top of the screen.
+    func testThePickerOpensBelowItsButton() throws {
+        let header = makeHostedHeader()
+        render(header)
+        let popup = try XCTUnwrap(allSubviews(of: header).compactMap { $0 as? ListPickerButton }.first)
+        var opened: [NSMenu] = []
+        popup.popUpMenu = { menu, point, view in
+            opened.append(menu)
+            XCTAssertTrue(view === popup)
+            let inWindow = view.convert(point, to: nil)
+            XCTAssertLessThan(inWindow.y, view.convert(view.bounds, to: nil).minY)
+        }
+        popup.performClick(nil)
+        popup.mouseDown(with: NSEvent())
+        XCTAssertTrue(popup.accessibilityPerformPress())
+        popup.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            characters: "\u{F701}", charactersIgnoringModifiers: "\u{F701}", isARepeat: false, keyCode: 125
+        )))
+        XCTAssertEqual(opened.count, 4)
+        XCTAssertTrue(opened.allSatisfy { $0 === popup.menu })
+        popup.isEnabled = false
+        popup.performClick(nil)
+        XCTAssertEqual(opened.count, 4)
     }
 
     func testOverflowMenuNoLongerCarriesRenameAndDelete() {

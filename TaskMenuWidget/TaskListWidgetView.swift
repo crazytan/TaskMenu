@@ -3,30 +3,34 @@ import WidgetKit
 
 /// Pure rendering of one `TaskListWidgetEntry`: it reads only `entry` and
 /// builds `Link`s (from `TaskWidgetDeepLink.url(forListID:)`) and
-/// `Button(intent:)`s (backed by `CompleteTaskIntent`) — no file, Keychain,
-/// or network access anywhere in this file.
+/// `Toggle(isOn:intent:)`s (backed by `CompleteTaskIntent`) — no file, Keychain,
+/// or network access anywhere in this file. In a view each circle completes
+/// the task in its own list, and a tap anywhere else opens the view.
 struct TaskListWidgetView: View {
     let entry: TaskListWidgetEntry
 
+    /// Nil in a view, where the whole widget is one link instead.
     private var deepLinkURL: URL? {
         entry.content.listID.flatMap(TaskWidgetDeepLink.url(forListID:))
     }
 
     var body: some View {
-        ViewThatFits(in: .vertical) {
-            // Measure complete layouts, including due dates and the remainder
-            // footer. A family row budget alone cannot predict their height.
-            ForEach((0...rowCount).reversed(), id: \.self) { visibleCount in
-                VStack(alignment: .leading, spacing: 6) {
-                    header
-                    content(visibleCount: visibleCount)
-                    footer(hiddenRows: rowCount - visibleCount)
+        Group {
+            if entry.family == .systemExtraLarge {
+                extraLargeLayout
+            } else {
+                ViewThatFits(in: .vertical) {
+                    // Measure complete layouts, including due dates and the remainder
+                    // footer. A family row budget alone cannot predict their height.
+                    ForEach((0...rowCount).reversed(), id: \.self) { visibleCount in
+                        singleColumn(visibleCount: visibleCount)
+                    }
                 }
-                .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.vertical, 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .widgetURL(entry.content.view.flatMap(TaskWidgetDeepLink.url(for:)))
         .containerBackground(for: .widget) {
             #if os(macOS)
             Color(nsColor: .windowBackgroundColor)
@@ -34,6 +38,59 @@ struct TaskListWidgetView: View {
             Color(uiColor: .systemBackground)
             #endif
         }
+    }
+
+    private func singleColumn(visibleCount: Int) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            header
+            content(visibleCount: visibleCount)
+            footer(hiddenRows: rowCount - visibleCount)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    // MARK: Extra Large — two columns, once the rows do not fit in one.
+
+    private var extraLargeLayout: some View {
+        GeometryReader { geometry in
+            ViewThatFits(in: .vertical) {
+                ForEach(arrangements(height: geometry.size.height), id: \.self) { arrangement in
+                    if let firstCount = arrangement.firstColumnCount, let projection = entry.content.projection {
+                        twoColumns(projection.rows.prefix(arrangement.visibleCount), firstCount: firstCount)
+                    } else {
+                        singleColumn(visibleCount: arrangement.visibleCount)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+
+    private func arrangements(height: CGFloat) -> [TaskWidgetArrangement] {
+        var showsLastUpdated = false
+        if case .stale = entry.content.status { showsLastUpdated = true }
+        return TaskWidgetArrangement.candidates(
+            rows: rowCount == 0 ? [] : entry.content.projection?.rows ?? [],
+            remainderCount: entry.content.projection?.remainderCount ?? 0,
+            showsLastUpdated: showsLastUpdated,
+            height: height
+        )
+    }
+
+    private func twoColumns(_ visibleRows: ArraySlice<TaskWidgetProjectedRow>, firstCount: Int) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            header
+            HStack(alignment: .top, spacing: 24) {
+                rows(visibleRows.prefix(firstCount))
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                VStack(alignment: .leading, spacing: 6) {
+                    rows(visibleRows.dropFirst(firstCount))
+                    footer(hiddenRows: rowCount - visibleRows.count)
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var rowCount: Int {
@@ -48,6 +105,7 @@ struct TaskListWidgetView: View {
     @ViewBuilder
     private var header: some View {
         let title = entry.content.listTitle ?? "TaskMenu"
+        let symbolName = entry.content.view?.symbolName ?? "checklist"
         if let deepLinkURL {
             Link(destination: deepLinkURL) {
                 Label(title, systemImage: "checklist")
@@ -56,9 +114,21 @@ struct TaskListWidgetView: View {
             }
             .accessibilityLabel("Open \(title) in TaskMenu")
         } else {
-            Label(title, systemImage: "checklist")
-                .font(.system(size: 16, weight: .bold))
-                .lineLimit(1)
+            Label {
+                HStack(spacing: 6) {
+                    Text(title)
+                    if entry.content.view != nil, let count = entry.content.openTaskCount {
+                        Text("\(count)")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel(count == 1 ? "1 task" : "\(count) tasks")
+                    }
+                }
+            } icon: {
+                Image(systemName: symbolName)
+            }
+            .font(.system(size: 16, weight: .bold))
+            .lineLimit(1)
         }
     }
 
@@ -76,9 +146,9 @@ struct TaskListWidgetView: View {
         case .live, .stale:
             if let projection = entry.content.projection {
                 if projection.rows.isEmpty {
-                    messageBody(systemImage: "checkmark.circle", text: "No open tasks — nice work")
+                    messageBody(systemImage: "checkmark.circle", text: entry.content.view == nil ? "No open tasks — nice work" : entry.content.emptyMessage)
                 } else {
-                    rows(projection, visibleCount: visibleCount)
+                    rows(projection.rows.prefix(visibleCount))
                 }
             } else {
                 messageBody(systemImage: "tray", text: "Open TaskMenu to load this list")
@@ -104,16 +174,15 @@ struct TaskListWidgetView: View {
         }
     }
 
-    private func rows(_ projection: TaskWidgetProjectedList, visibleCount: Int) -> some View {
-        let listID = entry.content.listID ?? ""
-        return VStack(alignment: .leading, spacing: 4) {
-            ForEach(projection.rows.prefix(visibleCount)) { row in
-                TaskListWidgetRowView(row: row, listID: listID, deepLinkURL: deepLinkURL)
+    private func rows(_ rows: ArraySlice<TaskWidgetProjectedRow>) -> some View {
+        VStack(alignment: .leading, spacing: TaskWidgetColumns.rowSpacing) {
+            ForEach(rows) { row in
+                TaskListWidgetRowView(row: row, listID: entry.content.listID(of: row), deepLinkURL: deepLinkURL)
             }
         }
     }
 
-    // MARK: Footer — "Last updated" (medium/large only) and "+N more".
+    // MARK: Footer — "Last updated" (every family but small) and "+N more".
 
     @ViewBuilder
     private func footer(hiddenRows: Int) -> some View {
@@ -152,7 +221,7 @@ struct TaskListWidgetView: View {
     }
 }
 
-/// One task row: a leading `Button(intent:)` completion control that owns
+/// One task row: a leading `Toggle(isOn:intent:)` completion control that owns
 /// only its own hit region (never the whole row), and a `Link` over the task
 /// text/due badge.
 private struct TaskListWidgetRowView: View {
@@ -162,12 +231,16 @@ private struct TaskListWidgetRowView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
-            Button(intent: CompleteTaskIntent(listID: listID, taskID: row.task.id, taskTitle: row.task.title)) {
-                Image(systemName: "circle")
-                    .font(.system(size: 18))
-                    .foregroundStyle(.secondary)
+            // A toggle, not a button: the system draws it on as soon as it is
+            // clicked, while the intent still runs. Always off here, because
+            // the next entry no longer has the task.
+            Toggle(
+                isOn: false,
+                intent: CompleteTaskIntent(listID: listID, taskID: row.task.id, taskTitle: row.task.title)
+            ) {
+                Text("Complete \(row.task.title)")
             }
-            .buttonStyle(.plain)
+            .toggleStyle(CompletionCircleStyle())
             .accessibilityLabel("Complete \(row.task.title)")
 
             textContent
@@ -217,13 +290,24 @@ private struct TaskListWidgetRowView: View {
     }
 }
 
+/// The completion circle, filled with a tick when on, as in TaskMenu's lists.
+private struct CompletionCircleStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Image(systemName: configuration.isOn ? "checkmark.circle.fill" : "circle")
+            .font(.system(size: 18))
+            .foregroundStyle(configuration.isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+            .contentShape(Circle())
+    }
+}
+
 // MARK: - Previews
 
 #if DEBUG
 /// Fixture builders for previews only — never used by production code.
 /// Required states per `implementation-spec.md`: signed-out, empty,
-/// offline-cache, overdue, subtasks, and truncated, across all three
-/// families, plus list-unavailable and no-cache for completeness.
+/// offline-cache, overdue, subtasks, and truncated, across the first three
+/// families, plus list-unavailable and no-cache for completeness, and two
+/// columns for Extra Large.
 private enum WidgetPreviewFixture {
     static let listID = "preview-list"
     static let listTitle = "Personal"
@@ -300,7 +384,7 @@ private enum WidgetPreviewFixture {
     }
 
     static func truncated(_ family: WidgetFamily) -> TaskListWidgetEntry {
-        let tasks = (1...12).map { index in
+        let tasks = (1...30).map { index in
             TaskWidgetTaskSnapshot(
                 id: "\(index)",
                 title: "Follow up on item number \(index) from the planning meeting",
@@ -420,6 +504,24 @@ private enum WidgetPreviewFixture {
     TaskListWidget()
 } timeline: {
     WidgetPreviewFixture.truncated(.systemLarge)
+}
+
+#Preview("Subtasks — Extra Large", as: .systemExtraLarge) {
+    TaskListWidget()
+} timeline: {
+    WidgetPreviewFixture.subtasks(.systemExtraLarge)
+}
+
+#Preview("Truncated — Extra Large", as: .systemExtraLarge) {
+    TaskListWidget()
+} timeline: {
+    WidgetPreviewFixture.truncated(.systemExtraLarge)
+}
+
+#Preview("Sample — Extra Large", as: .systemExtraLarge) {
+    TaskListWidget()
+} timeline: {
+    TaskListWidgetEntry.placeholder(family: .systemExtraLarge)
 }
 
 #Preview("List Unavailable — Medium", as: .systemMedium) {

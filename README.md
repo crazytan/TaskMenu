@@ -41,20 +41,21 @@ TaskMenu keeps your Google Tasks a click away while you work. Open a compact pop
 - Menu bar-first design with no Dock icon or main window in normal launches
 - Google sign-in with OAuth 2.0 and PKCE
 - Quick add, inline filtering, list switching, and refresh from the popover
-- Create, edit, complete, and delete Google Tasks
+- Create, edit, complete, and delete Google Tasks, one by one or several at once
 - Scheduled dates, deadlines, subtasks, and local reminders for scheduled tasks
 - Notes written in Markdown shown formatted, with format buttons, checkboxes you can tick, and checklist progress in the task list
 - Clickable web, email and app links in titles and notes
 - Secure token storage in the macOS Keychain
 - Optional launch at login
 - In-app updates in the direct download and Homebrew versions, once a day or when you ask; the Mac App Store updates its own version
-- Native Settings window with General, Tasks, Account and About tabs
+- Native Settings window with General, Tasks, Account, Sync and About tabs
 - Two lists side by side, each with its own picker, filter, quick add, sort order, and editor
 - The number of open tasks beside each list in the list picker
 - Create, rename and delete task lists, and move tasks with their subtasks between lists
 - Drag-and-drop task reordering and nesting, or Move commands from the right-click menu and keyboard (⌥⌘↑/↓, ⌘]/⌘[), plus sorting by scheduled date or last modified, in either direction
 - Optional menu bar count of open tasks or tasks scheduled today, including overdue tasks
-- Keyboard shortcuts: ⌘N to add a task, ⌘F to filter, ⌘+ / ⌘− / ⌘0 to change the text size, and ⌘, to open Settings
+- Optional global keyboard shortcut to open and close TaskMenu from any app, and to keep it open if you like
+- Keyboard shortcuts: ⌘N to add a task, ⌘F to filter, Space to complete the selected tasks and Delete to delete them, ⌘+ / ⌘− / ⌘0 to change the text size, and ⌘, to open Settings
 - Demo mode with sample lists, available before signing in
 - Works offline: your saved lists and tasks open without a connection, and your edits wait in a queue until it returns
 - Changes that conflict with another device are held for you to review, so nothing is overwritten silently
@@ -79,11 +80,20 @@ The direct download and Homebrew versions update themselves. If you have 1.8.0 o
 
 After opening TaskMenu, sign in with Google or choose **Explore the Demo** to try it without an account.
 
+## Settings Sync
+
+Turn it on in Settings > Sync to keep the same settings on every device signed in to the same Google account. They are plain text in a list named "TaskMenu settings", which TaskMenu hides and Google Tasks shows:
+
+- The list holds only what you changed. Everything else follows the defaults of your version of TaskMenu, so an update can improve a default without touching your choices.
+- The "Defaults" task shows all the settings and views TaskMenu comes with, as lines starting with `#`. TaskMenu never reads it.
+- To change a view, copy its lines to a new task in the list, without the `#`. To add one, do the same with another name. It shows in the list picker. Delete the task to remove it, or to get the default back.
+- Removing a setting's line leaves the setting as it is on your devices.
+
 ## Privacy
 
 TaskMenu connects directly to Google for OAuth 2.0 sign-in with PKCE and task sync. Sign-in tokens are stored in the macOS Keychain. There is no TaskMenu account or TaskMenu-operated server storing your tasks, and no third-party analytics SDK.
 
-Reminders for scheduled tasks are local macOS notifications. Apple's MetricKit diagnostics are saved locally and are not uploaded. The direct download and Homebrew versions also check taskmenu.crazytan.dev for updates once a day, and download new versions from GitHub; you can turn the automatic check off in Settings. The App Store version has no updater of its own. TaskMenu keeps a copy of your task lists and tasks in its Caches folder so it can open offline; signing out deletes it. Edits made offline are kept in TaskMenu's Application Support folder until they reach Google; signing out deletes them, while an expired session keeps them for the same account's next sign-in. For the desktop widget, TaskMenu also keeps a smaller copy of your tasks in a folder it shares with the widget on your Mac. A task completed in the widget with no connection also waits there, with its title, until Google has it; signing out deletes it.
+Reminders for scheduled tasks are local macOS notifications. Apple's MetricKit diagnostics are saved locally and are not uploaded. The optional settings sync keeps the settings and views you changed or added in a list named "TaskMenu settings" in your own Google Tasks. The direct download and Homebrew versions also check taskmenu.crazytan.dev for updates once a day, and download new versions from GitHub; you can turn the automatic check off in Settings. The App Store version has no updater of its own. TaskMenu keeps a copy of your task lists and tasks in its Caches folder so it can open offline; signing out deletes it. Edits made offline are kept in TaskMenu's Application Support folder until they reach Google; signing out deletes them, while an expired session keeps them for the same account's next sign-in. For the desktop widget, TaskMenu also keeps a smaller copy of your tasks in a folder it shares with the widget on your Mac. A task completed in the widget with no connection also waits there, with its title, until Google has it; signing out deletes it.
 
 Read the [privacy policy](https://taskmenu.crazytan.dev/privacy).
 

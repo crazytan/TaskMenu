@@ -4,7 +4,7 @@ import XCTest
 
 /// Markdown in task notes (#42): the line and inline parser, the editing
 /// transforms behind the formatting buttons, the View-mode rendering and
-/// list preview, and the editor's View / Edit switch.
+/// list preview, and typing in the editor's notes.
 @MainActor
 final class MarkdownNotesTests: XCTestCase {
     // MARK: - Lines
@@ -265,6 +265,47 @@ final class MarkdownNotesTests: XCTestCase {
         XCTAssertNil(MarkdownEditing.continueList(in: "plain", selection: NSRange(location: 5, length: 0)))
     }
 
+    /// Notes written on Windows end their lines with two characters.
+    func testListCommandsInNotesWithWindowsLineEndings() throws {
+        let text = "Milk\r\nEggs\r\nBread"
+        let one = MarkdownEditing.toggleLinePrefix(.checklist, in: text, selection: NSRange(location: 1, length: 0))
+        XCTAssertEqual(one.applied(to: text), "- [ ] Milk\r\nEggs\r\nBread", "only the cursor's line")
+        let two = MarkdownEditing.toggleLinePrefix(.bullet, in: text, selection: NSRange(location: 0, length: 8))
+        let on = two.applied(to: text)
+        XCTAssertEqual(on, "- Milk\r\n- Eggs\r\nBread")
+        let off = MarkdownEditing.toggleLinePrefix(.bullet, in: on, selection: two.selection)
+        XCTAssertEqual(off.applied(to: on), text)
+
+        let list = "- a\r\n- \r\ntext"
+        let end = try XCTUnwrap(MarkdownEditing.continueList(in: list, selection: NSRange(location: 7, length: 0)))
+        XCTAssertEqual(end.applied(to: list), "- a\r\n\r\ntext", "Return on an empty item ends the list")
+    }
+
+    func testFormatsLeaveOutWhiteSpaceAtTheEndsOfTheSelection() {
+        let text = "one\n two \n"
+        let line = MarkdownEditing.toggleWrap("**", in: text, selection: NSRange(location: 0, length: 4))
+        XCTAssertEqual(line.applied(to: text), "**one**\n two \n", "a whole line comes with its line break")
+        let word = MarkdownEditing.toggleWrap("_", in: text, selection: NSRange(location: 4, length: 5))
+        XCTAssertEqual(word.applied(to: text), "one\n _two_ \n")
+        let link = MarkdownEditing.insertLink(in: text, selection: NSRange(location: 0, length: 4))
+        XCTAssertEqual(link.applied(to: text), "[one](https://)\n two \n")
+    }
+
+    func testFormatsKeepTheMarkOfASelectedListLine() {
+        for mark in ["- [ ] ", "  - ", "2. ", "> ", "# "] {
+            let text = mark + "Buy cake\nnext"
+            let wholeLine = NSRange(location: 0, length: (mark as NSString).length + 9)
+            let bold = MarkdownEditing.toggleWrap("**", in: text, selection: wholeLine)
+            XCTAssertEqual(bold.applied(to: text), mark + "**Buy cake**\nnext")
+            let plain = MarkdownEditing.toggleWrap("**", in: bold.applied(to: text), selection: bold.selection)
+            XCTAssertEqual(plain.applied(to: bold.applied(to: text)), text)
+            let link = MarkdownEditing.insertLink(in: text, selection: wholeLine)
+            XCTAssertEqual(link.applied(to: text), mark + "[Buy cake](https://)\nnext")
+        }
+        let onlyTheMark = MarkdownEditing.toggleWrap("**", in: "- a", selection: NSRange(location: 0, length: 1))
+        XCTAssertEqual(onlyTheMark.applied(to: "- a"), "**-** a", "as selected")
+    }
+
     func testToggleCheckboxOnlyTouchesARealBox() {
         let text = "- [ ] a\nnot [ ] a box"
         XCTAssertEqual(MarkdownEditing.toggleCheckbox(in: text, boxLocation: 2), "- [x] a\nnot [ ] a box")
@@ -399,6 +440,8 @@ final class MarkdownNotesTests: XCTestCase {
         let state = AppState(api: FakeTasksAPI(), userDefaults: userDefaults)
         state.markdownNotesEnabled = markdown
         state.isSignedIn = true
+        // A save is refused once the task's list is gone.
+        state.taskLists = [TaskList(id: "list", title: "List", selfLink: nil, updated: nil)]
         state.selectedListId = "list"
         let task = TaskItem(
             id: "t1", title: "Launch", notes: notes, status: .needsAction,
@@ -410,7 +453,7 @@ final class MarkdownNotesTests: XCTestCase {
         return (state, controller)
     }
 
-    func testNotesOpenInViewWhenPresentAndEditWhenEmpty() {
+    func testNotesOpenFormattedWhenPresentAndReadyToTypeWhenEmpty() {
         let (_, withNotes) = makeEditor(notes: "**Hi**")
         XCTAssertEqual(withNotes.notesMode, .view)
         XCTAssertEqual(withNotes.notesTextView.string, "Hi")
@@ -420,23 +463,166 @@ final class MarkdownNotesTests: XCTestCase {
         let (_, empty) = makeEditor(notes: nil)
         XCTAssertEqual(empty.notesMode, .edit)
         XCTAssertTrue(empty.notesTextView.isEditable)
-        XCTAssertEqual(empty.formatButtons?.isHidden, false)
-    }
-
-    func testSwitchingToEditShowsTheRawText() {
-        let (_, editor) = makeEditor(notes: "**Hi**")
-        editor.setNotesMode(.edit, focus: false)
-        XCTAssertEqual(editor.notesTextView.string, "**Hi**")
-        XCTAssertTrue(editor.notesTextView.isEditable)
-        XCTAssertEqual(editor.notesModeControl?.selectedSegment, 1)
+        XCTAssertEqual(empty.formatButtons?.isHidden, true, "not before the cursor is in the notes")
     }
 
     func testWithoutMarkdownTheEditorIsUnchanged() {
         let (_, editor) = makeEditor(notes: "**Hi**", markdown: false)
         XCTAssertEqual(editor.notesMode, .edit)
         XCTAssertEqual(editor.notesTextView.string, "**Hi**")
-        XCTAssertNil(editor.notesModeControl)
         XCTAssertNil(editor.formatButtons)
+    }
+
+    private func host(_ editor: TaskDetailAppKitViewController) -> NSWindow {
+        let window = NSWindow(contentViewController: editor)
+        window.isReleasedWhenClosed = false
+        window.setContentSize(NSSize(width: 320, height: 480))
+        window.layoutIfNeeded()
+        window.makeFirstResponder(editor.view)
+        return window
+    }
+
+    func testAPlainClickStartsEditingWhereItWasAimed() {
+        let (_, editor) = makeEditor(notes: "# Plan\n- a **bold** word")
+        let window = host(editor)
+        defer { window.close() }
+        window.makeFirstResponder(editor.notesTextView)
+        let click = (editor.notesTextView.string as NSString).range(of: "word").location
+
+        editor.notesTextView.finishClick(at: click, distance: 0)
+
+        XCTAssertEqual(editor.notesMode, .edit)
+        XCTAssertEqual(editor.notesTextView.string, "# Plan\n- a **bold** word")
+        XCTAssertTrue(window.firstResponder === editor.notesTextView)
+        XCTAssertEqual(editor.notesTextView.selectedRange(), NSRange(location: 20, length: 0))
+        XCTAssertEqual(editor.formatButtons?.isHidden, false)
+    }
+
+    func testDraggingAndLinksDoNotStartEditing() {
+        let (_, editor) = makeEditor(notes: "- [ ] Ship it")
+        let window = host(editor)
+        defer { window.close() }
+        window.makeFirstResponder(editor.notesTextView)
+
+        editor.notesTextView.finishClick(at: 3, distance: 30)
+        XCTAssertEqual(editor.notesMode, .view)
+
+        editor.notesTextView.setSelectedRange(NSRange(location: 2, length: 4))
+        editor.notesTextView.finishClick(at: 3, distance: 0)
+        XCTAssertEqual(editor.notesMode, .view, "text was selected")
+
+        editor.notesTextView.setSelectedRange(NSRange(location: 0, length: 0))
+        if let box = editor.notesTextView.textStorage?.attribute(.link, at: 0, effectiveRange: nil) {
+            editor.notesTextView.clicked(onLink: box, at: 0)
+        }
+        editor.notesTextView.finishClick(at: 0, distance: 0)
+        XCTAssertEqual(editor.notesMode, .view, "the box was ticked")
+        XCTAssertEqual(editor.currentNotesText, "- [x] Ship it")
+    }
+
+    func testReturnAndVoiceOverStartEditingAtTheEnd() throws {
+        let (_, editor) = makeEditor(notes: "**Hi**")
+        let window = host(editor)
+        defer { window.close() }
+        window.makeFirstResponder(editor.notesTextView)
+        editor.notesTextView.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\r",
+            charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36
+        )))
+        XCTAssertEqual(editor.notesMode, .edit)
+        XCTAssertEqual(editor.notesTextView.selectedRange(), NSRange(location: 6, length: 0))
+
+        let (_, other) = makeEditor(notes: "**Hi**")
+        let otherWindow = host(other)
+        defer { otherWindow.close() }
+        XCTAssertTrue(other.notesTextView.accessibilityPerformPress())
+        XCTAssertEqual(other.notesMode, .edit)
+        XCTAssertTrue(otherWindow.firstResponder === other.notesTextView)
+    }
+
+    func testLeavingTheNotesShowsThemFormattedOnceTheClickIsOver() async {
+        let (_, editor) = makeEditor(notes: "**Hi**")
+        let window = host(editor)
+        defer { window.close() }
+        editor.startEditingNotes()
+        editor.notesTextView.string = "**Hi** there"
+        var isMouseDown = true
+        editor.isMouseButtonDown = { isMouseDown }
+
+        window.makeFirstResponder(editor.titleField)
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(editor.notesMode, .edit, "nothing moves while the button is down")
+        XCTAssertEqual(editor.formatButtons?.isHidden, false)
+
+        isMouseDown = false
+        await settle { editor.notesMode == .view }
+        XCTAssertEqual(editor.notesMode, .view)
+        XCTAssertEqual(editor.notesTextView.string, "Hi there")
+        XCTAssertEqual(editor.currentNotesText, "**Hi** there")
+        XCTAssertEqual(editor.formatButtons?.isHidden, true)
+    }
+
+    func testEscapeEndsTheTypingAndKeepsTheText() async {
+        let (_, editor) = makeEditor(notes: "Hi")
+        let window = host(editor)
+        defer { window.close() }
+        editor.startEditingNotes()
+        editor.notesTextView.string = "Hi _there_"
+
+        editor.notesTextView.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        XCTAssertTrue(window.firstResponder === editor.view, "the next Escape closes the editor")
+        await settle { editor.notesMode == .view }
+
+        XCTAssertEqual(editor.notesMode, .view)
+        XCTAssertEqual(editor.currentNotesText, "Hi _there_")
+    }
+
+    func testEmptyNotesShowTheFormatButtonsOnlyWithTheCursorInThem() async {
+        let (_, editor) = makeEditor(notes: nil)
+        let window = host(editor)
+        defer { window.close() }
+        window.makeFirstResponder(editor.notesTextView)
+        XCTAssertEqual(editor.formatButtons?.isHidden, false)
+
+        window.makeFirstResponder(editor.view)
+        await settle { editor.formatButtons?.isHidden == true }
+        XCTAssertEqual(editor.formatButtons?.isHidden, true)
+        XCTAssertEqual(editor.notesMode, .edit, "still ready to type")
+    }
+
+    func testTheFormatButtonsFitThePopover() throws {
+        let (_, editor) = makeEditor(notes: "Hi")
+        let window = host(editor)
+        defer { window.close() }
+        editor.startEditingNotes()
+        window.layoutIfNeeded()
+        let row = try XCTUnwrap(editor.formatButtons)
+        let buttons = row.arrangedSubviews.map { $0.convert($0.bounds, to: editor.view) }
+        XCTAssertEqual(buttons.count, 10)
+        XCTAssertEqual(editor.view.frame.width, 320, accuracy: 0.5)
+        XCTAssertTrue(buttons.allSatisfy { $0.minX >= 0 && $0.maxX <= 320 && $0.height >= 22 && $0.width >= 22 })
+    }
+
+    func testClicksMapToThePlainText() {
+        let source = "# Plan\n\n- [ ] Buy **good** milk\n```\nlet x\n```\n"
+        let rendered = MarkdownNotesRenderer.render(source, font: .systemFont(ofSize: 13), color: .labelColor)
+        func location(_ text: String, end: Bool = false) -> Int {
+            let range = (rendered.string as NSString).range(of: text)
+            return MarkdownNotesRenderer.sourceLocation(
+                ofRenderedIndex: end ? NSMaxRange(range) : range.location, in: rendered, source: source
+            )
+        }
+        func expected(_ text: String, end: Bool = false) -> Int {
+            let range = (source as NSString).range(of: text)
+            return end ? NSMaxRange(range) : range.location
+        }
+        XCTAssertEqual(location("Plan"), expected("Plan"))
+        XCTAssertEqual(location("Plan", end: true), expected("Plan", end: true))
+        XCTAssertEqual(location("ood"), expected("ood"))
+        XCTAssertEqual(location("milk"), expected("milk"))
+        XCTAssertEqual(location("\u{2610}"), expected("Buy"), "a marker counts as the start of its text")
+        XCTAssertEqual(location("let x", end: true), expected("let x", end: true))
     }
 
     func testFormatButtonAppliesToTheEditText() {
@@ -457,6 +643,67 @@ final class MarkdownNotesTests: XCTestCase {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         XCTAssertEqual(state.tasks.first?.notes, "- [x] Ship")
+    }
+
+    /// Buttons such as a subtask's circle don't take the cursor themselves.
+    func testAClickOnAButtonBelowEndsTheTypingButTheHeaderAndFormatsDoNot() async throws {
+        let (_, editor) = makeEditor(notes: "Hi")
+        let window = host(editor)
+        defer { window.close() }
+        editor.isMouseButtonDown = { false }
+        editor.startEditingNotes()
+        window.layoutIfNeeded()
+        let format = try XCTUnwrap(editor.formatButtons?.arrangedSubviews.first)
+        for view in [editor.notesTextView, format, try XCTUnwrap(editor.deleteButton)] {
+            editor.mouseWentDown(at: view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil))
+            try await Task.sleep(for: .milliseconds(150))
+            XCTAssertEqual(editor.notesMode, .edit, "\(view)")
+        }
+
+        let list = editor.listPopup
+        editor.mouseWentDown(at: list.convert(NSPoint(x: list.bounds.midX, y: list.bounds.midY), to: nil))
+        await settle { editor.notesMode == .view }
+        XCTAssertEqual(editor.notesMode, .view)
+        XCTAssertTrue(window.firstResponder === editor.view)
+    }
+
+    func testTabGoesFromTheTitleToTheFormattedNotes() {
+        let (_, editor) = makeEditor(notes: "Hi")
+        let window = host(editor)
+        defer { window.close() }
+        XCTAssertEqual(editor.notesMode, .view)
+        window.makeFirstResponder(editor.titleField)
+        window.selectKeyView(following: editor.titleField)
+        XCTAssertTrue(window.firstResponder === editor.notesTextView)
+    }
+
+    /// A quick second click counts as a double-click, which would select the
+    /// box instead of unticking it.
+    func testAFastSecondClickUnticksABoxAgain() throws {
+        let (_, editor) = makeEditor(notes: "- [ ] Ship")
+        let window = host(editor)
+        defer { window.close() }
+        window.layoutIfNeeded()
+        let notes = editor.notesTextView
+        let box = notes.firstRect(forCharacterRange: NSRange(location: 0, length: 1), actualRange: nil)
+        let point = window.convertPoint(fromScreen: NSPoint(x: box.midX, y: box.midY))
+        func click(count: Int) throws {
+            func event(_ type: NSEvent.EventType) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: count, clickCount: count, pressure: 1
+                ))
+            }
+            NSApp.postEvent(try event(.leftMouseUp), atStart: true)
+            notes.mouseDown(with: try event(.leftMouseDown))
+        }
+
+        try click(count: 1)
+        XCTAssertEqual(editor.currentNotesText, "- [x] Ship")
+        try click(count: 2)
+        XCTAssertEqual(editor.currentNotesText, "- [ ] Ship")
+        XCTAssertEqual(editor.notesMode, .view)
     }
 
     private func settle(until done: () -> Bool) async {
@@ -525,7 +772,9 @@ final class MarkdownNotesTests: XCTestCase {
             ("b", [.command], "**word**"),
             ("i", [.command], "_word_"),
             ("k", [.command], "[word](https://)"),
-            ("x", [.command, .shift], "~~word~~")
+            ("x", [.command, .shift], "~~word~~"),
+            ("B", [.command, .capsLock], "**word**"),
+            ("X", [.command, .shift, .capsLock], "~~word~~")
         ]
         for (key, modifiers, expected) in shortcuts {
             editor.notesTextView.string = "word"
@@ -538,32 +787,6 @@ final class MarkdownNotesTests: XCTestCase {
             XCTAssertTrue(window.performKeyEquivalent(with: event), key)
             XCTAssertEqual(editor.notesTextView.string, expected)
         }
-    }
-
-    /// The View / Edit switch replaces the "Edit Task" title, stays put
-    /// across modes, and keeps the editor at the popover's 320 pt.
-    func testViewEditSwitchStaysInPlaceAndFitsThePopover() throws {
-        let (_, editor) = makeEditor(notes: "**Bold**")
-        let window = NSWindow(contentViewController: editor)
-        window.setContentSize(NSSize(width: 320, height: 480))
-        window.layoutIfNeeded()
-        let control = try XCTUnwrap(editor.notesModeControl)
-        XCTAssertEqual(editor.notesMode, .view)
-        let viewFrame = control.convert(control.bounds, to: nil)
-
-        editor.setNotesMode(.edit, focus: false)
-        window.layoutIfNeeded()
-        let editFrame = control.convert(control.bounds, to: nil)
-        XCTAssertEqual(editFrame.minX, viewFrame.minX, accuracy: 0.5)
-        XCTAssertEqual(window.contentLayoutRect.width, 320, accuracy: 0.5)
-        if let back = editor.backButton {
-            XCTAssertLessThanOrEqual(back.convert(back.bounds, to: nil).maxX, viewFrame.minX)
-            XCTAssertEqual(back.title, "")
-            XCTAssertEqual(back.toolTip, "Tasks", "the arrow names where it goes back to")
-            XCTAssertEqual(back.accessibilityLabel(), "Back to Tasks")
-        }
-        XCTAssertEqual(editFrame.width, viewFrame.width, accuracy: 0.5)
-        window.orderOut(nil)
     }
 
     func testRenderedLinksOpenAndAppLinksNeedAnApp() {
@@ -590,35 +813,6 @@ final class MarkdownNotesTests: XCTestCase {
 
         editor.setNotesMode(.edit, focus: false)
         XCTAssertEqual(editor.notesHeightConstraint?.constant, grown)
-    }
-
-    func testAWideHeaderShowsEveryFormatButtonAndTrimsTheAaMenu() throws {
-        let (_, editor) = makeEditor(notes: "x")
-        editor.setNotesMode(.edit, focus: false)
-        let buttons = try XCTUnwrap(editor.formatButtons)
-        let visible = { buttons.arrangedSubviews.filter { !$0.isHidden }.compactMap { $0.accessibilityLabel() ?? ($0 as? NSButton)?.title } }
-
-        editor.fitFormatButtons(toHeaderWidth: 320)
-        XCTAssertFalse(editor.showsAllFormatButtons, "the 320 pt popover keeps the short set")
-        XCTAssertEqual(visible().count, 4)
-
-        editor.fitFormatButtons(toHeaderWidth: 600)
-        XCTAssertTrue(editor.showsAllFormatButtons)
-        XCTAssertEqual(visible().count, 8)
-        XCTAssertEqual(editor.formatMenu().items.map(\.title), ["Numbered List", "Quote", "Strikethrough"])
-
-        editor.fitFormatButtons(toHeaderWidth: 330)
-        XCTAssertFalse(editor.showsAllFormatButtons)
-        XCTAssertEqual(visible().count, 4)
-        XCTAssertEqual(editor.formatMenu().items.count, 7)
-    }
-
-    func testAaMenuListsOnlyFormatsWithoutAButton() {
-        let (_, editor) = makeEditor(notes: "x")
-        XCTAssertEqual(
-            editor.formatMenu().items.map(\.title),
-            ["Heading", "Bullet List", "Numbered List", "Quote", "Link\u{2026}", "Code", "Strikethrough"]
-        )
     }
 
     func testMarkdownSettingDefaultsOnAndPersists() {

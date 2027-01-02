@@ -32,6 +32,8 @@ final class TaskPopoverViewController: NSViewController {
     private var isOnScreen = false
     /// What the question about another account's edits was asked for.
     private var otherAccountQuestion: (alertID: AlertService.ID, edits: OtherAccountEdits)?
+    /// The settings sync's question on screen, if any.
+    private var settingsSyncAlert: (alertID: AlertService.ID, alert: InAppAlert)?
     /// Asks what to do with one conflict: true for Keep Mine (or Try Again),
     /// false for Keep Google's (or Discard), nil for Later. Tests answer
     /// here, because an `NSAlert` would wait for a click.
@@ -178,7 +180,10 @@ final class TaskPopoverViewController: NSViewController {
         appState.alerts.onChange = { [weak self] in
             self?.renderAlert()
             // After the answer, or once another question is out of the way.
-            Task { self?.askAboutOtherAccountEdits() }
+            Task {
+                self?.askAboutOtherAccountEdits()
+                self?.askAboutSettingsSync()
+            }
         }
         renderAlert()
     }
@@ -188,6 +193,7 @@ final class TaskPopoverViewController: NSViewController {
         isOnScreen = true
         appState.updateSupportCard()
         askAboutOtherAccountEdits()
+        askAboutSettingsSync()
     }
 
     override func viewDidAppear() {
@@ -219,6 +225,39 @@ final class TaskPopoverViewController: NSViewController {
             appState.resolveOtherAccountEdits(deleting: button.role == .destructive)
         }
         otherAccountQuestion = alertID.map { ($0, edits) }
+    }
+
+    /// The settings sync's questions: a new device's, and which of two views
+    /// with one name to keep. Closing the popover answers neither.
+    private func askAboutSettingsSync() {
+        let sync = appState.settingsSync
+        let clash = sync.clashToAskAbout
+        let offer = SettingsSyncPresentation.offer(in: appState)
+        let question = clash.map { SettingsSyncPresentation.question(about: $0, in: appState) }
+        let alert = offer?.alert ?? question?.alert
+        if let asked = settingsSyncAlert {
+            if appState.alerts.current != asked.alert {
+                settingsSyncAlert = nil
+            } else if asked.alert != alert {
+                settingsSyncAlert = nil
+                appState.alerts.dismiss(asked.alertID)
+            }
+        }
+        guard isOnScreen, settingsSyncAlert == nil, let alert else { return }
+        let alertID = appState.alerts.present(alert) { button in
+            if offer != nil {
+                sync.answerOffer(syncing: button.role != .cancel)
+            } else if let clash, let question {
+                if let choice = SettingsSyncViewClash.Choice.allCases.first(where: {
+                    question.buttonTitle($0) == button.title
+                }) {
+                    sync.settle(clash, choice)
+                } else {
+                    sync.askLater(about: clash)
+                }
+            }
+        }
+        settingsSyncAlert = alertID.map { ($0, alert) }
     }
 
     /// Over everything in the popover, so both panes, the task editor and the
@@ -356,6 +395,25 @@ final class TaskPopoverViewController: NSViewController {
                 self?.onRequestClose()
             }
         )
+    }
+
+    /// Opens a task from a clicked reminder: where it is already listed,
+    /// otherwise in the first list, switched to the task's list.
+    func openTask(_ taskID: String, inList listID: String) async {
+        let lists = children.compactMap { $0 as? TaskListAppKitViewController }
+        guard let list = lists.first(where: { $0.shows(taskID, inList: listID) }) ?? lists.first else { return }
+        if list.openEditor?.taskID == taskID { return }
+        guard await list.leaveOpenEditor() else { return }
+        if !list.shows(taskID, inList: listID) {
+            list.showList(listID)
+            if list.shows(taskID, inList: listID) {
+                // Known already: opened at once, and refreshed meanwhile.
+                Task { await list.refresh() }
+            } else {
+                await list.refresh()
+            }
+        }
+        list.openTask(withID: taskID)
     }
 
     /// One pane is used as is. Two panes sit side by side, each with half of
@@ -821,9 +879,12 @@ final class TaskPopoverViewController: NSViewController {
             _ = appState.pendingEditConflicts.count
             _ = appState.pendingSignOut
             _ = appState.otherAccountEdits
+            _ = appState.settingsSync.offeredAccountIDs
+            _ = appState.settingsSync.clashToAskAbout
         } onChange: { [weak self] in
             self?.renderIfNeeded()
             self?.askAboutOtherAccountEdits()
+            self?.askAboutSettingsSync()
         }
     }
 

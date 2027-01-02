@@ -15,7 +15,12 @@ struct TaskListWidget: Widget {
             TaskListWidgetView(entry: entry)
         }
         .configurationDisplayName("TaskMenu")
-        .description("View and complete a Google Tasks list from your desktop.")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        #if os(macOS)
+        .description("View and complete today's tasks, or those of a list, from your desktop.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
+        #else
+        .description("See and complete today's tasks, or those of a list.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge] + WidgetFamily.lockScreen)
+        #endif
     }
 }

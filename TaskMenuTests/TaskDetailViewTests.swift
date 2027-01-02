@@ -103,13 +103,7 @@ final class TaskDetailViewTests: XCTestCase {
         )
         _ = controller.view
 
-        // With Markdown on, Back is its arrow alone in both modes and names
-        // the parent in its tooltip, so the View / Edit switch never moves.
-        for mode in [TaskDetailNotesMode.edit, .view] {
-            controller.setNotesMode(mode, focus: false)
-            XCTAssertEqual(controller.backButton?.toolTip, "Parent")
-            XCTAssertEqual(controller.backButton?.title, "")
-        }
+        XCTAssertEqual(controller.backButton?.title, "Parent")
     }
 
     @MainActor
@@ -630,8 +624,7 @@ final class TaskDetailViewTests: XCTestCase {
         XCTAssertEqual(title.frame.height, threeLines, accuracy: 0.5, "the title shows three lines", file: file, line: line)
     }
 
-    /// Back, the View / Edit switch (when there is one), the trash button and
-    /// Done, left to right, inside the editor and never overlapping.
+    /// Back, the title, the trash button and Done, left to right, inside the editor and never overlapping.
     @MainActor
     private func assertHeaderFits(
         _ editor: TaskDetailAppKitViewController,
@@ -644,10 +637,9 @@ final class TaskDetailViewTests: XCTestCase {
         let delete = try XCTUnwrap(editor.deleteButton, file: file, line: line)
         let done = try XCTUnwrap(editor.doneButton, file: file, line: line)
         let middle: NSView = try XCTUnwrap(
-            editor.notesModeControl ?? findLabel("Edit Task", in: editor.view), file: file, line: line
+            findLabel("Edit Task", in: editor.view), file: file, line: line
         )
-        let formats = [editor.formatButtons].compactMap { $0 }.filter { !$0.isHidden }
-        let frames = ([back, middle] + formats + [delete, done]).map { $0.convert($0.bounds, to: editor.view) }
+        let frames = [back, middle, delete, done].map { $0.convert($0.bounds, to: editor.view) }
         for (left, right) in zip(frames, frames.dropFirst()) {
             XCTAssertLessThanOrEqual(left.maxX, right.minX, "header controls overlap: \(frames)", file: file, line: line)
         }
@@ -656,13 +648,6 @@ final class TaskDetailViewTests: XCTestCase {
         XCTAssertEqual(frames[frames.count - 2].midY, frames[frames.count - 1].midY, accuracy: 1.5, "the trash lines up with Done", file: file, line: line)
         XCTAssertGreaterThanOrEqual(done.frame.width, done.intrinsicContentSize.width - 0.5, "Done is squashed", file: file, line: line)
         XCTAssertEqual(delete.frame.width, 24, accuracy: 0.5, "the trash is squashed", file: file, line: line)
-        if let formatButtons = editor.formatButtons {
-            // Bare icons are only about 10 pt tall: too small to click.
-            for button in [back] + formatButtons.arrangedSubviews where !button.isHiddenOrHasHiddenAncestor {
-                XCTAssertGreaterThanOrEqual(button.frame.height, 22, "small click area", file: file, line: line)
-            }
-            XCTAssertGreaterThanOrEqual(back.frame.width, 16, "small click area", file: file, line: line)
-        }
     }
 
     @MainActor
@@ -758,7 +743,7 @@ final class TaskDetailViewTests: XCTestCase {
 
     // MARK: - Delete in the header
 
-    /// A long list name, with and without the View / Edit switch, in one and
+    /// A long list name, with and without Markdown, in one and
     /// two panes, for a task and for a subtask named after a long parent.
     @MainActor
     func testTheHeaderFitsTheTrashButtonWithLongNames() throws {
@@ -771,7 +756,7 @@ final class TaskDetailViewTests: XCTestCase {
                 for pane in panes {
                     pane.presentTaskDetail(for: makeTask(id: "p1", title: longName))
                     let editor = try XCTUnwrap(pane.detailController)
-                    XCTAssertEqual(editor.notesModeControl != nil, markdown)
+                    XCTAssertEqual(editor.formatButtons != nil, markdown)
                     for mode in [TaskDetailNotesMode.view, .edit] {
                         editor.setNotesMode(mode, focus: false)
                         try assertHeaderFits(editor, in: window)

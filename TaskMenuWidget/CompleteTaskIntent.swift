@@ -2,7 +2,7 @@ import AppIntents
 import Foundation
 import WidgetKit
 
-/// Interactive widget button intent: completes one task (cascading to its
+/// Interactive widget circle intent: completes one task (cascading to its
 /// open direct children when it is a parent) without launching TaskMenu.
 /// `listID`/`taskID`/`taskTitle` are stable, persisted system state —
 /// treated as untrusted input, never as file paths/URLs, and never used
@@ -39,10 +39,15 @@ struct CompleteTaskIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        let store = TaskWidgetSnapshotStore()
-        let keychain = KeychainService(accessGroup: SharedConstants.keychainAccessGroup)
-        let slot = GoogleAccountStore(keychain: keychain).widgetSlot
-        let api = GoogleTasksAPI(tokenProvider: WidgetGoogleAccessTokenProvider(slot: slot))
+        let store = WidgetServices.store
+        let keychain = WidgetServices.keychain
+        // The task's own account, which in a view is not always the same. Nil
+        // when it was removed or has to sign in again.
+        guard let slot = TaskWidgetAccounts(keychain: keychain).slot(ofList: listID, in: store.read()) else {
+            Self.reloadWidgets()
+            throw CompleteTaskIntentError.notCompleted
+        }
+        let api = WidgetServices.api(slot: slot)
 
         let outcome = await TaskWidgetCompletionCoordinator.complete(
             listID: listID,
@@ -50,12 +55,13 @@ struct CompleteTaskIntent: AppIntent {
             store: store,
             keychain: keychain,
             slot: slot,
-            api: api
+            api: api,
+            isOffline: await TaskWidgetNetworkCheck.isOffline()
         )
 
         // Only after the coordinated write actually commits something.
         if outcome.sharedStateChanged {
-            WidgetCenter.shared.reloadTimelines(ofKind: TaskWidgetConstants.widgetKind)
+            Self.reloadWidgets()
             TaskWidgetChangeSignal().post()
         }
 
@@ -64,8 +70,16 @@ struct CompleteTaskIntent: AppIntent {
             // Queued: TaskMenu sends it when the Mac is back online.
             return .result()
         case .partialFailure, .transientFailure, .authFailure, .taskNotInList:
+            // The circle ticked on the click: a reload shows it open again.
+            if !outcome.sharedStateChanged {
+                Self.reloadWidgets()
+            }
             throw CompleteTaskIntentError.notCompleted
         }
+    }
+
+    private static func reloadWidgets() {
+        WidgetCenter.shared.reloadTimelines(ofKind: TaskWidgetConstants.widgetKind)
     }
 }
 

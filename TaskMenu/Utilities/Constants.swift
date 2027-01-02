@@ -31,6 +31,8 @@ enum Constants {
     ].joined(separator: " ")
     static let googleRedirectPath = "/oauth2redirect"
     static let googleRedirectURI = "\(googleRedirectScheme):\(googleRedirectPath)"
+    static let supportURL = URL(string: "https://taskmenu.crazytan.dev/support")!
+    static let privacyURL = URL(string: "https://taskmenu.crazytan.dev/privacy")!
 
     enum Keychain {
         static let service = SharedConstants.Keychain.service
@@ -50,12 +52,18 @@ enum Constants {
         static let taskSortReversedKey = "taskSortReversed"
         static let secondaryTaskSortReversedKey = "secondaryTaskSortReversed"
         static let menuBarCounterModeKey = "menuBarCounterMode"
+        /// `GlobalShortcut` as JSON; absent while there is none.
+        static let globalShortcutKey = "globalShortcut"
+        /// What the shortcut opens stays open until it is closed on purpose.
+        static let shortcutKeepsPopoverOpenKey = "shortcutKeepsPopoverOpen"
         static let reduceTransparencyKey = "reduceTransparency"
         static let sideBySideListsEnabledKey = "sideBySideListsEnabled"
         /// The popover's size as dragged, width and height: with one list, and
         /// with two side by side.
         static let popoverSizeKey = "popoverSize"
         static let sideBySidePopoverSizeKey = "sideBySidePopoverSize"
+        /// The popover stays open until it is unpinned.
+        static let popoverPinnedKey = "popoverPinned"
         static let notesPreviewEnabledKey = "notesPreviewEnabled"
         static let markdownNotesEnabledKey = "markdownNotesEnabled"
         /// Text size of the task lists and editor, a scale of the normal size.
@@ -63,6 +71,19 @@ enum Constants {
         /// Last list each pane showed, restored on launch when it still exists.
         static let primarySelectedListIdKey = "primarySelectedListId"
         static let secondarySelectedListIdKey = "secondarySelectedListId"
+        /// The widget's default list while the first pane shows a view.
+        static let widgetListIdKey = "widgetListId"
+        /// Views from the settings list (`SavedViewStore`).
+        static let savedViewsKey = "savedViews"
+        /// What this device last synced, while the settings sync is on.
+        static let settingsSyncKey = "settingsSync"
+        /// Why the settings sync turned itself off.
+        static let settingsSyncNoteKey = "settingsSyncNote"
+        /// False until a device new to TaskMenu has the settings sync on or
+        /// declined it.
+        static let settingsSyncDecidedKey = "settingsSyncDecided"
+        /// The list for tasks added in a view.
+        static let newTaskListIDKey = "newTaskListID"
         /// The one-time thank-you card (`SupportCard`).
         static let supportCardFirstUseKey = "supportCardFirstUse"
         static let supportCardCompletionsKey = "supportCardCompletions"
