@@ -166,7 +166,13 @@ private final class GeneralSettingsViewController: SettingsPaneViewController {
                     isOn: { [appState] in appState.dueDateNotificationsEnabled },
                     onChange: { [appState] in appState.dueDateNotificationsEnabled = $0 }
                 ),
-                globalShortcutRow()
+                globalShortcutRow(),
+                switchRow(
+                    "Keep open when opened with the shortcut",
+                    detail: "TaskMenu then stays open until you press the shortcut again, or click its icon or the pin.",
+                    isOn: { [appState] in appState.shortcutKeepsPopoverOpen },
+                    onChange: { [appState] in appState.shortcutKeepsPopoverOpen = $0 }
+                )
             ])
         ]
         // Only the direct download updates itself (guideline 2.4.5(vii)).
@@ -207,7 +213,7 @@ private final class GeneralSettingsViewController: SettingsPaneViewController {
             row.isDetailAnError = refusal != nil
             row.detailText = refusal?.message ?? (recorder.isRecording
                 ? "Press the new shortcut. Delete removes it, Escape cancels."
-                : "Opens and pins TaskMenu from any app, or closes it.")
+                : "Opens and closes TaskMenu from any app.")
             recorder.setAccessibilityHelp(row.detailText)
         }
         recorder.onRecordingChange = { [weak self, appState] isRecording in

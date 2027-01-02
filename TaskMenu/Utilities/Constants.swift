@@ -54,6 +54,8 @@ enum Constants {
         static let menuBarCounterModeKey = "menuBarCounterMode"
         /// `GlobalShortcut` as JSON; absent while there is none.
         static let globalShortcutKey = "globalShortcut"
+        /// What the shortcut opens stays open until it is closed on purpose.
+        static let shortcutKeepsPopoverOpenKey = "shortcutKeepsPopoverOpen"
         static let reduceTransparencyKey = "reduceTransparency"
         static let sideBySideListsEnabledKey = "sideBySideListsEnabled"
         /// The popover's size as dragged, width and height: with one list, and

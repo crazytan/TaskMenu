@@ -404,6 +404,24 @@ final class AppState {
         }
     }
 
+    /// The shortcut opened the popover and `shortcutKeepsPopoverOpen` is on:
+    /// it is as if pinned until it closes. Never saved.
+    var isPopoverHeldOpen = false
+
+    /// What the header's pin shows.
+    var popoverStaysOpen: Bool { isPopoverPinned || isPopoverHeldOpen }
+
+    /// The header's pin was pressed. Turning it off in a popover that is only
+    /// held open leaves the saved pin as it is.
+    func togglePopoverPin() {
+        if popoverStaysOpen {
+            isPopoverHeldOpen = false
+            if isPopoverPinned { isPopoverPinned = false }
+        } else {
+            isPopoverPinned = true
+        }
+    }
+
     /// Uses a solid popover surface for easier reading over other windows.
     var reduceTransparency: Bool {
         didSet {
@@ -662,6 +680,13 @@ final class AppState {
     /// Why the shortcut last recorded, or the saved one at launch, was
     /// refused. Cleared by the next one that works.
     private(set) var globalShortcutRefusal: GlobalShortcutRefusal?
+    /// Whether a popover the shortcut opens stays open when something else is
+    /// clicked, as if pinned. Persisted; off by default.
+    var shortcutKeepsPopoverOpen: Bool {
+        didSet {
+            userDefaults.set(shortcutKeepsPopoverOpen, forKey: Constants.UserDefaults.shortcutKeepsPopoverOpenKey)
+        }
+    }
     /// What a press does, once the menu bar app has asked for presses. Until
     /// then (tests, `--testing-window`) the shortcut is only stored.
     @ObservationIgnored private var globalShortcutHandler: (@MainActor () -> Void)?
@@ -1404,6 +1429,9 @@ final class AppState {
         }
         self.reduceTransparency = userDefaults.bool(forKey: Constants.UserDefaults.reduceTransparencyKey)
         self.isPopoverPinned = userDefaults.bool(forKey: Constants.UserDefaults.popoverPinnedKey)
+        self.shortcutKeepsPopoverOpen = userDefaults.bool(
+            forKey: Constants.UserDefaults.shortcutKeepsPopoverOpenKey
+        )
         self.notesPreviewEnabled = userDefaults.object(
             forKey: Constants.UserDefaults.notesPreviewEnabledKey
         ) as? Bool ?? true

@@ -145,17 +145,11 @@ final class StatusBarControllerPopoverTests: XCTestCase {
         popover.removeChildWindow(child)
     }
 
-    /// The shortcut is a click on the icon from any app that also pins the
-    /// popover it opens and unpins the one it closes.
+    /// Opens the popover with the shortcut. Skips where there is no menu bar.
     @MainActor
-    func testTheShortcutPinsThePopoverItOpensAndUnpinsTheOneItCloses() async throws {
-        let state = AppState(api: DemoTasksAPI(), userDefaults: try makeDefaults())
+    private func openWithShortcut(_ state: AppState) async throws -> StatusBarController {
         state.isSignedIn = true
         let controller = StatusBarController(appState: state)
-        func wait(until isShown: Bool) async throws {
-            for _ in 0..<60 where controller.isPopoverShown != isShown { try await Task.sleep(for: .milliseconds(50)) }
-        }
-
         // A new icon takes a moment to get its place in the menu bar.
         for _ in 0..<5 where !controller.isPopoverShown {
             try await Task.sleep(for: .milliseconds(500))
@@ -163,11 +157,116 @@ final class StatusBarControllerPopoverTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(500))
         }
         try XCTSkipUnless(controller.isPopoverShown, "no menu bar to open it from")
-        XCTAssertTrue(state.isPopoverPinned)
-        controller.togglePopoverFromAnyApp()
-        try await wait(until: false)
+        return controller
+    }
+
+    @MainActor
+    private func waitUntilClosed(_ controller: StatusBarController) async throws {
+        for _ in 0..<60 where controller.isPopoverShown { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertFalse(controller.isPopoverShown)
+    }
+
+    /// A click on the icon from any app, pinned or not.
+    @MainActor
+    func testTheShortcutClosesAPinnedPopoverAndLeavesThePinOn() async throws {
+        let state = AppState(api: DemoTasksAPI(), userDefaults: try makeDefaults())
+        state.isPopoverPinned = true
+        let controller = try await openWithShortcut(state)
+        controller.togglePopoverFromAnyApp()
+        try await waitUntilClosed(controller)
+        XCTAssertTrue(state.isPopoverPinned)
+    }
+
+    @MainActor
+    func testTheShortcutLeavesThePinAloneUnlessSettingsSaysSo() async throws {
+        let defaults = try makeDefaults()
+        let state = AppState(api: DemoTasksAPI(), userDefaults: defaults)
+        XCTAssertFalse(state.shortcutKeepsPopoverOpen)
+        let controller = try await openWithShortcut(state)
+        XCTAssertFalse(PopoverPinning.isPinned(state))
+        controller.togglePopoverFromAnyApp()
+        try await waitUntilClosed(controller)
+        XCTAssertNil(defaults.object(forKey: Constants.UserDefaults.popoverPinnedKey))
+    }
+
+    /// As if pinned, for that opening only.
+    @MainActor
+    func testWithTheSettingThePopoverStaysOpenUntilTheShortcutIsPressedAgain() async throws {
+        let defaults = try makeDefaults()
+        let state = AppState(api: DemoTasksAPI(), userDefaults: defaults)
+        state.shortcutKeepsPopoverOpen = true
+        let controller = try await openWithShortcut(state)
+        XCTAssertTrue(PopoverPinning.isPinned(state))
         XCTAssertFalse(state.isPopoverPinned)
+
+        controller.togglePopoverFromAnyApp()
+        try await waitUntilClosed(controller)
+        XCTAssertFalse(PopoverPinning.isPinned(state), "an icon click opens it as usual")
+
+        controller.showPopover()
+        for _ in 0..<20 where !controller.isPopoverShown { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(controller.isPopoverShown)
+        XCTAssertFalse(PopoverPinning.isPinned(state), "nor does a widget or a reminder keep it open")
+        controller.togglePopoverFromAnyApp()
+        try await waitUntilClosed(controller)
+        XCTAssertFalse(PopoverPinning.isPinned(state))
+        XCTAssertNil(defaults.object(forKey: Constants.UserDefaults.popoverPinnedKey), "the pin was never touched")
+    }
+
+    /// The shortcut, then the shortcut twice while it is closing.
+    @MainActor
+    func testAPopoverReopenedWhileItClosesStaysOpenToo() async throws {
+        let state = AppState(api: DemoTasksAPI(), userDefaults: try makeDefaults())
+        state.shortcutKeepsPopoverOpen = true
+        let controller = try await openWithShortcut(state)
+        controller.togglePopoverFromAnyApp()
+        XCTAssertFalse(state.isPopoverHeldOpen)
+        controller.togglePopoverFromAnyApp()
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertTrue(controller.isPopoverShown)
+        XCTAssertTrue(state.isPopoverHeldOpen)
+        controller.togglePopoverFromAnyApp()
+        try await waitUntilClosed(controller)
+        XCTAssertFalse(state.isPopoverHeldOpen)
+    }
+
+    /// The pin looks pressed while the shortcut keeps the popover open.
+    /// Pressing it lets the next click elsewhere close it, and saves nothing.
+    @MainActor
+    func testThePinLetsGoOfAPopoverTheShortcutKeepsOpen() async throws {
+        let defaults = try makeDefaults()
+        let state = AppState(api: nil, userDefaults: defaults)
+        let list = makeList(state)
+        state.isPopoverHeldOpen = true
+        for _ in 0..<20 where !list.isPinShownOn { await Task.yield() }
+        XCTAssertTrue(list.isPinShownOn)
+
+        list.pressPin()
+        XCTAssertFalse(state.popoverStaysOpen)
+        XCTAssertNil(defaults.object(forKey: Constants.UserDefaults.popoverPinnedKey))
+        for _ in 0..<20 where list.isPinShownOn { await Task.yield() }
+        XCTAssertFalse(list.isPinShownOn)
+
+        list.pressPin()
+        XCTAssertTrue(state.isPopoverPinned, "a pin of its own again")
+
+        state.isPopoverHeldOpen = true
+        list.pressPin()
+        XCTAssertFalse(state.popoverStaysOpen, "both at once")
+        XCTAssertFalse(state.isPopoverPinned)
+    }
+
+    /// Going back to Settings keeps the last app from coming in front of it.
+    @MainActor
+    func testSettingsIsAWindowOfItsOwnAndThePopoverIsNot() {
+        func makeWindow(_ style: NSWindow.StyleMask) -> NSWindow {
+            let window = NSWindow(contentRect: .zero, styleMask: style, backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            return window
+        }
+        XCTAssertTrue(PopoverPinning.isWindowOfItsOwn(makeWindow([.titled, .closable])))
+        XCTAssertFalse(PopoverPinning.isWindowOfItsOwn(makeWindow([.borderless])))
+        XCTAssertFalse(PopoverPinning.isWindowOfItsOwn(nil))
     }
 
     @MainActor

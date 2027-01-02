@@ -47,6 +47,9 @@ final class StatusBarController: NSObject {
     /// keyboard back once the popover has closed.
     private var appToReturnTo: NSRunningApplication?
     private var appInFrontObserver: (any NSObjectProtocol)?
+    /// The shortcut is making TaskMenu the active app, not the user by going
+    /// to one of its windows.
+    private var isActivatingForShortcut = false
     /// The popover is closing for a click in another app.
     private var closesForAnotherApp = false
     /// Holds the popover while the icon can't be seen: macOS closes a popover
@@ -154,12 +157,32 @@ final class StatusBarController: NSObject {
         ].map { name in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
                 let window = notification.object as? NSWindow
-                MainActor.assumeIsolated { self?.noteWindowInUse(window) }
+                let entersTaskMenu = notification.name == NSApplication.didBecomeActiveNotification
+                MainActor.assumeIsolated {
+                    if entersTaskMenu { self?.noteReturnToTaskMenu() }
+                    self?.noteWindowInUse(window)
+                }
             }
         }
         windowClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
-            MainActor.assumeIsolated { self?.noteWindowInUse(event.window) }
+            MainActor.assumeIsolated {
+                if PopoverPinning.isWindowOfItsOwn(event.window) { self?.forgetAppInFront() }
+                self?.noteWindowInUse(event.window)
+            }
             return event
+        }
+    }
+
+    /// The user came back to TaskMenu while the popover was open. If it was to
+    /// Settings, as from Mission Control, closing the popover must not bring
+    /// the other app in front of it.
+    private func noteReturnToTaskMenu() {
+        let isForShortcut = isActivatingForShortcut
+        isActivatingForShortcut = false
+        guard !isForShortcut, popover.isShown else { return }
+        // Once AppKit has chosen the window that gets the keyboard.
+        Task { @MainActor in
+            if PopoverPinning.isWindowOfItsOwn(NSApp.keyWindow) { forgetAppInFront() }
         }
     }
 
@@ -280,18 +303,19 @@ final class StatusBarController: NSObject {
         togglePopover(from: button, closedByThisClick: closedByThisClick)
     }
 
-    /// The global shortcut: the same as a click on the icon, from any app, and
-    /// it pins the popover it opens and unpins the one it closes.
+    /// The global shortcut: the same as a click on the icon, from any app. If
+    /// Settings says so, the popover it opens stays open as if pinned.
     func togglePopoverFromAnyApp() {
         guard let button = statusItem.button else { return }
         if !popover.isShown || isPopoverClosing || isPopoverOnAnotherDesktop {
             // While another app is active, its windows keep the keyboard.
             rememberAppInFront()
+            isActivatingForShortcut = !NSApp.isActive
             NSApp.activate(ignoringOtherApps: true)
         }
         let click = togglePopover(from: button, closedByThisClick: false)
-        // The sign-in screen ignores the pin, so it is left alone there.
-        if appState.isSignedIn { appState.isPopoverPinned = click.opensPopover }
+        appState.isPopoverHeldOpen = appState.shortcutKeepsPopoverOpen && click.opensPopover
+            && (popover.isShown || reopensWhenClosed)
     }
 
     @discardableResult
@@ -369,9 +393,11 @@ final class StatusBarController: NSObject {
         // It isn't done yet: that app gets the keyboard back after the next
         // closing.
         let app = appToReturnTo
+        let isHeldOpen = appState.isPopoverHeldOpen
         forgetAppInFront()
         closePopover()
         appToReturnTo = app
+        appState.isPopoverHeldOpen = isHeldOpen
         if popover.isShown {
             reopenOnceClosed()
         } else {
@@ -627,6 +653,8 @@ extension StatusBarController: NSPopoverDelegate {
 
     func popoverWillClose(_ notification: Notification) {
         isPopoverClosing = true
+        // Only for this opening. The shortcut sets it again if it reopens it.
+        appState.isPopoverHeldOpen = false
         closingBegan = ProcessInfo.processInfo.systemUptime
         closedFromMenuBar = !isClosingForIconClick && isPointerInMenuBar
         isClosingForIconClick = false
@@ -641,6 +669,7 @@ extension StatusBarController: NSPopoverDelegate {
         let closedForAnotherApp = closesForAnotherApp
         closesForAnotherApp = false
         guard reopensWhenClosed else {
+            appState.isPopoverHeldOpen = false
             if closedForAnotherApp {
                 returnToAppInFrontUnlessClickedAppTakesOver()
             } else {
@@ -766,7 +795,15 @@ enum PopoverPinning {
     /// one. The demo counts as signed in.
     @MainActor
     static func isPinned(_ appState: AppState) -> Bool {
-        appState.isPopoverPinned && appState.isSignedIn
+        appState.popoverStaysOpen && appState.isSignedIn
+    }
+
+    /// Settings, Support or a question, and not the popover, one of its menus
+    /// or the icon: those have no title bar.
+    @MainActor
+    static func isWindowOfItsOwn(_ window: NSWindow?) -> Bool {
+        guard let window else { return false }
+        return (window.sheetParent ?? window).styleMask.contains(.titled)
     }
 
     /// macOS closes a transient popover on the next click elsewhere. A pinned

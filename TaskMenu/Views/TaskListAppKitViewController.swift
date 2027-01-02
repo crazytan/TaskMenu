@@ -261,7 +261,7 @@ final class TaskListAppKitViewController: NSViewController {
             appState.sideBySideListsEnabled.toggle()
         }
         headerView.onTogglePin = { [appState] in
-            appState.isPopoverPinned.toggle()
+            appState.togglePopoverPin()
         }
         headerView.onBeginNewList = { [weak self] in
             self?.openNewListComposer()
@@ -1140,7 +1140,7 @@ final class TaskListAppKitViewController: NSViewController {
         }
         let selectedListID = pane.selectedListId
         headerView.isSideBySideEnabled = appState.sideBySideListsEnabled
-        headerView.isPinned = appState.isPopoverPinned
+        headerView.isPinned = appState.popoverStaysOpen
         headerView.render(
             listTitle: listTitle,
             taskLists: appState.taskLists,
@@ -1264,7 +1264,7 @@ final class TaskListAppKitViewController: NSViewController {
             _ = pane.sortOrder
             _ = pane.isSortReversed
             _ = appState.sideBySideListsEnabled
-            _ = appState.isPopoverPinned
+            _ = appState.popoverStaysOpen
             _ = appState.notesPreviewEnabled
             _ = appState.markdownNotesEnabled
             _ = appState.taskTextScale
