@@ -136,6 +136,7 @@ final class AppStateSavedTasksHandOffTests: OfflineEditTestCase {
         second.dueDateNotificationsEnabled = true
         await goOnline(second)
         XCTAssertEqual(Set(second.tasks.map(\.id)), ["t2", "w1"])
+        await second.waitForNotificationWork()
         let syncedPartially = await notifications.syncCalls.contains { $0.list.id == "list2" && $0.tasks.count == 1 }
         XCTAssertFalse(syncedPartially)
     }

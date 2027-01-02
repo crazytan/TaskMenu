@@ -180,6 +180,7 @@ final class AppStateTaskCacheTests: XCTestCase {
             await waitUntil { !state.isMenuBarCountSweepInFlight }
             // The syncs still queued run before this one.
             await state.addTask(title: "New")
+            await state.waitForNotificationWork()
 
             let work = await service.syncCalls.filter { $0.list.id == "list2" }.map { $0.tasks.map(\.id) }
             if isFetchFailing {

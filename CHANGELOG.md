@@ -33,6 +33,7 @@
 - When the popover is open on another desktop, one click on the icon brings it to this one.
 
 ### Fixed
+- Adding an account, loading lists and changing tasks no longer wait for your answer to the system's question about notifications. Until you answered it, Add Account… stayed on “Waiting for Google…” and no other account could be added.
 - A task added offline gets only one reminder. It could remind twice once Google had the task.
 - With no connection, completing a task in the desktop widget no longer takes about 7 seconds. The widget checks for a network first instead of waiting for an old connection to fail.
 - A task that Google refuses to add goes back in the add-task field instead of being lost.

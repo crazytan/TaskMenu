@@ -135,6 +135,7 @@ final class DemoModeTests: XCTestCase {
         // The seeded lists carry due dates, which would normally sync.
         await state.refreshTasks()
 
+        await state.waitForNotificationWork()
         let syncCalls = await dueDateNotificationService.syncCalls
         XCTAssertTrue(syncCalls.isEmpty)
     }

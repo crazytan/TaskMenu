@@ -266,6 +266,7 @@ final class AppStateMovesToAnotherListTests: OfflineEditTestCase {
 
         await state.moveTask(try XCTUnwrap(liveTask("t1", in: state)), toList: "list2")
 
+        await state.waitForNotificationWork()
         let removed = await notifications.removedTaskIDs
         let fromLists = await notifications.removedListIDs
         XCTAssertEqual(removed.map(Set.init), [["t1", "t1a"]])

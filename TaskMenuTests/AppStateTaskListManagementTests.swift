@@ -266,6 +266,7 @@ final class AppStateTaskListManagementTests: XCTestCase {
         let deleted = await state.deleteTaskList("demo-work")
 
         XCTAssertTrue(deleted)
+        await state.waitForNotificationWork()
         let removedLists = await dueDateNotificationService.removedAllForListIDs
         XCTAssertEqual(removedLists, ["demo-work"])
         let removeAllCount = await dueDateNotificationService.removeAllCallCount
@@ -295,6 +296,7 @@ final class AppStateTaskListManagementTests: XCTestCase {
         XCTAssertEqual(state.secondaryPane.selectedListId, "demo-work")
         XCTAssertEqual(state.primaryPane.tasks.map(\.id), tasksBefore)
         XCTAssertEqual(state.cachedTasks(forListID: "demo-work")?.map(\.id), cachedBefore)
+        await state.waitForNotificationWork()
         let removedLists = await dueDateNotificationService.removedAllForListIDs
         XCTAssertEqual(removedLists, [])
         XCTAssertTrue(publisher.calls.isEmpty, "the widget is not touched")
