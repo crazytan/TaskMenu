@@ -406,6 +406,7 @@ enum MarkdownEditing {
     /// nothing selected it inserts a marker pair and puts the cursor inside.
     static func toggleWrap(_ marker: String, in text: String, selection: NSRange) -> MarkdownTextEdit {
         let ns = text as NSString
+        let selection = textToFormat(selection, in: ns)
         let markerLength = (marker as NSString).length
         let selected = ns.substring(with: selection)
         if selection.length == 0 {
@@ -442,11 +443,37 @@ enum MarkdownEditing {
         )
     }
 
+    /// `selection` without spaces and line breaks at its ends, and without the
+    /// mark of a list or heading at its start: a line selected by a triple
+    /// click has both. Markers next to white space format nothing, and markers
+    /// before the line's own mark would take it out of the list.
+    private static func textToFormat(_ selection: NSRange, in text: NSString) -> NSRange {
+        let visible = CharacterSet.whitespacesAndNewlines.inverted
+        let first = text.rangeOfCharacter(from: visible, options: [], range: selection)
+        let last = text.rangeOfCharacter(from: visible, options: .backwards, range: selection)
+        guard first.location != NSNotFound, last.location != NSNotFound else { return selection }
+        var start = first.location
+        let line = lineRangeWithoutBreak(for: NSRange(location: start, length: 0), in: text)
+        let textStart = line.location + existingPrefix(of: text.substring(with: line)).length
+        if start < textStart, textStart < NSMaxRange(last) { start = textStart }
+        return NSRange(location: start, length: NSMaxRange(last) - start)
+    }
+
+    /// The lines `range` touches, without the last one's break (which is two
+    /// characters in notes from Windows).
+    private static func lineRangeWithoutBreak(for range: NSRange, in text: NSString) -> NSRange {
+        var start = 0
+        var contentsEnd = 0
+        text.getLineStart(&start, end: nil, contentsEnd: &contentsEnd, for: range)
+        return NSRange(location: start, length: contentsEnd - start)
+    }
+
     /// Wraps the selection as `[selection](https://)` and selects the
     /// address placeholder, so typing or pasting replaces it. A selection
     /// that is itself an address becomes the target instead.
     static func insertLink(in text: String, selection: NSRange) -> MarkdownTextEdit {
         let ns = text as NSString
+        let selection = textToFormat(selection, in: ns)
         let selected = ns.substring(with: selection)
         if MarkdownNotesParser.markdownLinkURL(selected) != nil {
             let replacement = "[](\(selected))"
@@ -512,11 +539,7 @@ enum MarkdownEditing {
     /// indentation), or back to plain text when all of them already are.
     static func toggleLinePrefix(_ kind: MarkdownLinePrefix, in text: String, selection: NSRange) -> MarkdownTextEdit {
         let ns = text as NSString
-        var block = ns.lineRange(for: selection)
-        // Keep the final line break out of the edit.
-        let blockText = ns.substring(with: block)
-        let endsWithBreak = blockText.hasSuffix("\n")
-        if endsWithBreak { block.length -= 1 }
+        let block = lineRangeWithoutBreak(for: selection, in: ns)
         let lines = ns.substring(with: block).components(separatedBy: "\n")
         let prefixes = lines.map(existingPrefix(of:))
         let removing = prefixes.allSatisfy { $0.kind == kind }
@@ -553,9 +576,7 @@ enum MarkdownEditing {
     static func continueList(in text: String, selection: NSRange) -> MarkdownTextEdit? {
         guard selection.length == 0 else { return nil }
         let ns = text as NSString
-        var lineRange = ns.lineRange(for: NSRange(location: selection.location, length: 0))
-        let lineText = ns.substring(with: lineRange)
-        if lineText.hasSuffix("\n") { lineRange.length -= 1 }
+        let lineRange = lineRangeWithoutBreak(for: selection, in: ns)
         let line = ns.substring(with: lineRange)
         let prefix = existingPrefix(of: line)
         guard let kind = prefix.kind, kind != .heading,

@@ -256,6 +256,47 @@ final class MarkdownNotesTests: XCTestCase {
         XCTAssertNil(MarkdownEditing.continueList(in: "plain", selection: NSRange(location: 5, length: 0)))
     }
 
+    /// Notes written on Windows end their lines with two characters.
+    func testListCommandsInNotesWithWindowsLineEndings() throws {
+        let text = "Milk\r\nEggs\r\nBread"
+        let one = MarkdownEditing.toggleLinePrefix(.checklist, in: text, selection: NSRange(location: 1, length: 0))
+        XCTAssertEqual(one.applied(to: text), "- [ ] Milk\r\nEggs\r\nBread", "only the cursor's line")
+        let two = MarkdownEditing.toggleLinePrefix(.bullet, in: text, selection: NSRange(location: 0, length: 8))
+        let on = two.applied(to: text)
+        XCTAssertEqual(on, "- Milk\r\n- Eggs\r\nBread")
+        let off = MarkdownEditing.toggleLinePrefix(.bullet, in: on, selection: two.selection)
+        XCTAssertEqual(off.applied(to: on), text)
+
+        let list = "- a\r\n- \r\ntext"
+        let end = try XCTUnwrap(MarkdownEditing.continueList(in: list, selection: NSRange(location: 7, length: 0)))
+        XCTAssertEqual(end.applied(to: list), "- a\r\n\r\ntext", "Return on an empty item ends the list")
+    }
+
+    func testFormatsLeaveOutWhiteSpaceAtTheEndsOfTheSelection() {
+        let text = "one\n two \n"
+        let line = MarkdownEditing.toggleWrap("**", in: text, selection: NSRange(location: 0, length: 4))
+        XCTAssertEqual(line.applied(to: text), "**one**\n two \n", "a whole line comes with its line break")
+        let word = MarkdownEditing.toggleWrap("_", in: text, selection: NSRange(location: 4, length: 5))
+        XCTAssertEqual(word.applied(to: text), "one\n _two_ \n")
+        let link = MarkdownEditing.insertLink(in: text, selection: NSRange(location: 0, length: 4))
+        XCTAssertEqual(link.applied(to: text), "[one](https://)\n two \n")
+    }
+
+    func testFormatsKeepTheMarkOfASelectedListLine() {
+        for mark in ["- [ ] ", "  - ", "2. ", "> ", "# "] {
+            let text = mark + "Buy cake\nnext"
+            let wholeLine = NSRange(location: 0, length: (mark as NSString).length + 9)
+            let bold = MarkdownEditing.toggleWrap("**", in: text, selection: wholeLine)
+            XCTAssertEqual(bold.applied(to: text), mark + "**Buy cake**\nnext")
+            let plain = MarkdownEditing.toggleWrap("**", in: bold.applied(to: text), selection: bold.selection)
+            XCTAssertEqual(plain.applied(to: bold.applied(to: text)), text)
+            let link = MarkdownEditing.insertLink(in: text, selection: wholeLine)
+            XCTAssertEqual(link.applied(to: text), mark + "[Buy cake](https://)\nnext")
+        }
+        let onlyTheMark = MarkdownEditing.toggleWrap("**", in: "- a", selection: NSRange(location: 0, length: 1))
+        XCTAssertEqual(onlyTheMark.applied(to: "- a"), "**-** a", "as selected")
+    }
+
     func testToggleCheckboxOnlyTouchesARealBox() {
         let text = "- [ ] a\nnot [ ] a box"
         XCTAssertEqual(MarkdownEditing.toggleCheckbox(in: text, boxLocation: 2), "- [x] a\nnot [ ] a box")

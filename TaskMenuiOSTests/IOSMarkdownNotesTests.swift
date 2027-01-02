@@ -96,6 +96,28 @@ final class IOSMarkdownNotesTests: XCTestCase {
         XCTAssertEqual(typed(), "make 🎉 bold")
     }
 
+    func testAWholeLineTurnsBoldWithoutItsLineBreak() {
+        let (field, typed) = makeField("one\ntwo")
+        field.selectedRange = NSRange(location: 0, length: 4)
+        field.applyFormat(.bold)
+        XCTAssertEqual(typed(), "**one**\ntwo")
+        XCTAssertEqual((field.text as NSString).substring(with: field.selectedRange), "one")
+    }
+
+    /// Notes written on Windows end their lines with two characters.
+    func testFormatButtonsInNotesWithWindowsLineEndings() {
+        let (field, typed) = makeField("Milk\r\nEggs\r\nBread")
+        field.selectedRange = NSRange(location: 7, length: 0)
+        field.applyFormat(.line(.checklist))
+        XCTAssertEqual(typed(), "Milk\r\n- [ ] Eggs\r\nBread")
+        field.selectedRange = NSRange(location: 16, length: 0)
+        XCTAssertTrue(field.textView(field, shouldChangeTextIn: field.selectedRange, replacementText: "\n"))
+        field.insertText("\n")
+        XCTAssertEqual(typed(), "Milk\r\n- [ ] Eggs\n- [ ] \r\nBread")
+        XCTAssertFalse(field.textView(field, shouldChangeTextIn: field.selectedRange, replacementText: "\n"))
+        XCTAssertEqual(typed(), "Milk\r\n- [ ] Eggs\n\r\nBread", "Return on the empty item ends the list")
+    }
+
     func testReturnContinuesAListOnlyInMarkdown() {
         let end = NSRange(location: 9, length: 0)
         let (field, typed) = makeField("- [x] one")
