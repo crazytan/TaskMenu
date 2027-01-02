@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import Observation
 
 /// Recomputes local ordering after a drag-and-drop move, mirroring the Google
@@ -1548,7 +1549,7 @@ final class AppState {
             restoreSavedTasks()
             restorePendingEdits()
             importWidgetCompletions()
-        } else {
+        } else if !isKeychainLocked {
             // The widget can sign the app out by deleting the shared
             // credentials after Google rejects them; the signed-out
             // account's saved tasks must not stay on disk.
@@ -1567,6 +1568,20 @@ final class AppState {
         self.settingsSync.launched(onNewDevice: !isSignedIn && accountSessions.allSatisfy { $0.account == nil })
         #endif
         self.settingsSync.watchSettings()
+    }
+
+    /// After a restart, iOS can launch the app in the background before the
+    /// first unlock. The sign-in can't be read then, which does not mean that
+    /// there is none.
+    private var isKeychainLocked: Bool {
+        do {
+            _ = try accountProvider?.accountList()
+            return false
+        } catch KeychainError.readFailed(errSecInteractionNotAllowed) {
+            return true
+        } catch {
+            return false
+        }
     }
 
     var showsSupportCard: Bool { isSignedIn && !isDemoMode && supportCard.isShown }
@@ -3020,10 +3035,13 @@ final class AppState {
     /// sending an edit with a revoked sign-in signs out as it does on screen.
     func refreshInBackground() async {
         guard isSignedIn, !isDemoMode else { return }
-        if !pendingEdits.isEmpty { await syncPendingEdits() }
+        let hadEdits = !pendingEdits.isEmpty
+        if hadEdits { await syncPendingEdits() }
         // One after the other: an older answer must not replace a newer one.
         await menuBarCountRefreshTask?.value
-        await refreshMenuBarCounts(includingSelectedList: true, skippingRecent: false)
+        // Sending edits ends with a fetch of every list: those are not asked
+        // for twice.
+        await refreshMenuBarCounts(includingSelectedList: true, skippingRecent: hadEdits)
         // iOS suspends the app once this returns.
         await notificationWorkTask?.value
         await waitForTaskCacheSave()
