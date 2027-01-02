@@ -324,6 +324,7 @@ struct MainView: View {
                 selectedTaskID: isSecond ? $secondTaskID : $selectedTaskID,
                 wantsNewTask: isSecond ? .constant(false) : $wantsNewTask,
                 revealedTaskID: isSecond ? .constant(nil) : $revealedTaskID,
+                hasOpenRequest: openRequests.target != nil,
                 takesKeys: !showsTwoLists || isSecond == isSecondInUse,
                 showsTwoLists: twoListsSwitch,
                 choose: showsTwoLists ? { choose($0, isSecond: isSecond) } : nil
